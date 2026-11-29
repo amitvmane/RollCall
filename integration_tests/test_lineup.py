@@ -254,6 +254,38 @@ class TestLineupRules(_Base):
             _lu().set_sport(CHAT_ID, "quidditch", 1, "A")
 
 
+    async def test_an_arranged_lineup_keeps_its_size_when_more_vote_in(self):
+        rc = await self._game(8)                    # 8 IN → 4-a-side, chosen automatically
+        lv = _lu().view(rc)
+        self.assertTrue(lv["side_auto"])
+        key = lv["teams"][0]["slots"][1]["key"]
+        _lu().place(rc, key, 1, None, "Admin")      # someone starts arranging
+        for u in USERS[8:10]:                       # 10 IN would be 5-a-side if it were still automatic
+            await self.vote_in(u)
+        lv = _lu().view(self._rc())
+        self.assertEqual(lv["side"], 4, "arranging pins the size")
+        self.assertFalse(lv["side_auto"])
+        self.assertEqual(_where(lv, key), (1, None))
+
+    async def test_autofill_after_a_split_does_not_pin_the_size(self):
+        rc = await self._game(8)
+        self.assertTrue(_lu().view(rc)["side_auto"])
+        for u in USERS[8:10]:
+            await self.vote_in(u)
+        self.assertEqual(_lu().view(self._rc())["side"], 5)
+
+    def test_activity_of_ignores_an_unknown_sport(self):
+        self.assertEqual(_lu().activity_of({"teams_enabled": 1, "sport": "hockey"}), "game")
+        self.assertEqual(_lu().activity_of({"teams_enabled": 0, "sport": "football"}), "event")
+        self.assertEqual(_lu().activity_of({"teams_enabled": 1, "sport": "cricket"}), "cricket")
+
+    def test_caption_fits_telegrams_limit_and_keeps_the_tail(self):
+        cap = _lu().fit_caption("x" * 3000, "📣 Published by Admin")
+        self.assertLessEqual(len(cap), 1024)
+        self.assertTrue(cap.endswith("📣 Published by Admin"))
+        self.assertEqual(_lu().fit_caption("short", "tail"), "short\ntail")
+
+
 class TestLineupSurfaces(_Base):
 
     def setUp(self):
@@ -309,6 +341,32 @@ class TestLineupSurfaces(_Base):
         get_mock_bot().reset_mock()
         self._post(rc.id, {"action": "publish", "post_as": "text"}, ADMIN_USER["id"])
         self.assertIn("Lineup — Sunday Game", get_mock_bot().send_message.call_args.args[1])
+
+    async def test_a_refused_picture_still_posts_the_teams_as_text(self):
+        rc = await self._game(8)
+        from unittest.mock import AsyncMock
+        get_mock_bot().reset_mock()
+        refused = AsyncMock(side_effect=Exception("400 Bad Request: message caption is too long"))
+        with patch.object(get_mock_bot(), "send_photo", refused):
+            r = self._post(rc.id, {"action": "publish", "post_as": "picture"}, ADMIN_USER["id"])
+        self.assertTrue(refused.await_count)
+        self.assertEqual(r.status_code, 200, r.text)
+        text = get_mock_bot().send_message.call_args.args[1]
+        self.assertIn("Lineup — Sunday Game", text)
+        self.assertIn("Published by", text)
+
+    async def test_lineup_picture_of_an_untitled_game_has_no_placeholder(self):
+        from handlers.teams import lineup_cmd
+        await self.start_roll_call(self.msg("/src", ADMIN_USER))
+        self.assertEqual(self._rc().title, "<Empty>")
+        for u in USERS[:8]:
+            await self.vote_in(u)
+        _teams().form(self._rc(), 2, "Admin", rng=random.Random(1))
+        get_mock_bot().reset_mock()
+        await lineup_cmd(self.msg("/lineup pic", USERS[0]))
+        cap = get_mock_bot().send_photo.call_args.kwargs["caption"]
+        self.assertNotIn("<Empty>", cap)
+        self.assertIn("this game", cap)
 
     async def _details(self):
         from datetime import datetime as _dt

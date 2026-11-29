@@ -17,8 +17,9 @@ chats.teams_enabled and chats.sport — so nothing else changes.
 Rules (agreed 2026-11-27):
   - Players per side defaults to the IN list split by the number of teams
     (16 or 17 IN in 2 teams → 8-a-side, 20 IN in 3 → 6-a-side),
-    4–11; an admin or member picks fewer for more subs. Stored once set, so
-    later votes don't keep resizing a lineup someone arranged.
+    4–11; an admin or member picks fewer for more subs. Stored once anyone
+    arranges the lineup (side, formation, a placement, fill, clear — not the
+    automatic placing after a split), so later votes don't resize it.
   - Each team picks its own formation from the presets for that size.
   - A player's spot is rollcall_teams.position = "<line>:<index>" (line 0 is
     the keeper); NULL = a sub. A team with nobody placed is filled in order
@@ -113,11 +114,16 @@ def set_sport(chat_id: int, value: Optional[str], admin_user_id: int, admin_name
     return v
 
 
-def activity(chat_id: int) -> str:
-    from services import teams as teams_svc
-    if not teams_svc.enabled(chat_id):
+def activity_of(chat: dict) -> str:
+    """The activity a chats row stands for — the one rule, for a row in hand."""
+    if not int((chat or {}).get("teams_enabled") or 0):
         return "event"
-    return sport(chat_id) or "game"
+    sp = (chat or {}).get("sport")
+    return sp if sp in SPORTS else "game"
+
+
+def activity(chat_id: int) -> str:
+    return activity_of(db.get_or_create_chat(chat_id) or {})
 
 
 def parse_activity(value: Optional[str]) -> str:
@@ -207,6 +213,13 @@ def _settings(rc, players_in: int, count: int = 2) -> tuple[int, bool, dict]:
 def _save(rc, side: int, forms: dict) -> None:
     db.update_rollcall(rc_db_id(rc), lineup=json.dumps(
         {"side": side, "formations": {str(k): v for k, v in forms.items()}}))
+
+
+def _pin_side(rc, lv: dict) -> None:
+    """Someone is arranging the lineup: keep its size from now on, so later
+    votes don't resize it (and push the players they placed to the subs)."""
+    if lv.get("kind") == "pitch" and lv.get("side_auto"):
+        _save(rc, lv["side"], {t["no"]: t["formation"] for t in lv["teams"]})
 
 
 # ── reading ────────────────────────────────────────────────────────────────
@@ -382,6 +395,7 @@ def place(rc, key: str, team_no, pos: Optional[str], actor: str) -> dict:
         return view(rc)
     if pos is not None and pos not in {s["pos"] for s in team["slots"]}:
         raise incorrectParameter("That spot isn't in this formation.")
+    _pin_side(rc, lv)
     old_team, old_pos, name = where[key]
     rows = [{"who_key": key, "name": name, "team_no": team["no"], "position": pos}]
     if pos is not None:
@@ -399,6 +413,8 @@ def fill(rc, actor: str, only_empty_teams: bool = False) -> dict:
     lv = view(rc)
     if lv.get("kind") != "pitch":
         return lv            # cricket roles are the group's call, never guessed
+    if not only_empty_teams:  # a person asked (autofill after a split doesn't pin)
+        _pin_side(rc, lv)
     rows = []
     for t in lv["teams"]:
         if only_empty_teams and any(s["key"] for s in t["slots"]):
@@ -416,6 +432,7 @@ def fill(rc, actor: str, only_empty_teams: bool = False) -> dict:
 def clear(rc, actor: str) -> dict:
     _editable(rc)
     lv = view(rc)
+    _pin_side(rc, lv)
     rows = [{"who_key": s["key"], "name": s["name"], "team_no": t["no"], "position": None}
             for t in lv["teams"] for s in t["slots"] if s["key"]]
     if rows:
@@ -785,6 +802,30 @@ def with_details_band(png: BytesIO, line: str) -> BytesIO:
     return _to_bytes(out)
 
 
+CAPTION_MAX = 1024          # Telegram refuses a longer photo caption
+
+
+def fit_caption(caption: str, tail: str = "") -> str:
+    """caption + tail within Telegram's caption limit (the tail is kept)."""
+    tail = f"\n{tail}" if tail else ""
+    room = CAPTION_MAX - len(tail)
+    if len(caption) > room:
+        caption = caption[:max(0, room - 1)].rstrip() + "…"
+    return caption + tail
+
+
+def picture(rc, lv: dict) -> tuple[BytesIO, str]:
+    """(photo, caption) for a lineup picture — the one builder for a publish
+    and /lineup pic. The caption carries the game details and the credit."""
+    from services import teams as teams_svc
+    emoji = SPORTS[lv["sport"]]["emoji"]
+    head = (f"{emoji} Lineup — {_title(rc)} · {lv['side']}-a-side" if lv.get("kind") == "pitch"
+            else f"{emoji} Teams — {_title(rc)}")
+    plain = " · ".join(t for _e, t in teams_svc.game_details(rc))
+    photo = with_details_band(render_png(rc, lv), plain)
+    return photo, credit_caption(f"{head}\n{teams_svc.details_text(rc)}")
+
+
 def publish_content(rc, tv: dict, teams_text: str, as_picture: bool = False) -> dict:
     """What a publish posts, after teams.publish() recorded it.
 
@@ -800,12 +841,8 @@ def publish_content(rc, tv: dict, teams_text: str, as_picture: bool = False) -> 
     if not as_picture:
         return {"text": text, "photo": None, "caption": None}
     try:
-        caption = (f"{SPORTS[lv['sport']]['emoji']} Lineup — {_title(rc)} · {lv['side']}-a-side"
-                   if lv.get("kind") == "pitch" else f"{SPORTS[lv['sport']]['emoji']} Teams — {_title(rc)}")
-        caption = f"{caption}\n{teams_svc.details_text(rc)}"
-        plain = " · ".join(t for _e, t in teams_svc.game_details(rc))
-        return {"text": text, "photo": with_details_band(render_png(rc, lv), plain),
-                "caption": credit_caption(caption)}
+        photo, caption = picture(rc, lv)
+        return {"text": text, "photo": photo, "caption": caption}
     except Exception:
         logging.exception("lineup picture failed for rollcall %s — posting text", rc_db_id(rc))
         return {"text": text, "photo": None, "caption": None}

@@ -361,6 +361,11 @@ def get_group_web_token(chat_id: int) -> str:
     return chat["group_web_token"]
 
 
+def _activity_of(chat: dict) -> str:
+    from services.lineup import activity_of
+    return activity_of(chat)
+
+
 def _is_local_chat(chat_id) -> bool:
     from identity_space import is_local_chat
     return is_local_chat(chat_id)
@@ -443,8 +448,7 @@ def get_rollcalls_by_group_token(group_token: str) -> dict:
         "weather_alerts": bool(int(chat.get("weather_alerts") or 0)),
         "teams_enabled": bool(int(chat.get("teams_enabled") or 0)),
         "sport": chat.get("sport") or None,
-        "activity": ("game" if not chat.get("sport") else chat.get("sport"))
-        if int(chat.get("teams_enabled") or 0) else "event",
+        "activity": _activity_of(chat),
         "join_approval": bool(int(chat.get("join_approval") or 0)),
         "buzz_mute_after": 3 if chat.get("buzz_mute_after") is None else int(chat.get("buzz_mute_after") or 0),
         "web_only": _is_local_chat(chat.get("chat_id")),

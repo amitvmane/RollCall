@@ -29,7 +29,7 @@ from types import SimpleNamespace
 
 from telebot.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from bot_state import bot, best_effort, reply_error, safe_edit_text
+from bot_state import bot, best_effort, reply_error, safe_edit_text, send_long
 from exceptions import incorrectParameter, insufficientPermissions, rollCallNotStarted
 from functions import admin_rights
 from rollcall_manager import manager
@@ -227,7 +227,7 @@ async def teams_cmd(message):
         rc = rollcalls[idx]
         v = teams_svc.view(rc)
         lv = lineup_svc.view(rc, v)
-        await bot.send_message(cid, _sheet_text(rc, v, lv), reply_markup=teams_keyboard(rc.id, v, lv, _web_url(cid)))
+        await send_long(cid, _sheet_text(rc, v, lv), reply_markup=teams_keyboard(rc.id, v, lv, _web_url(cid)))
     except Exception as e:
         await reply_error(message, e)
 
@@ -368,11 +368,12 @@ async def post_published(cid: int, rc, v: dict, teams_text: str, actor: str,
     group plays a sport, else the team sheet. Outside the chat lock."""
     content = lineup_svc.publish_content(rc, v, teams_text, as_picture)
     by = f"📣 Published by {actor}{via}"
-    if content["photo"] is not None:
-        await best_effort(bot.send_photo(cid, content["photo"], caption=f"{content['caption']}\n{by}"),
-                          "lineup picture", cid)
-    else:
-        await best_effort(bot.send_message(cid, content["text"] + f"\n\n{by}"), "teams publish", cid)
+    if content["photo"] is not None and await best_effort(
+            bot.send_photo(cid, content["photo"], caption=lineup_svc.fit_caption(content["caption"], by)),
+            "lineup picture", cid):
+        return
+    # No picture, or Telegram refused it: the teams still reach the group as text.
+    await best_effort(send_long(cid, content["text"] + f"\n\n{by}"), "teams publish", cid)
 
 
 @bot.message_handler(func=lambda m: bool(m.text) and m.text.split()[0].split("@")[0].lower() == "/sport")
@@ -434,16 +435,10 @@ async def lineup_cmd(message):
             markup = InlineKeyboardMarkup()
             markup.add(InlineKeyboardButton("🏟 Arrange on web", url=url))
         if as_picture:   # showing it, not publishing it — no webhook, no publish stamp
-            plain = " · ".join(t for _e, t in teams_svc.game_details(rc))
-            await bot.send_photo(cid, lineup_svc.with_details_band(lineup_svc.render_png(rc, lv), plain),
-                                 caption=lineup_svc.credit_caption(
-                                     f"{lineup_svc.SPORTS[lv['sport']]['emoji']} "
-                                     f"{'Lineup' if lv.get('kind') == 'pitch' else 'Teams'} — {rc.title}\n"
-                                     + teams_svc.details_text(rc)),
-                                 reply_markup=markup)
+            photo, caption = lineup_svc.picture(rc, lv)
+            await bot.send_photo(cid, photo, caption=lineup_svc.fit_caption(caption), reply_markup=markup)
             return
-        await bot.send_message(cid, teams_svc.with_details(lineup_svc.render_text(rc, lv), rc),
-                               reply_markup=markup)
+        await send_long(cid, teams_svc.with_details(lineup_svc.render_text(rc, lv), rc), reply_markup=markup)
     except Exception as e:
         await reply_error(message, e)
 

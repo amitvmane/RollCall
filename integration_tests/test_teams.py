@@ -768,6 +768,6 @@ def test_team_sheet_numbers_players_per_team():
     ]}
     text = teams.render_text(SimpleNamespace(title="Sunday"), v)
     assert "1. Ravi\n2. Priya" in text
-    assert "Team B (1)\n1. Sam" in text       # numbering restarts per team
-    assert "Team C (0)\n—" in text
+    assert "Team B · 1 player\n1. Sam" in text       # numbering restarts per team
+    assert "Team C · 0 players\n—" in text
     assert "•" not in text

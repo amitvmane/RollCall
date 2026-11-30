@@ -332,7 +332,7 @@ def summary_section(rc) -> str | None:
         return None
     lines = ["Teams:"]
     for team in v["teams"]:
-        lines.append(f"{team['emoji']} Team {team['label']} ({len(team['players'])})")
+        lines.append(f"{team['emoji']} Team {team['label']} · {players(len(team['players']))}")
         lines.extend(f"{i}. {p['name']}" for i, p in enumerate(team["players"], 1))
         if not team["players"]:
             lines.append("Nobody")
@@ -358,29 +358,9 @@ def button_token(key: str) -> str:
 
 
 def game_details(rc) -> list[tuple[str, str]]:
-    """What a published team sheet says about the game, beside the title:
-    [(emoji, text)] for when, where, how many are IN (of the limit) and the
-    fee — only the ones that are set. One list for the text, the caption
-    and the picture, so they never disagree."""
-    from services.common import game_time
-    out = []
-    when = game_time(rc)
-    if when is not None:
-        import pytz
-        local = when.astimezone(pytz.timezone(getattr(rc, "timezone", None) or "Asia/Kolkata"))
-        out.append(("🗓", local.strftime("%a %d %b, %I:%M %p")))
-    loc = (getattr(rc, "location", None) or "").strip()
-    if loc:
-        out.append(("📍", loc))
-    limit = getattr(rc, "inListLimit", None)
-    n_in = len(getattr(rc, "inList", None) or [])
-    waiting = len(getattr(rc, "waitList", None) or [])
-    out.append(("👥", f"{n_in}/{limit} IN" if limit else f"{n_in} IN")
-               if not waiting else ("👥", (f"{n_in}/{limit} IN" if limit else f"{n_in} IN") + f" · {waiting} waiting"))
-    fee = getattr(rc, "event_fee", None)
-    if fee not in (None, ""):
-        out.append(("💰", f"Fee {fee}"))
-    return out
+    """The game's details (services.common.rollcall_details — the one list)."""
+    from services.common import rollcall_details
+    return rollcall_details(rc)
 
 
 def details_text(rc) -> str:
@@ -388,24 +368,30 @@ def details_text(rc) -> str:
     return "\n".join(f"{e} {t}" for e, t in game_details(rc))
 
 
-def with_details(text: str, rc) -> str:
-    """Put the game details under the first (title) line of a sheet."""
-    det = details_text(rc)
-    if not det:
-        return text
-    head, _sep, rest = text.partition("\n")
-    return f"{head}\n{det}" + (f"\n{rest}" if rest else "")
+
+
+def players(n: int) -> str:
+    """'8 players' — every team heading says how many, so nobody counts by hand."""
+    return f"{n} player{'' if n == 1 else 's'}"
+
+
+def heading(rc, label: str) -> list[str]:
+    """A team sheet's first lines: '⚽ Teams — Title (ID: n)' and the game's
+    details (services.common.rollcall_details) — on every sheet, picker,
+    publish, /lineup and Copy text alike."""
+    from services.common import rollcall_details_text, rollcall_number
+    title = rc.title if rc.title and rc.title != "<Empty>" else "this game"
+    n = rollcall_number(rc)
+    return [f"{label} — {title}" + (f" (ID: {n})" if n else ""), rollcall_details_text(rc)]
 
 
 def render_text(rc, v: dict) -> str:
-    title = rc.title if rc.title and rc.title != "<Empty>" else "this game"
     if not v["formed"]:
-        return (f"⚽ Teams — {title}\n\n"
-                f"No teams yet. {v['players_in']} player(s) IN.")
-    lines = [f"⚽ Teams — {title}"]
+        return "\n".join(heading(rc, "⚽ Teams")) + f"\n\nNo teams yet. {v['players_in']} player(s) IN."
+    lines = heading(rc, "⚽ Teams")
     for team in v["teams"]:
         lines.append("")
-        lines.append(f"{team['emoji']} Team {team['label']} ({len(team['players'])})")
+        lines.append(f"{team['emoji']} Team {team['label']} · {players(len(team['players']))}")
         lines.extend(f"{i}. {p['name']}" for i, p in enumerate(team["players"], 1)) if team["players"] \
             else lines.append("—")
     if v["locked"]:

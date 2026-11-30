@@ -52,6 +52,13 @@ async def _refresh_all_group_names():
     )
 
 
+
+def _reminder_text(rc, rc_number, hours) -> str:
+    """'Gentle reminder!' plus the game's details (services.common.rollcall_details)."""
+    from services.common import rollcall_details_text, rollcall_name
+    h = f"{hours} hour" + ("" if str(hours) in ("1", "1.0") else "s")
+    return f"⏰ Gentle reminder! {rollcall_name(rc, rc_number)} is {h} away.\n{rollcall_details_text(rc)}"
+
 def _ensure_aware(dt, tz):
     """Return dt as tz-aware; localize naive datetimes using the given tz.
 
@@ -350,7 +357,7 @@ async def check(rollcalls, timezone, chat_id):
                             try:
                                 await bot.send_message(
                                     chat_id,
-                                    f"Gentle reminder! event with title - {rollcall.title} is {reminder_hours} hour/s away"
+                                    _reminder_text(rollcall, rc_number, reminder_hours)
                                 )
                             except Exception:
                                 logging.exception(

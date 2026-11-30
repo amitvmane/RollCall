@@ -293,9 +293,9 @@ def _untimed_open_rollcalls(cid: int, tz) -> list:
             continue
         label = html.escape(rc.title or "Rollcall")
         if fd is None:
-            lines.append(f"📋 {label} (#{idx + 1}) — open, no time set (/srt)")
+            lines.append(f"📋 {label} (ID: {idx + 1}) — open, no time set (/srt)")
         else:
-            lines.append(f"📋 {label} (#{idx + 1}) — open, time passed "
+            lines.append(f"📋 {label} (ID: {idx + 1}) — open, time passed "
                          f"({fd.astimezone(tz).strftime('%a %d %b %H:%M')})")
     return lines
 

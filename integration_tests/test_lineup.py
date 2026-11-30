@@ -118,7 +118,7 @@ class TestLineupRules(_Base):
         self.assertEqual(next(t for t in lv["teams"] if t["no"] == 3)["formation"], "1-1-1")
         text = _lu().render_text(self._rc(), lv)
         self.assertIn("· 3 teams", text)
-        self.assertIn("🟢 Team C (1-1-1)", text)
+        self.assertIn("(1-1-1)", text)
         from PIL import Image
         img = Image.open(_lu().render_png(self._rc(), lv))
         self.assertGreater(img.width, 1200, "three boards side by side")
@@ -217,8 +217,8 @@ class TestLineupRules(_Base):
         _lu().set_side(rc, 5, "Admin")
         lv = _lu().view(self._rc())
         text = _lu().render_text(self._rc(), lv)
-        self.assertIn("Lineup — Sunday Game · 5-a-side", text)
-        self.assertIn("🔴 Team A (2-2)", text)
+        self.assertIn("Lineup — Sunday Game (ID: 1) · 5-a-side", text)
+        self.assertIn("🔴 Team A · 5 players, 1 spot open (2-2)", text)
         self.assertIn("GK  ", text)
         self.assertIn("—", text, "the empty spot shows as —")
         png = _lu().render_png(self._rc(), lv).getvalue()
@@ -388,21 +388,21 @@ class TestLineupSurfaces(_Base):
         text = get_mock_bot().send_message.call_args.args[1]
         lines = text.split("\n")
         self.assertTrue(lines[0].startswith("⚽ Lineup — Sunday Game"), lines[0])
-        for want in ("🗓 Sun 29 Nov, 07:00 PM", "📍 Turf 3", "👥 8/12 IN", "💰 Fee 200"):
+        for want in ("🗓 Sun 29 Nov 2026, 07:00 PM", "📍 Turf 3", "👥 8/12 IN", "💰 Fee 200"):
             self.assertIn(want, text)
         self.assertLess(text.index("📍 Turf 3"), text.index("Team A"), "details sit under the title")
 
         get_mock_bot().reset_mock()
         self._post(rc.id, {"action": "publish", "post_as": "picture"}, ADMIN_USER["id"])
         cap = get_mock_bot().send_photo.call_args.kwargs["caption"]
-        for want in ("🗓 Sun 29 Nov, 07:00 PM", "📍 Turf 3", "👥 8/12 IN", "💰 Fee 200", "Published by"):
+        for want in ("🗓 Sun 29 Nov 2026, 07:00 PM", "📍 Turf 3", "👥 8/12 IN", "💰 Fee 200", "Published by"):
             self.assertIn(want, cap)
 
     async def test_lineup_command_and_copy_text_carry_the_details(self):
         from handlers.teams import lineup_cmd
         await self._game(8)
         rc = await self._details()
-        want = ("🗓 Sun 29 Nov, 07:00 PM", "📍 Turf 3", "👥 8/12 IN", "💰 Fee 200")
+        want = ("🗓 Sun 29 Nov 2026, 07:00 PM", "📍 Turf 3", "👥 8/12 IN", "💰 Fee 200")
         get_mock_bot().reset_mock()
         await lineup_cmd(self.msg("/lineup", USERS[0]))
         text = " ".join(self.sent_texts())
@@ -433,7 +433,7 @@ class TestLineupSurfaces(_Base):
         get_mock_bot().reset_mock()
         self._post(rc.id, {"action": "publish"}, ADMIN_USER["id"])
         text = get_mock_bot().send_message.call_args.args[1]
-        self.assertTrue(text.startswith("⚽ Teams — Sunday Game\n🗓 Sun 29 Nov, 07:00 PM\n👥 8/12 IN"), text[:120])
+        self.assertTrue(text.startswith("⚽ Teams — Sunday Game (ID: 1)\n🗓 Sun 29 Nov 2026, 07:00 PM\n👥 8/12 IN"), text[:120])
         self.assertNotIn("📍", text, "only details that are set")
         self.assertNotIn("💰", text)
 

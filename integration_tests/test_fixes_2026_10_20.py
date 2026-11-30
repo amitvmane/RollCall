@@ -37,16 +37,16 @@ class TestIndividualFee(IntegrationBase):
 
     async def test_reads_the_first_amount_like_dues(self):
         txt = await self._list_with_fee("600 + 200 shuttles")
-        self.assertIn("Individual Fee: 300", txt)
+        self.assertIn("💰 Per head: 300", txt)
         self.assertNotIn("600200", txt)
 
     async def test_thousands_separator(self):
-        self.assertIn("Individual Fee: 600", await self._list_with_fee("₹1,200"))
+        self.assertIn("💰 Per head: 600", await self._list_with_fee("₹1,200"))
 
     async def test_unreadable_fee_shows_no_per_head_figure(self):
         txt = await self._list_with_fee("1.2k")
-        self.assertIn("Event Fee: 1.2k", txt)
-        self.assertNotIn("Individual Fee", txt)
+        self.assertIn("💰 Fee 1.2k", txt)
+        self.assertNotIn("Per head", txt)
 
 
 # ── 2. Re-enabling a schedule ────────────────────────────────────────────────

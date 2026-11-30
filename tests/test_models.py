@@ -308,9 +308,10 @@ class TestListTexts(unittest.TestCase):
         txt = self.rc.allList()
         self.assertIn("10", txt)
 
-    def test_alllist_shows_infinity_when_no_limit(self):
+    def test_alllist_counts_in_without_a_limit(self):
         txt = self.rc.allList()
-        self.assertIn("∞", txt)
+        self.assertIn("👥 0 IN", txt)
+        self.assertNotIn("/", txt.split("👥")[1].split("\n")[0], "no limit, no '/N'")
 
 
 class TestProxyUsers(unittest.TestCase):

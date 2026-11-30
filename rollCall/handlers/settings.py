@@ -324,7 +324,7 @@ async def wait_limit(message):
         if limit == 0:
             logging.info(f"[{_ts()}] Attendance limit cleared for rollcall #{rc_number_1}")
             if not shh:
-                await bot.send_message(cid, f"Attendance limit cleared for '{rc_title}' (#{rc_number_1}) — no cap.")
+                await bot.send_message(cid, f"Attendance limit cleared for '{rc_title}' (ID: {rc_number_1}) — no cap.")
         else:
             logging.info(f"[{_ts()}] Max limit of attendees is set to {limit}")
             if not shh:
@@ -344,7 +344,7 @@ async def wait_limit(message):
                 try:
                     await bot.send_message(
                         uid,
-                        f"⚠️ A new attendance limit was set for *{_esc_md(title)}* (#{rcn}) and you've been moved from IN to the WAITLIST.",
+                        f"⚠️ A new attendance limit was set for *{_esc_md(title)}* (ID: {rcn}) and you've been moved from IN to the WAITLIST.",
                         parse_mode="Markdown",
                     )
                 except Exception:

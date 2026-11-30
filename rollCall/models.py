@@ -312,36 +312,42 @@ class RollCall:
         return (txt + '\n' if len(self.waitList) > 0 else "Waiting:\nNobody") if self.inListLimit != None else ""
     
     # RETURN ALL THE STATES
+    def _heading(self) -> str:
+        """Title, ID and the details block (services.common.rollcall_details)
+        — the same lines the team sheets, publish and reminders show."""
+        from services.common import rollcall_details_text
+        return "Title: " + self.title + "\nID: __RCID__\n" + rollcall_details_text(self) + "\n\n"
+
     def allList(self):
-        try:
-            _datetime = self.finalizeDate.strftime('%d-%m-%Y %H:%M')
-        except Exception:
-            _datetime = 'Yet to decide'
-        txt = "Title: " + self.title + '\nID: ' + "__RCID__" + f"\nEvent time: {_datetime} {self.timezone if _datetime != 'Yet to decide' else ''}\nLocation: {self.location if self.location != None else 'Yet to decide'}\n\n" + (self.inListText() if self.inListText() != 'In:\nNobody\n\n' else '') + (self.outListText() if self.outListText() != 'Out:\nNobody\n\n' else '') + (self.maybeListText() if self.maybeListText() != 'Maybe:\nNobody\n\n' else '') + (self.waitListText() if self.waitListText() != 'Waiting:\nNobody' else '') + 'Max limit: ' + ('∞' if self.inListLimit == None else str(self.inListLimit))
-        return txt
-    
+        """The panel: heading, then IN / OUT / MAYBE / WAITING (non-empty ones)."""
+        return (self._heading()
+                + (self.inListText() if self.inListText() != 'In:\nNobody\n\n' else '')
+                + (self.outListText() if self.outListText() != 'Out:\nNobody\n\n' else '')
+                + (self.maybeListText() if self.maybeListText() != 'Maybe:\nNobody\n\n' else '')
+                + (self.waitListText() if self.waitListText() != 'Waiting:\nNobody' else '')).rstrip("\n")
+
     # RETURN THE FINISH LIST (ONLY IN ERC COMMAND)
     def finishList(self):
-        """The end-of-game summary. When the game had teams they replace the
-        IN list (services.teams.summary_section); otherwise IN is listed."""
-        try:
-            _datetime = self.finalizeDate.strftime('%d-%m-%Y %H:%M')
-        except Exception:
-            _datetime = ''
-        backslash = '\n'
+        """The end-of-game summary: the panel's heading, then the per-head
+        fee, then the lists. When the game had teams they replace the IN
+        list (services.teams.summary_section)."""
         # Same reading of the fee text as dues (first amount), not every digit
         # joined — "600 + 200" was split as 600200. An amount it can't read
         # (or nobody IN) shows no per-head figure rather than a wrong one.
         from services.dues import parse_fee_amount
         _fee_num = parse_fee_amount(self.event_fee)
-        _ind_fee = (str(round(_fee_num / len(self.inList), 2))
+        _ind_fee = (f"{_fee_num / len(self.inList):.2f}".rstrip("0").rstrip(".")
                     if _fee_num is not None and len(self.inList) > 0 else None)
         from services.teams import summary_section
-        _in_section = summary_section(self) or (
-            self.inListText() if self.inListText() != 'In:\nNobody\n\n' else 'In:\nNobody\n\n')
-        txt = "Title: " + self.title + '\nID: ' + '__RCID__' + f"{(backslash + 'Event time: ' + _datetime + ' ' + self.timezone) if _datetime != '' else ''}{(backslash + 'Location:' + self.location) if self.location != None else ''}{(backslash + 'Event Fee: ' + str(self.event_fee)) if self.event_fee != None else backslash * 2 + 'In case of paid event - reach out to organiser for payment contribution'}{(backslash + 'Individual Fee: ' + _ind_fee) if _ind_fee is not None else ''}\n\n" + ("Additional unknown/penalty fees are not included and needs to be handled separately.\n\n" if self.event_fee != None else '') + _in_section + (self.outListText() if self.outListText() != 'Out:\nNobody\n\n' else 'Out:\nNobody\n\n') + (self.maybeListText() if self.maybeListText() != 'Maybe:\nNobody\n\n' else 'Maybe:\nNobody\n\n') + (self.waitListText() if self.waitListText() != 'Waiting:\nNobody' else '') + 'Max limit: ' + ('∞' if self.inListLimit == None else str(self.inListLimit))
-        return txt
-    
+        _in_section = summary_section(self) or self.inListText()
+        if self.event_fee is not None:
+            fee_note = ((f"💰 Per head: {_ind_fee}\n" if _ind_fee is not None else "")
+                        + "Additional unknown/penalty fees are not included and need to be handled separately.\n\n")
+        else:
+            fee_note = "In case of a paid event, reach out to the organiser for payment contribution.\n\n"
+        return (self._heading() + fee_note + _in_section + self.outListText() + self.maybeListText()
+                + (self.waitListText() if self.waitListText() != 'Waiting:\nNobody' else '')).rstrip("\n")
+
     # DELETE A USER
     def delete_user(self, name):
         """Delete a user by name from database and memory"""

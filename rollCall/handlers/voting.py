@@ -176,7 +176,7 @@ async def out_user(message):
             if result["was_in"]:
                 await best_effort(bot.send_message(
                     cid,
-                    f"{format_mention_with_name_md(u)} → OUT for '{_esc_md(rc_title)}' (#{rc_number_1based})",
+                    f"{format_mention_with_name_md(u)} → OUT for '{_esc_md(rc_title)}' (ID: {rc_number_1based})",
                     parse_mode="Markdown",
                 ), "OUT announcement", cid)
             else:

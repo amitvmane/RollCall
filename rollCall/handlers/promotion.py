@@ -61,13 +61,13 @@ async def announce_promotions(
                         await bot.send_message(
                             cid,
                             f"{format_mention_with_name_md(p_obj)} → IN (from WAITING) "
-                            f"for '{_esc_md(rc_title)}' (#{rc_number_1based})",
+                            f"for '{_esc_md(rc_title)}' (ID: {rc_number_1based})",
                             parse_mode="Markdown",
                         )
                     else:
                         await bot.send_message(
                             cid,
-                            f"{p['name']} → IN (from WAITING) for '{rc_title}' (#{rc_number_1based})",
+                            f"{p['name']} → IN (from WAITING) for '{rc_title}' (ID: {rc_number_1based})",
                         )
                 except Exception:
                     logging.warning("Promotion of %r saved; group message not delivered (chat=%s)",

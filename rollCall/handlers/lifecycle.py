@@ -422,13 +422,13 @@ async def notify_proxy_owner_wait_to_in(rc, moved_user: User, cid, title: str, r
         except Exception:
             owner_mention = "Proxy owner"
 
-        txt = f"{owner_mention}, your proxy {format_mention_with_name_md(moved_user)} → IN for '{_esc_md(title)}' (#{rc_number})"
+        txt = f"{owner_mention}, your proxy {format_mention_with_name_md(moved_user)} → IN for '{_esc_md(title)}' (ID: {rc_number})"
         await bot.send_message(cid, txt, parse_mode="Markdown")
 
         try:
             await bot.send_message(
                 owner_id,
-                f"🎉 Your proxy *{_esc_md(moved_user.name)}* got promoted from WAITING → IN for *{_esc_md(title)}* (#{rc_number})!",
+                f"🎉 Your proxy *{_esc_md(moved_user.name)}* got promoted from WAITING → IN for *{_esc_md(title)}* (ID: {rc_number})!",
                 parse_mode="Markdown",
             )
         except Exception:
@@ -991,11 +991,11 @@ async def _cb_vote(call, cid: int, rc_number: int, rc, action: str) -> None:
                 _u = User(user_name_v, user_uname_v, user_id_v, [])
                 await best_effort(bot.send_message(
                     cid,
-                    f"{format_mention_with_name_md(_u)} → WAITING for '{_esc_md(rc.title)}' (#{rc_number})",
+                    f"{format_mention_with_name_md(_u)} → WAITING for '{_esc_md(rc.title)}' (ID: {rc_number})",
                     parse_mode="Markdown",
                 ), "waitlist announcement", cid)
             else:
-                await best_effort(bot.send_message(cid, f"{user_name_v} → WAITING for '{rc.title}' (#{rc_number})"),
+                await best_effort(bot.send_message(cid, f"{user_name_v} → WAITING for '{rc.title}' (ID: {rc_number})"),
                                   "waitlist announcement", cid)
     else:
         await best_effort(bot.answer_callback_query(call.id, "Status updated"), "tap answer", cid)
@@ -1005,11 +1005,11 @@ async def _cb_vote(call, cid: int, rc_number: int, rc, action: str) -> None:
                 _u = User(user_name_v, user_uname_v, user_id_v, [])
                 await best_effort(bot.send_message(
                     cid,
-                    f"{format_mention_with_name_md(_u)} → {label} for '{_esc_md(rc.title)}' (#{rc_number})",
+                    f"{format_mention_with_name_md(_u)} → {label} for '{_esc_md(rc.title)}' (ID: {rc_number})",
                     parse_mode="Markdown",
                 ), "vote announcement", cid)
             else:
-                await best_effort(bot.send_message(cid, f"{user_name_v} → {label} for '{rc.title}' (#{rc_number})"),
+                await best_effort(bot.send_message(cid, f"{user_name_v} → {label} for '{rc.title}' (ID: {rc_number})"),
                                   "vote announcement", cid)
 
     promoted = svc_result.get("promoted")
@@ -1103,7 +1103,7 @@ async def _cb_end_prompt(call, cid: int, rc_number: int, rc) -> None:
         rc_label = "this rollcall"
     try:
         await bot.edit_message_text(
-            f"Are you sure you want to end {rc_label} (#{rc_number})?",
+            f"Are you sure you want to end {rc_label} (ID: {rc_number})?",
             cid, call.message.message_id, reply_markup=markup,
         )
     except Exception as e:
@@ -1246,7 +1246,7 @@ async def _cb_cancelrc_prompt(call, cid: int, rc_number: int, rc) -> None:
     rc_label = f"'{rc.title}'" if rc.title and rc.title != "<Empty>" else "this rollcall"
     try:
         await bot.edit_message_text(
-            f"Cancel {rc_label} (#{rc_number})? No stats will be recorded — use this "
+            f"Cancel {rc_label} (ID: {rc_number})? No stats will be recorded — use this "
             "for a session that didn't happen (rain, too few players, etc.), not one that just ended.",
             cid, call.message.message_id, reply_markup=markup,
         )

@@ -167,6 +167,53 @@ def game_time(rc):
     return when
 
 
+def rollcall_details(rc) -> list[tuple[str, str]]:
+    """THE details of a rollcall wherever it is shown in full — the panel,
+    the end-of-game summary, team sheets, publish, /lineup, Copy text,
+    reminders: [(emoji, text)] for when, where, the fee and how many are IN
+    (of the limit, and waiting). Only what is set; one list, so no two
+    places can show a game differently."""
+    out = []
+    when = game_time(rc)
+    if when is not None:
+        import pytz
+        local = when.astimezone(pytz.timezone(getattr(rc, "timezone", None) or "Asia/Kolkata"))
+        out.append(("🗓", local.strftime("%a %d %b %Y, %I:%M %p")))
+    loc = str(getattr(rc, "location", None) or "").strip()
+    if loc:
+        out.append(("📍", loc))
+    fee = getattr(rc, "event_fee", None)
+    if fee not in (None, ""):
+        out.append(("💰", f"Fee {fee}"))
+    limit = getattr(rc, "inListLimit", None)
+    n_in = len(getattr(rc, "inList", None) or [])
+    waiting = len(getattr(rc, "waitList", None) or [])
+    count = f"{n_in}/{limit} IN" if limit else f"{n_in} IN"
+    out.append(("👥", count + (f" · {waiting} waiting" if waiting else "")))
+    return out
+
+
+def rollcall_details_text(rc) -> str:
+    """rollcall_details as lines for a Telegram message or caption."""
+    return "\n".join(f"{e} {t}" for e, t in rollcall_details(rc))
+
+
+def rollcall_number(rc) -> Optional[int]:
+    """The rollcall's display number (ID 1, 2…) right now, or None."""
+    try:
+        idx = find_rollcall_index(rc.chat_id, rc_db_id(rc))
+    except Exception:
+        return None
+    return None if idx is None else idx + 1
+
+
+def rollcall_name(rc, number: Optional[int] = None) -> str:
+    """How a message names a rollcall: 'Title' (ID: n)."""
+    number = number if number is not None else rollcall_number(rc)
+    title = rc.title if getattr(rc, "title", None) and rc.title != "<Empty>" else "this game"
+    return f"'{title}'" + (f" (ID: {number})" if number else "")
+
+
 def find_rollcall_index(chat_id: int, rollcall_id, mgr=None):
     """0-based position of the OPEN rollcall whose db id is `rollcall_id`,
     or None if it has ended, been cancelled, or never existed here."""

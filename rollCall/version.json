@@ -391,7 +391,7 @@
     },
     {
         "Version": 11.2,
-        "Description": "11.2 — Weather that finds your ground 🌦\n\nWeather:\n🗺 /weather works with Google Maps share links (maps.app.goo.gl) and with ground names like \"Kick Off Turf\".\n🎯 No more forecasts for a wrong place guessed from one word.\n\nDetails: github.com/amitvmane/RollCall/commits/main\n\nType /help for all commands · /weblink for the group web page",
+        "Description": "11.2 — Weather that finds your ground 🌦\n\nWeather:\n🗺 /weather works with Google Maps share links (maps.app.goo.gl) and with ground names like \"Kick Off Turf\".\n🎯 No more forecasts for a wrong place guessed from one word.\n\nRollcalls & teams:\n📋 The panel, /erc, team sheets, /lineup, publish and reminders all show the same details: ID, time, place, fee and IN count.\n🔢 Every team says how many players it has (and any open spots).\n\nDetails: github.com/amitvmane/RollCall/commits/main\n\nType /help for all commands · /weblink for the group web page",
         "DeployedOnProd": "N",
         "DeployedDatetime": ""
     }

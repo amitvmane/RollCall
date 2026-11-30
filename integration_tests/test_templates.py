@@ -128,7 +128,7 @@ class TestTemplateStart(IntegrationBase):
         await self.start_template(self.msg("/start_template weekly", ADMIN_USER))
         # Panel is now sent immediately (debounce removed); verify panel message was sent
         texts = self.sent_texts()
-        self.assertTrue(any("Max limit:" in t for t in texts),
+        self.assertTrue(any("Title: Weekly Game" in t and "👥" in t for t in texts),
                         f"Expected panel message to be sent, got: {texts}")
 
     async def test_start_template_unknown_name_sends_error(self):

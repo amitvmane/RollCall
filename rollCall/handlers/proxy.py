@@ -128,7 +128,7 @@ async def set_out_for(message):
         # announce only whoever moved up.
         if not manager.get_shh_mode(cid):
             if result["was_in"]:
-                await bot.send_message(cid, f"{proxy_name} → OUT for '{rc_title}' (#{rc_number_1based})")
+                await bot.send_message(cid, f"{proxy_name} → OUT for '{rc_title}' (ID: {rc_number_1based})")
             else:
                 await bot.send_message(cid, f"{proxy_name} is now OUT!")
 

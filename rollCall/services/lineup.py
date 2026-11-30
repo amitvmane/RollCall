@@ -473,11 +473,12 @@ def render_text(rc, lv: dict) -> str:
     emoji = SPORTS.get(lv.get("sport") or "", {}).get("emoji", "⚽")
     if lv.get("kind") == "roles":
         return _roles_text(rc, lv, emoji)
-    lines = [f"{emoji} Lineup — {_title(rc)} · {lv['side']}-a-side"
-             + (f" · {len(lv['teams'])} teams" if lv.get("layout") == "boards" else "")]
+    from services.teams import heading
+    lines = heading(rc, f"{emoji} Lineup")
+    lines[0] += f" · {lv['side']}-a-side" + (f" · {len(lv['teams'])} teams" if lv.get("layout") == "boards" else "")
     for t in lv["teams"]:
         lines.append("")
-        lines.append(f"{t['emoji']} Team {t['label']} ({t['formation']})")
+        lines.append(f"{t['emoji']} Team {t['label']} · {_team_count(t)} ({t['formation']})")
         by_line: dict = {}                       # one row per line, keeper first
         for s in t["slots"]:
             by_line.setdefault(s["pos"].split(":")[0], (s["role"], []))[1].append(s["name"] or "—")
@@ -490,12 +491,22 @@ def render_text(rc, lv: dict) -> str:
     return "\n".join(lines)
 
 
+def _team_count(t: dict) -> str:
+    """'8 players' (placed + subs), with any open spots — so nobody counts by hand."""
+    from services.teams import players
+    n = sum(1 for s in t["slots"] if s["key"]) + len(t["subs"])
+    open_ = sum(1 for s in t["slots"] if not s["key"])
+    return players(n) + (f", {open_} spot{'' if open_ == 1 else 's'} open" if open_ else "")
+
+
 def _roles_text(rc, lv: dict, emoji: str) -> str:
     labels = {c: (e, c) for c, _l, e in ROLES}
-    lines = [f"{emoji} Teams — {_title(rc)}"]
+    from services.teams import heading
+    lines = heading(rc, f"{emoji} Teams")
     for t in lv["teams"]:
         lines.append("")
-        lines.append(f"{t['emoji']} Team {t['label']} ({len(t['slots']) + len(t['subs'])})")
+        from services.teams import players
+        lines.append(f"{t['emoji']} Team {t['label']} · {players(len(t['slots']) + len(t['subs']))}")
         for c in _ROLE_CODES:
             names = [s["name"] for s in t["slots"] if s["role"] == c]
             if names:
@@ -746,7 +757,7 @@ def render_png(rc, lv: dict) -> BytesIO:
 
     for ti, t in enumerate(lv["teams"]):
         color = _TEAM_RGB.get(t["no"], (100, 116, 139))
-        tag = _sanitize(f"Team {t['label']}", bold=True)
+        tag = _sanitize(f"Team {t['label']} · {sum(1 for x in t['slots'] if x['key']) + len(t['subs'])}", bold=True)
         tw = _text_w(d, tag, f_tag) + 24
         ty = y1 - 48 if ti == 0 else y0 + 20
         d.rounded_rectangle([x0 + 24, ty, x0 + 24 + tw, ty + 30], radius=15, fill=color)
@@ -819,11 +830,12 @@ def picture(rc, lv: dict) -> tuple[BytesIO, str]:
     and /lineup pic. The caption carries the game details and the credit."""
     from services import teams as teams_svc
     emoji = SPORTS[lv["sport"]]["emoji"]
-    head = (f"{emoji} Lineup — {_title(rc)} · {lv['side']}-a-side" if lv.get("kind") == "pitch"
-            else f"{emoji} Teams — {_title(rc)}")
+    head, details = teams_svc.heading(rc, f"{emoji} Lineup" if lv.get("kind") == "pitch" else f"{emoji} Teams")
+    if lv.get("kind") == "pitch":
+        head += f" · {lv['side']}-a-side"
     plain = " · ".join(t for _e, t in teams_svc.game_details(rc))
     photo = with_details_band(render_png(rc, lv), plain)
-    return photo, credit_caption(f"{head}\n{teams_svc.details_text(rc)}")
+    return photo, credit_caption(f"{head}\n{details}")
 
 
 def publish_content(rc, tv: dict, teams_text: str, as_picture: bool = False) -> dict:
@@ -835,9 +847,9 @@ def publish_content(rc, tv: dict, teams_text: str, as_picture: bool = False) -> 
     from services import teams as teams_svc
     lv = view(rc, tv)
     if not lv["available"]:
-        return {"text": teams_svc.with_details(teams_text, rc), "photo": None, "caption": None}
+        return {"text": teams_text, "photo": None, "caption": None}
     emit_published(rc, lv)
-    text = teams_svc.with_details(render_text(rc, lv), rc)
+    text = render_text(rc, lv)
     if not as_picture:
         return {"text": text, "photo": None, "caption": None}
     try:

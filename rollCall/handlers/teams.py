@@ -438,7 +438,7 @@ async def lineup_cmd(message):
             photo, caption = lineup_svc.picture(rc, lv)
             await bot.send_photo(cid, photo, caption=lineup_svc.fit_caption(caption), reply_markup=markup)
             return
-        await send_long(cid, teams_svc.with_details(lineup_svc.render_text(rc, lv), rc), reply_markup=markup)
+        await send_long(cid, lineup_svc.render_text(rc, lv), reply_markup=markup)
     except Exception as e:
         await reply_error(message, e)
 

@@ -94,13 +94,21 @@ async def start_template(
     name: str = Path(...),
     _token: AuthedToken = Depends(require_scope("admin")),
 ) -> RollcallResponse:
-    result = await tmpl_svc.start_template(
-        chat_id=chat_id,
-        name=name,
-        admin_user_id=body.admin_user_id,
-        admin_name=body.admin_name,
-        extra_title=body.extra_title,
-    )
+    # Same as POST …/rollcalls: serialise with votes and /erc (CLAUDE.md's
+    # chat-mutation rule), then post the panel — and with it the one-time
+    # setup note — into the group. This route did neither, so a rollcall
+    # started from it was invisible in Telegram until someone voted.
+    from rollcall_manager import manager as _mgr
+    from api.telegram_mirror import mirror_panel_to_telegram
+    async with _mgr.get_chat_write_lock(chat_id):
+        result = await tmpl_svc.start_template(
+            chat_id=chat_id,
+            name=name,
+            admin_user_id=body.admin_user_id,
+            admin_name=body.admin_name,
+            extra_title=body.extra_title,
+        )
+    await mirror_panel_to_telegram(chat_id, result["rc_index"] + 1, force_new=True)
     return RollcallResponse(**result)
 
 

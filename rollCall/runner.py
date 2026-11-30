@@ -802,6 +802,8 @@ async def _recover_telegram_panels() -> None:
     for cid, rc_num, title in pending:
         try:
             await show_panel_for_rollcall(cid, rc_num, force_new=True)
+            from handlers.lifecycle import post_setup_note
+            await post_setup_note(cid, rc_num)
             logger.info(f"  ✅ Announced: chat {cid} rollcall #{rc_num} '{title}'")
         except Exception as e:
             logger.warning(f"  ⚠️  Could not announce rollcall {cid}#{rc_num}: {e}")

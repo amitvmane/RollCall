@@ -47,6 +47,51 @@ def _build_panel_text(rc, rc_number: int) -> str:
     return rc.allList().replace("__RCID__", str(rc_number))
 
 
+def setup_note_text(rc, rc_number: int, dues_enabled: bool = False):
+    """The one-time 'not set yet' note for a rollcall that just opened, or
+    None when its time, location and fee are all set. The panel hides an
+    unset line, so this is where an admin hears it's missing — once, at
+    open, never on a redraw."""
+    from services.common import game_time
+    suffix = f" ::{rc_number}" if rc_number > 1 else ""
+    missing = []
+    if game_time(rc) is None:
+        missing.append(("time", f"/srt DD-MM-YYYY HH:MM{suffix}"))
+    if not str(getattr(rc, "location", None) or "").strip():
+        missing.append(("location", f"/loc <place>{suffix}"))
+    if getattr(rc, "event_fee", None) in (None, ""):
+        missing.append(("fee (needed for /settle_dues)" if dues_enabled else "fee",
+                        f"/ef <amount>{suffix}"))
+    if not missing:
+        return None
+    from services.common import rollcall_name
+    return (f"📝 Not set yet for {rollcall_name(rc, rc_number)}: "
+            + ", ".join(m for m, _ in missing) + ".\nAdmins can set them with:\n"
+            + "\n".join(c for _, c in missing))
+
+
+async def post_setup_note(cid: int, rc_number: int) -> None:
+    """Post setup_note_text after a NEW rollcall's panel — every way one
+    opens (/src, /repeat, templates, schedules, web, REST) calls this once.
+    Best-effort and quiet in shh mode; never call it under the chat lock."""
+    try:
+        from identity_space import is_local_chat
+        if is_local_chat(cid) or manager.get_shh_mode(cid):
+            return
+        rc = manager.get_rollcall(cid, rc_number - 1)
+        if rc is None:
+            return
+        dues = bool((db.get_or_create_chat(cid) or {}).get("dues_enabled"))
+        text = setup_note_text(rc, rc_number, dues)
+    except Exception:
+        # A note is never worth failing the open it follows (the scheduler
+        # still has to stamp and start the reminder loop after this).
+        logging.exception("[setup note] chat=%s rc=%s", cid, rc_number)
+        return
+    if text:
+        await best_effort(bot.send_message(cid, text), "setup note", cid)
+
+
 _NOT_DONE = object()
 
 
@@ -570,16 +615,9 @@ async def start_roll_call(message):
             if repeat_msg:
                 await bot.send_message(cid, repeat_msg)
 
-        # Dues reminder: prompt the admin to set the ground cost now so it
-        # isn't forgotten before /erc.  Only shown in non-shh mode.
-        chat_row = db.get_or_create_chat(cid)
-        if chat_row.get("dues_enabled") and not manager.get_shh_mode(cid):
-            await bot.send_message(
-                cid,
-                "💰 *Dues active* — set the ground cost now so it's ready for `/settle_dues`:\n"
-                "`/ef <amount>`  e.g. `/ef 600`",
-                parse_mode="Markdown",
-            )
+        # What's not set yet (time/location/fee) — once, here. It also
+        # carries the old dues "set the ground cost" nudge.
+        await post_setup_note(cid, rc_number_1based)
 
     except Exception as e:
         await reply_error(cid, e)
@@ -652,6 +690,8 @@ async def repeat_roll_call(message):
             )
             if repeat_msg:
                 await bot.send_message(cid, repeat_msg)
+
+        await post_setup_note(cid, rc_number_1based)
     except Exception as e:
         await reply_error(cid, e)
 

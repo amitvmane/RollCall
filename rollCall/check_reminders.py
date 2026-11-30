@@ -738,6 +738,10 @@ async def _auto_start_from_template(chat_id: int, tmpl: dict, stamp_date: str = 
                 f"[scheduler] Failed to announce auto-started rollcall '{title}' for chat {chat_id}"
             )
 
+    # The one-time "not set yet" note, as after /src (best-effort).
+    from handlers.lifecycle import post_setup_note
+    await post_setup_note(chat_id, rc_number)
+
     await _warn_unsettled_dues(chat_id)
 
     logging.info(
@@ -1066,6 +1070,9 @@ async def _fire_scheduled_rollcalls():
                     )
                 except Exception:
                     logging.exception("[scheduler] Fallback announce also failed for '%s'", title)
+
+            from handlers.lifecycle import post_setup_note
+            await post_setup_note(chat_id, rc_number)
 
             # Template path: services.templates.start_template already did
             # this. The bare-title fallback didn't go through a service.

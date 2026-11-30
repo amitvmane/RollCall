@@ -101,12 +101,17 @@ class TestEnableDisableDuesMarkdown(unittest.IsolatedAsyncioTestCase):
 
 
 class TestStartRollCallDuesHintMarkdown(unittest.IsolatedAsyncioTestCase):
+    """The dues "set the ground cost" nudge now rides in the one-time setup
+    note (post_setup_note), which is sent as plain text — no Markdown to
+    break on /settle_dues's underscore."""
 
-    async def test_dues_active_hint_settle_dues_mention_is_safe(self):
+    async def test_dues_hint_is_in_the_plain_text_setup_note(self):
         import bot_state
         bot_state.bot.send_message = AsyncMock(return_value=MagicMock(message_id=1))
         mgr = _make_lock_manager()
-        mgr.get_rollcall.return_value = MagicMock()
+        mgr.get_shh_mode.return_value = False
+        rc = MagicMock(finalizeDate=None, location=None, event_fee=None, title="Sunday")
+        mgr.get_rollcall.return_value = rc
 
         with patch("handlers.lifecycle.admin_rights", new=AsyncMock(return_value=True)), \
              patch("handlers.lifecycle.manager", mgr), \
@@ -121,10 +126,10 @@ class TestStartRollCallDuesHintMarkdown(unittest.IsolatedAsyncioTestCase):
             await start_roll_call(_msg("/src Sunday"))
 
         calls = bot_state.bot.send_message.call_args_list
-        dues_hint_calls = [c for c in calls if "Dues active" in c.args[1]]
-        self.assertEqual(len(dues_hint_calls), 1)
-        text = dues_hint_calls[0].args[1]
-        self.assertFalse(_bare_and_unescaped(text, "/settle_dues"), text)
+        notes = [c for c in calls if "Not set yet" in c.args[1]]
+        self.assertEqual(len(notes), 1)
+        self.assertIn("/settle_dues", notes[0].args[1])
+        self.assertIsNone(notes[0].kwargs.get("parse_mode"))
 
 
 class TestPenaltyPanelTierViewMarkdown(unittest.TestCase):

@@ -33,6 +33,12 @@ async def mirror_panel_to_telegram(
         )
         await show_panel_for_rollcall(chat_id, rc_number_1based, force_new=force_new)
         logging.info("[mirror] panel updated ok chat=%s rc=%s", chat_id, rc_number_1based)
+        if force_new:
+            # force_new is how web/REST post a rollcall that just OPENED
+            # (start, start-template) — the one-time "not set yet" note
+            # follows its panel there exactly as after /src.
+            from handlers.lifecycle import post_setup_note
+            await post_setup_note(chat_id, rc_number_1based)
     except Exception:
         logging.warning(
             "[mirror] telegram panel update failed chat=%s rc=%s",

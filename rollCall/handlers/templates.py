@@ -560,8 +560,9 @@ async def start_template(message):
         await reply_error(message, e)
         return
 
-    from handlers.lifecycle import show_panel_for_rollcall
+    from handlers.lifecycle import show_panel_for_rollcall, post_setup_note
     await show_panel_for_rollcall(cid, result["number"])
+    await post_setup_note(cid, result["number"])
     # Reminder/auto-close loop: started by templates_svc.start_template.
 
 

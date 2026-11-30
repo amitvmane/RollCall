@@ -19,6 +19,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from typing import Optional
+from urllib.parse import urlparse
 
 import db
 
@@ -284,7 +285,10 @@ def summary_text(chat_id: int, days=7) -> str:
     if hooks:
         lines.append("\nWebhooks:")
         for w in hooks[:5]:
-            lines.append(f"🪝 {w['url'][:60]} — {w['delivered']} delivered, {w['failed']} failed"
+            # Host only: this goes to the group chat, and many hook URLs carry
+            # their secret in the path or query (Discord, Slack, ?token=).
+            host = urlparse(w["url"]).netloc or "webhook"
+            lines.append(f"🪝 {host} — {w['delivered']} delivered, {w['failed']} failed"
                          + (f", {w['pending']} retrying" if w["pending"] else "")
                          + ("" if w["active"] else " (off)"))
     lines.append("\nCharts and per-key details: web page → Admin → 🔌 Integrations → Usage.")

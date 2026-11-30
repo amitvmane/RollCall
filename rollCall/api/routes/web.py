@@ -1797,6 +1797,14 @@ def _member_of(group_token: str, id_token: str) -> tuple[int, int]:
     return chat_id, uid
 
 
+def _require_taking_part(chat_id: int, uid: int) -> None:
+    """403 unless this person may take part here (services.local_groups.may_take_part):
+    a group with join approval is for its approved members, not anyone signed in."""
+    from services.local_groups import may_take_part
+    if not may_take_part(chat_id, uid):
+        raise HTTPException(status_code=403, detail="This group is for its members — ask to join first.")
+
+
 @router.get(
     "/web/group/{group_token}/recap",
     response_model=WebRecapResponse,
@@ -1829,7 +1837,8 @@ async def web_member_stats(
     chat_id, viewer = _member_of(group_token, id_token or "")
     # A portal sign-in token isn't bound to one chat — check the viewer is
     # actually known in this group before showing anyone's record.
-    if _db.get_member_display_info(chat_id, viewer) is None:
+    # An ACTIVE member (or admin): someone who left or was removed keeps their row.
+    if not (_db.is_active_chat_member(chat_id, viewer) or _db.is_web_admin(chat_id, viewer)):
         raise HTTPException(status_code=403, detail="Only members of this group can see members' stats.")
     if user_id:
         p = stats_svc.member_stats(chat_id, user_id=user_id)
@@ -1864,6 +1873,7 @@ async def web_rollcall_weather(
     # Signed-in only: each call can reach the forecast services, and the
     # group link alone is shared freely. Cached per place and hour anyway.
     chat_id, _uid = _member_of(group_token, id_token or "")
+    _require_taking_part(chat_id, _uid)
     from rollcall_manager import manager as _mgr
     from services import weather as weather_svc
     rc = next((r for r in _mgr.get_rollcalls(chat_id) if r.id == rollcall_id), None)
@@ -1890,6 +1900,7 @@ async def web_rollcall_teams(
     # make, reshuffle and move until the teams lock; lock/unlock and
     # publish are an admin's call. Signed-in only, so every move has a name on it.
     chat_id, uid = _member_of(group_token, id_token or "")
+    _require_taking_part(chat_id, uid)
     from rollcall_manager import manager as _mgr
     from services import teams as teams_svc
     from services import lineup as lineup_svc

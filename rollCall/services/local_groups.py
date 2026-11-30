@@ -336,6 +336,19 @@ def decide_request(chat_id: int, user_id: int, approve: bool, *, actor_user_id: 
     return {"user_id": user_id, "approved": approve, "name": req["name"]}
 
 
+def may_take_part(chat_id: int, user_id: int) -> bool:
+    """Whether a signed-in person may take part from the web page — vote,
+    make or move teams. The one rule behind gate_web_vote: open groups take
+    anyone with the link; a group with join approval takes active members,
+    its admins, and Telegram people in a Telegram group (Telegram decides
+    who is in those)."""
+    if not needs_approval(chat_id):
+        return True
+    if db.is_active_chat_member(chat_id, user_id) or db.is_web_admin(chat_id, user_id):
+        return True
+    return not is_local_user(user_id) and not is_local_chat(chat_id)
+
+
 def gate_web_vote(chat_id: int, user_id: Optional[int], member_info, name: str) -> None:
     """Refuse a web vote the group's join setting doesn't allow.
 
@@ -344,10 +357,7 @@ def gate_web_vote(chat_id: int, user_id: Optional[int], member_info, name: str) 
     if not needs_approval(chat_id):
         return
     # An ACTIVE member: someone who left or was removed keeps their row.
-    if user_id is not None and ((member_info and db.is_active_chat_member(chat_id, user_id))
-                                or db.is_web_admin(chat_id, user_id)):
-        return
-    if user_id is not None and not is_local_user(user_id) and not is_local_chat(chat_id):
+    if user_id is not None and may_take_part(chat_id, user_id):
         return
     if user_id is None:
         raise insufficientPermissions(

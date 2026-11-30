@@ -72,19 +72,31 @@ def _add(chat_id: int, surface: str, viewer: str, opens: int = 0, votes: int = 0
     row[1] += votes
 
 
-def record_open(chat_id: int, surface: str, viewer: str, session_id: str) -> None:
-    """Hot path (every heartbeat). Counts a page session once. Never raises."""
+def _claim_session(chat_id: int, session_id: str) -> bool:
+    """True the first time this page session is seen today."""
+    day = _today()
+    with _lock:
+        for d in [d for d in _sessions if d != day]:
+            del _sessions[d]
+        seen = _sessions.setdefault(day, set())
+        k = (int(chat_id), str(session_id)[:64])
+        if k in seen or len(seen) >= _MAX_SESSIONS_PER_DAY:
+            return False
+        seen.add(k)
+        return True
+
+
+def record_open(chat_id: int, surface: str, viewer, session_id: str) -> None:
+    """Hot path (every heartbeat, every 30s per open page). Counts a page
+    session once. `viewer` may be a callable — it is only called for a new
+    session, so the heartbeat doesn't verify a token every 30 seconds.
+    Never raises."""
     try:
-        day = _today()
+        if not _claim_session(chat_id, session_id):
+            return
+        key = viewer() if callable(viewer) else viewer
         with _lock:
-            for d in [d for d in _sessions if d != day]:
-                del _sessions[d]
-            seen = _sessions.setdefault(day, set())
-            k = (int(chat_id), str(session_id)[:64])
-            if k in seen or len(seen) >= _MAX_SESSIONS_PER_DAY:
-                return
-            seen.add(k)
-            _add(chat_id, clean_surface(surface), viewer, opens=1)
+            _add(chat_id, clean_surface(surface), key, opens=1)
     except Exception:
         logging.exception("app_usage.record_open")
 
@@ -262,6 +274,8 @@ def render_text(s: dict) -> str:
     lines = [f"📱 App use outside Telegram chat — last {s['days']} days"]
     if not s["opens"] and not s["web_votes"]:
         lines.append("Nobody has opened the group page yet.")
+    else:
+        lines.append(unique_line(s))
     for b in s["surfaces"]:
         if b["people"] or b["opens"]:
             lines.append(f"{ICONS[b['surface']]} {b['label']}: {b['opens']} opens · {b['people']} "
@@ -272,6 +286,16 @@ def render_text(s: dict) -> str:
     if s["guest_visits"]:
         lines.append("People not signed in are counted once per day they visit.")
     return "\n".join(lines)
+
+
+def unique_line(s: dict) -> str:
+    """'👤 27 unique people signed in · 5 visits not signed in' — the surface
+    rows count someone who uses two of them in both; this counts them once."""
+    n = s["signed_in_people"]
+    line = f"👤 {n} unique {'person' if n == 1 else 'people'} signed in"
+    if s["guest_visits"]:
+        line += f" · {s['guest_visits']} visit{'' if s['guest_visits'] == 1 else 's'} not signed in"
+    return line
 
 
 def all_groups(days: int = WINDOW_DAYS, top: int = 5) -> dict:
@@ -302,7 +326,8 @@ def owner_lines(days: int = WINDOW_DAYS) -> list:
     by = {b["surface"]: b for b in t["surfaces"]}
     lines = [f"📱 App use ({days}d): {a['groups_using']} group(s) · {t['opens']} opens — "
              + " · ".join(f"{LABELS[s]} {by[s]['opens']}" for s in SURFACES)
-             + (f" · web votes {t['web_vote_share']}% of {t['all_votes']}" if t["all_votes"] else "")]
+             + (f" · web votes {t['web_vote_share']}% of {t['all_votes']}" if t["all_votes"] else ""),
+             "   " + unique_line(t)]
     for g in a["top"]:
         name = ""
         try:

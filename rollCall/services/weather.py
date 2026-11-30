@@ -102,13 +102,14 @@ def _is_maps_host(url: str) -> bool:
     return u.scheme == "https" and bool(_MAPS_HOST_RE.match((u.hostname or "").lower()))
 
 
-def _from_maps_url(url: str) -> tuple[tuple[float, float] | None, str | None]:
+def _from_maps_url(url: str, _depth: int = 0) -> tuple[tuple[float, float] | None, str | None]:
     """(coordinates, place text) read from a full Google Maps URL."""
     from urllib.parse import parse_qs, unquote_plus, urlparse
     u = urlparse(url)
     qs = parse_qs(u.query)
-    if (u.hostname or "").startswith("consent.") and qs.get("continue"):
-        return _from_maps_url(qs["continue"][0])
+    if (u.hostname or "").startswith("consent.") and qs.get("continue") and _depth < _MAX_HOPS:
+        # Bounded: a link can nest consent pages inside each other.
+        return _from_maps_url(qs["continue"][0], _depth + 1)
     m = _PIN_RE.search(url)
     if m:
         return (float(m.group(1)), float(m.group(2))), None

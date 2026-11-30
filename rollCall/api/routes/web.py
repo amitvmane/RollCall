@@ -302,8 +302,14 @@ async def web_group_heartbeat(
     # Usage stats: which surface this page session runs in (services/app_usage).
     from services import app_usage
     chat_id = int(chat["chat_id"])
-    uid = verify_identity_token(id_token, chat_id=chat_id) if id_token else None
-    app_usage.record_open(chat_id, body.surface, app_usage.viewer_key(uid, viewer_key), body.session_id)
+
+    def _viewer():   # only for a session's first heartbeat — not every 30s
+        try:
+            uid = verify_identity_token(id_token, chat_id=chat_id) if id_token else None
+        except Exception:
+            uid = None
+        return app_usage.viewer_key(uid, viewer_key)
+    app_usage.record_open(chat_id, body.surface, _viewer, body.session_id)
 
 
 @router.get(
@@ -1656,16 +1662,17 @@ async def vote_web(
         username=body.username or None,
     )
 
-    if loc:
-        from services import app_usage
-        app_usage.record_web_vote(loc[0], body.surface, app_usage.viewer_key(
-            verified_user_id, request.client.host if request.client else None))
-
     promoted = data.pop("promoted", [])
     replaced = data.pop("replaced_guest", None)
     voter_name = data.pop("voter_name", None) or body.name
     voter_status = data.pop("voter_status", None) or body.vote
     changed = data.pop("changed", True)
+    if loc and changed:
+        # Same rule as the all-votes count: a repeat that changed nothing
+        # isn't a vote, or the web's share would read high.
+        from services import app_usage
+        app_usage.record_web_vote(loc[0], body.surface, app_usage.viewer_key(
+            verified_user_id, request.client.host if request.client else None))
 
     # Reflect the web vote in the Telegram group — notification so the vote is
     # visible in chat history, then panel update so the list stays current.

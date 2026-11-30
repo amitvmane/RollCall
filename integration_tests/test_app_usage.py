@@ -33,6 +33,9 @@ class TestCounting(IntegrationBase):
         self.assertEqual((by["app"]["opens"], by["app"]["people"]), (1, 1))
         self.assertEqual(s["signed_in_people"], 2)
         self.assertEqual(s["guest_visits"], 1)
+        # u2 used both the browser and the app: in both rows, once here.
+        self.assertEqual(au.unique_line(s), "👤 2 unique people signed in · 1 visit not signed in")
+        self.assertIn(au.unique_line(s), au.render_text(s))
 
     def test_no_address_is_stored(self):
         from services import app_usage as au
@@ -109,3 +112,38 @@ class TestRoutes(IntegrationBase):
         get_mock_bot().send_message.reset_mock()
         await group_health_cmd(self.msg("/group_health", ADMIN_USER))
         self.assertTrue(any("📱 App use outside Telegram chat" in t for t in self.sent_texts()), self.sent_texts())
+
+
+class TestReviewFixes(TestRoutes):
+    """Review of the day's changes (2026-11-30)."""
+
+    def test_heartbeat_verifies_the_token_once_per_session_not_every_30s(self):
+        from api.identity import issue_identity_token
+        hdr = {"X-Identity-Token": issue_identity_token(USERS[0]["id"])}
+        with patch("api.routes.web.verify_identity_token", wraps=__import__("api.identity", fromlist=["x"]).verify_identity_token) as v:
+            for _ in range(5):
+                self.client.post(f"/api/v1/web/group/{self.token}/heartbeat",
+                                 json={"session_id": "s1", "surface": "miniapp"}, headers=hdr)
+        self.assertEqual(v.call_count, 1)
+
+    async def test_a_repeat_web_vote_that_changes_nothing_is_not_counted(self):
+        await self.start_rc("Game")
+        rc_token = self.rc().web_token
+        for _ in range(2):   # a guest double-tap: the second is a no-op
+            r = self.client.post(f"/api/v1/web/{rc_token}/vote",
+                                 json={"name": "Zed", "vote": "in", "surface": "browser"})
+            self.assertEqual(r.status_code, 200, r.text)
+        from services import app_usage
+        s = app_usage.summary(CHAT_ID)
+        self.assertEqual((s["web_votes"], s["all_votes"]), (1, 1))
+
+
+class TestMapsLinkDepth(IntegrationBase):
+
+    def test_nested_consent_links_stop(self):
+        from urllib.parse import quote
+        from services.weather import _from_maps_url
+        url = "https://www.google.com/maps/@12.97,77.59,17z"
+        for _ in range(400):    # deeper than Python's recursion limit allows unbounded
+            url = "https://consent.google.com/m?continue=" + quote(url, safe="")
+        self.assertEqual(_from_maps_url(url), (None, None))

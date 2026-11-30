@@ -2331,7 +2331,11 @@ function _appUsageHtml(u){
       <span class="au-num">${n(s.opens)} opens · ${n(s.people)} ${s.people===1?"person":"people"}</span>
     </div>`).join("");
   const votes=u.all_votes?`<div class="vp-summary">🗳 <strong>${n(u.web_votes)}</strong> of ${n(u.all_votes)} votes were cast on the web (<strong>${n(u.web_vote_share)}%</strong>); the rest in Telegram.</div>`:"";
+  // Unique across all three: someone on both the Mini App and a browser is
+  // in both rows above but counted once here.
+  const uniq=used.length?`<div class="vp-summary">👤 <strong>${n(u.signed_in_people)}</strong> unique ${u.signed_in_people===1?"person":"people"} signed in${u.guest_visits?` · ${n(u.guest_visits)} visit${u.guest_visits===1?"":"s"} not signed in`:""}</div>`:"";
   return `<div class="stats-section-hdr">📱 How the group uses the app <small>(last ${n(u.days)} days)</small></div>
+    ${uniq}
     ${rows?`<div class="au-list">${rows}</div>`:'<div class="vp-summary">Nobody has opened the group page yet.</div>'}
     ${votes}
     <div class="vp-summary">🔔 ${n(u.bell_on)} with the bell on · ✉️ ${n(u.email_only_members)} member${u.email_only_members===1?"":"s"} without Telegram</div>
@@ -3425,7 +3429,8 @@ function _syncAdminRcControls(){
   const endRow=document.getElementById("end-rc-row");
   if(endRow)endRow.style.display=show?"":"none";
   const addGuest=document.getElementById("add-guest");
-  if(addGuest)addGuest.classList.toggle("hidden",!show);
+  // Group pages only: the proxy-vote route is addressed by the group token.
+  if(addGuest)addGuest.classList.toggle("hidden",!(show&&IS_GROUP));
 }
 
 // ── Admin menu: two levels, one panel at a time ───────────────────────────
@@ -4522,7 +4527,8 @@ window.closeAddGuest=function(){
   document.getElementById("add-guest-open")?.classList.remove("hidden");
 };
 window.addGuestKey=function(ev){
-  if(ev&&ev.key==="Enter"){ev.preventDefault();doProxyVoteWeb("in");}
+  // Not while an IME is composing — that Enter picks a word, not "add".
+  if(ev&&ev.key==="Enter"&&!ev.isComposing&&ev.keyCode!==229){ev.preventDefault();doProxyVoteWeb("in");}
   else if(ev&&ev.key==="Escape")closeAddGuest();
 };
 window.doProxyVoteWeb=async function(voteType){

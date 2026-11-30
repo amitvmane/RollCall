@@ -487,6 +487,10 @@ body.tg-mode .comment-input{background:var(--card);color:var(--text);border-colo
 .guest-tag{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;border:1px solid var(--border);color:var(--sub);font-size:.66rem;font-weight:600;line-height:1.5;vertical-align:middle;flex-shrink:0}
 .add-guest{margin-top:10px;padding-top:10px;border-top:1px solid var(--border)}
 .add-guest-open{width:100%;min-height:44px;padding:9px;border-radius:8px;border:1.5px dashed var(--border);background:transparent;color:var(--accent);font-weight:600;font-size:.88rem;cursor:pointer;font-family:var(--font-body)}
+.add-guest-form{margin-top:2px;padding:10px 12px 12px;border-radius:12px;border:1.5px dashed var(--accent);background:var(--bg);background:color-mix(in srgb,var(--accent) 8%,var(--card))}
+.add-guest-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.add-guest-title{font-weight:700;font-size:.92rem;color:var(--accent)}
+.add-guest-x{min-width:40px;min-height:40px;border:0;background:transparent;color:var(--sub);font-size:1rem;cursor:pointer;border-radius:8px}
 .add-guest-hint{font-size:.76rem;color:var(--sub);margin-bottom:8px}
 .add-guest-input{width:100%;box-sizing:border-box;min-height:44px;padding:9px 12px;border-radius:8px;border:1.5px solid var(--border);background:var(--bg);color:var(--text);font-size:16px}
 .add-guest-sugg{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
@@ -496,7 +500,6 @@ body.tg-mode .comment-input{background:var(--card);color:var(--text);border-colo
 .add-guest-btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 .add-guest-btn{flex:1 1 0;min-width:64px;min-height:44px;padding:9px 6px;border-radius:8px;border:none;font-weight:600;font-size:.85rem;background:var(--border);color:var(--text);cursor:pointer;font-family:var(--font-body)}
 .add-guest-btn.in{background:var(--in);color:#08170F}
-.add-guest-btn.done{background:transparent;border:1.5px solid var(--border);color:var(--sub)}
 
 /* ── States ── */
 .center{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:60vh;gap:12px;text-align:center}

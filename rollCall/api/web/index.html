@@ -396,29 +396,33 @@
         <button class="vote-btn out"   data-vote="out"   id="btn-out"  ><span class="vb-icon">❌</span><span class="vb-label">OUT</span></button>
         <button class="vote-btn maybe" data-vote="maybe" id="btn-maybe"><span class="vb-icon">🤔</span><span class="vb-label">MAYBE</span></button>
       </div>
+      <!-- Add someone (admins, while a rollcall is open): /sif on the page,
+           beside the vote buttons — adding a guest is a vote. Static markup
+           (only #vote-status-row is redrawn), so a poll never wipes the name
+           being typed. Shown/hidden with #end-rc-row (_syncAdminRcControls). -->
+      <div id="add-guest" class="add-guest hidden">
+        <button type="button" id="add-guest-open" class="add-guest-open" data-on-click="openAddGuest">➕ Add someone else (guest / +1)</button>
+        <div id="add-guest-form" class="add-guest-form hidden">
+          <div class="add-guest-head">
+            <span class="add-guest-title">➕ Add someone else</span>
+            <button type="button" class="add-guest-x" aria-label="Close" data-on-click="closeAddGuest">✕</button>
+          </div>
+          <div class="add-guest-hint">Not your own vote — this puts a guest or +1 who isn't on Telegram on the list (same as /sif). Pick a name used before to keep their stats together.</div>
+          <input id="proxy-name-input" class="add-guest-input" type="text" placeholder="Name" maxlength="64" autocomplete="off" autocapitalize="words"
+                 data-on-input="renderGuestSuggestions" data-on-keydown="addGuestKey" data-args='[{"$":"event"}]'/>
+          <div id="add-guest-sugg" class="add-guest-sugg"></div>
+          <div class="add-guest-btns">
+            <button type="button" class="add-guest-btn in" data-on-click="doProxyVoteWeb" data-args='["in"]'>Add as IN</button>
+            <button type="button" class="add-guest-btn" data-on-click="doProxyVoteWeb" data-args='["out"]'>Add as OUT</button>
+            <button type="button" class="add-guest-btn" data-on-click="doProxyVoteWeb" data-args='["maybe"]'>Add as MAYBE</button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <!-- Lists -->
     <div class="card" id="lists-card">
       <div id="lists-container"></div>
-      <!-- Add someone (admins, while a rollcall is open): /sif on the page.
-           Outside #lists-container so a poll's redraw never wipes the name
-           being typed. Shown/hidden with #end-rc-row (_syncAdminRcControls). -->
-      <div id="add-guest" class="add-guest hidden">
-        <button type="button" id="add-guest-open" class="add-guest-open" data-on-click="openAddGuest">➕ Add someone</button>
-        <div id="add-guest-form" class="add-guest-form hidden">
-          <div class="add-guest-hint">Someone who isn't on Telegram (guest, +1) — same as /sif. Pick a name used before to keep their stats together.</div>
-          <input id="proxy-name-input" class="add-guest-input" type="text" placeholder="Name" maxlength="64" autocomplete="off" autocapitalize="words"
-                 data-on-input="renderGuestSuggestions" data-on-keydown="addGuestKey" data-args='[{"$":"event"}]'/>
-          <div id="add-guest-sugg" class="add-guest-sugg"></div>
-          <div class="add-guest-btns">
-            <button type="button" class="add-guest-btn in" data-on-click="doProxyVoteWeb" data-args='["in"]'>✅ IN</button>
-            <button type="button" class="add-guest-btn" data-on-click="doProxyVoteWeb" data-args='["out"]'>❌ OUT</button>
-            <button type="button" class="add-guest-btn" data-on-click="doProxyVoteWeb" data-args='["maybe"]'>🤔 MAYBE</button>
-            <button type="button" class="add-guest-btn done" data-on-click="closeAddGuest">Done</button>
-          </div>
-        </div>
-      </div>
     </div>
     <!-- Teams — filled by renderTeams() in app.js (group page only) -->
     <div class="card hidden" id="teams-card"></div>

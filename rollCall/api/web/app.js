@@ -4520,7 +4520,7 @@ window.doProxyVoteWeb=async function(voteType){
     // Stay open for the next one — adding three guests is three names, not
     // three trips through a menu.
     if(nameEl){nameEl.value="";nameEl.focus();}
-    toast(`➕ ${name} → ${voteType.toUpperCase()}`,2500);
+    toast(`➕ Added ${name} as ${voteType.toUpperCase()}`,2500);
     renderRollcall(updated);
     renderGuestSuggestions();
   }catch(e){

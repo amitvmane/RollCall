@@ -423,3 +423,102 @@ class TestWebRoutes(_Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestWeatherPlaces(_Base):
+    """Google Maps share links and ground names (2026-11-30)."""
+
+    def _resolve(self, text, fetch=None, redirects=None, fetched=None):
+        from services import weather
+        weather._nominatim_last = 0.0
+
+        async def redirect(url):
+            if fetched is not None:
+                fetched.append(url)
+            return (redirects or {}).get(url)
+        # No cached answer: system_config outlives reset_db.
+        with patch("services.weather._fetch_json", fetch or _geo()), \
+                patch("services.weather._fetch_redirect", redirect), \
+                patch("services.weather.db.get_system_config", return_value=None):
+            return asyncio.run(weather.resolve_location(text))
+
+    def test_short_share_link_follows_to_the_pin(self):
+        fetched = []
+        short = "https://maps.app.goo.gl/AbC123"
+        full = ("https://www.google.com/maps/place/Kick+Off+Turf/@12.9600,77.7400,17z/"
+                "data=!3m1!4b1!4m6!3m5!1s0x0:0x0!8m2!3d12.9698!4d77.7499")
+        place = self._resolve(f"Kick Off Turf {short}", redirects={short: full}, fetched=fetched)
+        self.assertEqual((place["lat"], place["lon"]), (12.9698, 77.7499), "the pin, not the map's centre")
+        self.assertEqual(fetched, [short])
+        self.assertIn("Kick Off Turf", place["label"])
+
+    def test_link_with_only_an_address_is_geocoded_by_its_area(self):
+        short = "https://maps.app.goo.gl/XyZ"
+        full = "https://maps.google.com/?q=Kick+Off+Turf,+5th+Cross,+Whitefield,+Bengaluru&ftid=0x1"
+        seen = []
+        place = self._resolve(short, redirects={short: full},
+                              fetch=_geo(known={"Whitefield": (12.97, 77.75)}, seen=seen))
+        self.assertEqual((place["lat"], place["lon"]), (12.97, 77.75))
+        self.assertFalse(any("goo.gl" in n or "http" in n for n in seen), "the link itself is never looked up")
+
+    def test_links_to_other_sites_are_never_fetched(self):
+        fetched = []
+        for link in ("https://evil.example/r?to=maps", "http://maps.app.goo.gl/AbC",
+                     "https://google.com.evil.example/maps", "https://169.254.169.254/latest"):
+            self._resolve(link, fetched=fetched, fetch=_geo(known={}))
+        self.assertEqual(fetched, [])
+
+    def test_a_redirect_off_google_is_not_followed(self):
+        fetched = []
+        short = "https://maps.app.goo.gl/AbC"
+        self._resolve(short, redirects={short: "https://evil.example/next"}, fetched=fetched, fetch=_geo(known={}))
+        self.assertEqual(fetched, [short])
+
+    def test_ground_name_found_on_openstreetmap(self):
+        place = self._resolve("Kick Off Turf", fetch=_geo(known={}, osm={"Kick Off Turf": (12.96, 77.74)}))
+        self.assertEqual((place["lat"], place["lon"]), (12.96, 77.74))
+        self.assertIn("Kick Off Turf", place["label"])
+
+    def test_a_lone_word_counts_only_when_it_is_a_town(self):
+        self.assertIsNone(self._resolve("Sunday Ground Turf", fetch=_geo(known={"Ground": (1.0, 2.0, "MT")})))
+        place = self._resolve("Indiranagar Turf 3", fetch=_geo(known={"Indiranagar": (12.97, 77.64, "PPLX")}))
+        self.assertEqual((place["lat"], place["lon"]), (12.97, 77.64))
+
+    def test_nothing_answering_is_not_remembered_as_no_such_place(self):
+        from services import weather
+
+        async def down(url, params):
+            return None
+        import uuid
+        name = f"Kick Off Turf {uuid.uuid4().hex[:6]}"
+        with patch("services.weather._fetch_json", down):
+            self.assertIsNone(asyncio.run(weather.resolve_location(name)))
+        with patch("services.weather._fetch_json", _geo(osm={name: (12.9, 77.7)})):
+            weather._nominatim_last = 0.0
+            self.assertIsNotNone(asyncio.run(weather.resolve_location(name)))
+
+
+def _geo(known=None, osm=None, seen=None):
+    """Geocoders: Open-Meteo knows `known` {name: (lat, lon[, feature_code])},
+    Nominatim knows `osm` {name: (lat, lon)}."""
+    known = {"Indiranagar": (12.97, 77.64, "PPLX")} if known is None else known
+    osm = osm or {}
+
+    async def fetch(url, params):
+        if "geocoding-api.open-meteo" in url:
+            name = params["name"]
+            if seen is not None:
+                seen.append(name)
+            hit = known.get(name)
+            if not hit:
+                return {}
+            return {"results": [{"name": name, "admin1": "Karnataka", "latitude": hit[0], "longitude": hit[1],
+                                 "feature_code": hit[2] if len(hit) > 2 else "PPL"}]}
+        if "nominatim" in url:
+            if seen is not None:
+                seen.append(params["q"])
+            hit = osm.get(params["q"])
+            return [{"lat": str(hit[0]), "lon": str(hit[1]), "name": params["q"],
+                     "address": {"suburb": "Whitefield"}}] if hit else []
+        return None
+    return fetch

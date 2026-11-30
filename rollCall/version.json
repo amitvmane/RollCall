@@ -388,5 +388,11 @@
         "Description": "11.1 — No Telegram needed ✉️\n\nWeb:\n✉️ Sign in with email — no Telegram needed; link it to your Telegram account anytime.\n＋ Web-only groups, with optional join approval.\n🔔 Waitlist, vote and dues notices by web push or email.\n👤 Account page: change email, sign out everywhere, delete.\n🔄 The page refreshes when you come back to it.\n\nTeams & games:\n🎯 /sport event | game | football | cricket — set what your group plays.\n🏟 Football: each team's formation on a pitch (2–4 teams); drag players into spots; post it as a picture (/lineup).\n🏏 Cricket: a role for each player — keeper, batter, all-rounder, bowler.\n📋 Published teams show the date, time, place, IN count and fee.\n📍 /location alone shows where the game is.\n\nVoting:\n🔕 /buzz_mute skips people who ignore 3 buzzes, until they vote again.\n\nFixes:\n🌐 A web IN on a full game is announced as WAITING.\n🔁 repeat= never overwrites an existing template.\n🔒 Security hardening for sign-in, API keys and groups.\n\nFor admins:\n🔌 App keys, webhooks and usage stats for partner apps (/help api).\n\nDetails: github.com/amitvmane/RollCall/commits/main\n\nType /help for all commands · /weblink for the group web page",
         "DeployedOnProd": "Y",
         "DeployedDatetime": "30-11-2026 10:57 IST"
+    },
+    {
+        "Version": 11.2,
+        "Description": "11.2 — Weather that finds your ground 🌦\n\nWeather:\n🗺 /weather works with Google Maps share links (maps.app.goo.gl) and with ground names like \"Kick Off Turf\".\n🎯 No more forecasts for a wrong place guessed from one word.\n\nDetails: github.com/amitvmane/RollCall/commits/main\n\nType /help for all commands · /weblink for the group web page",
+        "DeployedOnProd": "N",
+        "DeployedDatetime": ""
     }
 ]

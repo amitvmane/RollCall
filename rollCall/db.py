@@ -1092,6 +1092,22 @@ def create_tables():
             )
         """)
 
+        # How each group uses the app outside the chat — Mini App, browser,
+        # installed app — per day and viewer (services/app_usage.py): group
+        # stats, /group_health and the owner's /health. Pruned at 400 days.
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS app_usage_daily (
+                chat_id  BIGINT NOT NULL,
+                day      TEXT NOT NULL,
+                surface  TEXT NOT NULL,
+                viewer   TEXT NOT NULL,
+                opens    INTEGER NOT NULL DEFAULT 0,
+                votes    INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (chat_id, day, surface, viewer)
+            )
+        """)
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_app_usage_day ON app_usage_daily(day)")
+
         # Hourly traffic counters (services/traffic.py): Telegram updates and
         # REST requests, flushed from memory once a minute.
         cursor.execute("""

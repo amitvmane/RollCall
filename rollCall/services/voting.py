@@ -17,6 +17,8 @@ vote-vs-/erc and vote-vs-vote races.
 from __future__ import annotations
 
 import logging
+
+from services import app_usage as _app_usage
 from datetime import datetime
 
 from exceptions import (
@@ -173,6 +175,7 @@ async def vote_in(
                               rc_number, rollcall_id)
 
 
+@_app_usage.counts_vote
 def vote_in_locked(chat_id, user_id, first_name, username=None, comment=None,
                    rc_number: int = 0, rollcall_id: int | None = None) -> dict:
     """vote_in's body, for a caller that ALREADY holds the chat write lock
@@ -246,6 +249,7 @@ async def vote_out(
                                rc_number, rollcall_id)
 
 
+@_app_usage.counts_vote
 def vote_out_locked(chat_id, user_id, first_name, username=None, comment=None,
                     rc_number: int = 0, rollcall_id: int | None = None) -> dict:
     """vote_out's body for a caller already holding the write lock."""
@@ -323,6 +327,7 @@ async def vote_maybe(
                                  rc_number, rollcall_id)
 
 
+@_app_usage.counts_vote
 def vote_maybe_locked(chat_id, user_id, first_name, username=None, comment=None,
                       rc_number: int = 0, rollcall_id: int | None = None) -> dict:
     """vote_maybe's body for a caller already holding the write lock."""

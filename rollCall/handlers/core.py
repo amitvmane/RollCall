@@ -599,6 +599,12 @@ async def health_command(message):
             lines.append("📈 " + traffic.summary_line())
         except Exception:
             logging.exception("/health traffic line failed")
+        try:
+            from services import app_usage
+            from bot_state import _esc_md
+            lines.extend(_esc_md(x) for x in app_usage.owner_lines())   # group names are free text
+        except Exception:
+            logging.exception("/health app usage lines failed")
         await bot.send_message(cid, "\n".join(lines), parse_mode="Markdown")
     except Exception as e:
         await reply_error(message, e)

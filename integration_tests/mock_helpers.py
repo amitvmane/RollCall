@@ -102,12 +102,17 @@ def reset_db():
         "principal_bindings", "principals",
         "identity_links", "email_login_codes", "join_requests",
         "webhook_deliveries", "webhook_endpoints", "api_hits", "api_tokens", "buzz_log", "email_outbox", "push_subscriptions",
-        "api_idempotency", "api_key_usage",
+        "api_idempotency", "api_key_usage", "app_usage_daily",
     ]:
         try:
             cur.execute(f"DELETE FROM {tbl}")
         except Exception:
             pass
+    try:   # in-memory usage counts not yet flushed belong to the last test
+        from services import app_usage
+        app_usage.reset_for_tests()
+    except Exception:
+        pass
     # system_config also holds once-only stamps keyed by member/game ids.
     # They outlived the rows above, and the suite reuses one DB file across
     # runs, so e.g. the games-milestone test passed on a fresh DB only — a

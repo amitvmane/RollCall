@@ -128,6 +128,13 @@ async def run_periodic_jobs() -> None:
         _au.flush()
     except Exception:
         logging.exception("[periodic] API usage flush failed")
+    try:
+        from services import app_usage as _apu
+        _apu.flush()
+        if datetime.now(timezone.utc).hour == 3 and datetime.now(timezone.utc).minute == 0:
+            _apu.prune()
+    except Exception:
+        logging.exception("[periodic] app usage flush failed")
     if datetime.now(timezone.utc).minute == 0:
         try:
             from api import partner_gateway as _pg

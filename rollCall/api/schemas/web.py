@@ -213,6 +213,7 @@ class WebVoteRequest(BaseModel):
     # format "First (@handle)" when a proxy with the same first name exists.
     username: Optional[str] = Field(None, max_length=64, description="Telegram username (without @) for display-name disambiguation")
     comment: Optional[str] = Field(None, max_length=100, description="Optional note to attach to the vote")
+    surface: Optional[str] = Field(None, max_length=16, description="Where the page runs: miniapp, browser or app (installed) — for usage stats only")
 
 
 class WebProxyVoteRequest(BaseModel):
@@ -225,6 +226,7 @@ class WebProxyVoteRequest(BaseModel):
     proxy_name: str = Field(..., min_length=1, max_length=64, description="Name of the member being voted for")
     vote: Literal["in", "out", "maybe"]
     comment: Optional[str] = Field(None, max_length=100, description="Optional note to attach to the vote")
+    surface: Optional[str] = Field(None, max_length=16, description="Where the page runs: miniapp, browser or app (installed) — for usage stats only")
 
 
 class WebRemoveUserRequest(BaseModel):
@@ -250,6 +252,7 @@ class WebMoveUserRequest(BaseModel):
 
 class WebHeartbeatRequest(BaseModel):
     session_id: str = Field(..., min_length=1, max_length=64, description="Client-generated session UUID (per browser tab)")
+    surface: Optional[str] = Field(None, max_length=16, description="Where the page runs: miniapp, browser or app (installed) — for usage stats only")
 
 
 class WebPresenceResponse(BaseModel):
@@ -415,6 +418,7 @@ class WebGroupStatsResponse(BaseModel):
     vote_peak: Optional[WebStatsVotePeak] = None
     personal: Optional[WebStatsPersonal] = None
     fill_days: Optional[WebStatsFillDays] = None
+    app_usage: Optional[dict] = None   # services.app_usage.summary
 
 
 # ── Web push schemas ──────────────────────────────────────────────────────────

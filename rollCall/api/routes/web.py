@@ -276,6 +276,7 @@ async def web_group_heartbeat(
     request: Request,
     body: WebHeartbeatRequest,
     group_token: str = Path(..., description="Permanent group token"),
+    id_token: Optional[str] = Depends(identity_from_header),
 ) -> None:
     # The view counter is keyed on the caller's address, not on body.session_id.
     # It increments a number that is persistent and shown on the group page,
@@ -292,11 +293,17 @@ async def web_group_heartbeat(
     # let an unauthenticated caller grow server memory with made-up tokens —
     # rate-limited per IP, but not bounded by it. One indexed lookup bounds
     # the keys to groups that exist.
-    if not _db.get_chat_by_group_web_token(group_token):
+    chat = _db.get_chat_by_group_web_token(group_token)
+    if not chat:
         raise HTTPException(404, "Invalid group token")
     viewer_key = request.client.host if request.client else None
     if presence_svc.heartbeat(group_token, body.session_id, viewer_key=viewer_key):
         _db.increment_group_view_count(group_token)
+    # Usage stats: which surface this page session runs in (services/app_usage).
+    from services import app_usage
+    chat_id = int(chat["chat_id"])
+    uid = verify_identity_token(id_token, chat_id=chat_id) if id_token else None
+    app_usage.record_open(chat_id, body.surface, app_usage.viewer_key(uid, viewer_key), body.session_id)
 
 
 @router.get(
@@ -332,6 +339,10 @@ async def get_web_group_stats(
         if id_token else None
     )
     data = stats_svc.web_group_stats(group_token, lookup_name=name, lookup_user_id=user_id)
+    if chat:
+        # Counts only (no names), for everyone who can see the group's stats.
+        from services import app_usage
+        data["app_usage"] = app_usage.summary(int(chat["chat_id"]))
     return WebGroupStatsResponse(**data)
 
 
@@ -797,6 +808,8 @@ async def web_proxy_vote(
     else:
         proxy_result = await proxy_svc.set_maybe_for(**common)
     rc_num = proxy_result.get("rc_number_1based") or body.rollcall_num
+    from services import app_usage
+    app_usage.record_web_vote(chat_id, body.surface, app_usage.viewer_key(actor_user_id, None))
 
     await _send_vote_notification(chat_id, body.proxy_name, body.vote)
     promoted = proxy_result.get("promoted") if isinstance(proxy_result, dict) else None
@@ -1622,6 +1635,7 @@ async def get_web_rollcall(
     summary="Submit a vote via magic-link token",
 )
 async def vote_web(
+    request: Request,
     body: WebVoteRequest,
     token: str = Path(..., description="Per-rollcall magic-link token"),
     x_human_pass: Optional[str] = Header(None, alias="X-Human-Pass"),
@@ -1641,6 +1655,11 @@ async def vote_web(
         tg_user_id=verified_user_id, comment=body.comment,
         username=body.username or None,
     )
+
+    if loc:
+        from services import app_usage
+        app_usage.record_web_vote(loc[0], body.surface, app_usage.viewer_key(
+            verified_user_id, request.client.host if request.client else None))
 
     promoted = data.pop("promoted", [])
     replaced = data.pop("replaced_guest", None)

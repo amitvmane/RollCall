@@ -11,6 +11,8 @@ promotion semantics are identical to real voting.
 from __future__ import annotations
 
 import logging
+
+from services import app_usage as _app_usage
 from datetime import datetime
 
 from exceptions import (
@@ -97,6 +99,7 @@ async def set_in_for(
                                  comment, rc_number, rollcall_id)
 
 
+@_app_usage.counts_vote
 def set_in_for_locked(chat_id, admin_user_id, admin_name, proxy_name, comment=None,
                       rc_number: int = 0, rollcall_id: int | None = None) -> dict:
     """set_in_for's body for a caller already holding the chat write lock."""
@@ -169,6 +172,7 @@ async def set_out_for(
                                   comment, rc_number, rollcall_id)
 
 
+@_app_usage.counts_vote
 def set_out_for_locked(chat_id, admin_user_id, admin_name, proxy_name, comment=None,
                        rc_number: int = 0, rollcall_id: int | None = None) -> dict:
     """set_out_for's body for a caller already holding the chat write lock."""
@@ -235,6 +239,7 @@ async def set_maybe_for(
                                     comment, rc_number, rollcall_id)
 
 
+@_app_usage.counts_vote
 def set_maybe_for_locked(chat_id, admin_user_id, admin_name, proxy_name, comment=None,
                          rc_number: int = 0, rollcall_id: int | None = None) -> dict:
     """set_maybe_for's body for a caller already holding the chat write lock."""

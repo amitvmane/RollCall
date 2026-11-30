@@ -1216,7 +1216,7 @@ async function castVote(voteType){
     const res=await _humanFetch("/api/v1/web/"+token+"/vote",{
       method:"POST",signal:ac.signal,headers:_hdrs,
       body:JSON.stringify({
-        name:currentName,vote:voteType,
+        name:currentName,vote:voteType,surface:_surface(),
         ...(_idToken?{id_token:_idToken}:{}),
         // Username sent so server can format "First (@handle)" when a proxy
         // with the same first name exists (tg-verify stores _verifiedUsername;
@@ -2312,8 +2312,30 @@ function renderStats(d){
   ${rtRows?`<div class="stats-section-hdr">⚡ Fastest Voters</div>${rtRecord}${rtNote}<div class="rt-list">${rtRows}</div>`:""}
   ${fillHtml}
   ${peakHtml}
+  ${_appUsageHtml(d.app_usage)}
   ${ghostRows?`<div class="stats-section-hdr">👻 Ghosts</div><div class="ghost-list">${ghostRows}</div>`:""}
   ${lateRows?`<div class="stats-section-hdr" title="IN → OUT/MAYBE within ${n(d.late_drop_hours)}h of game time">⏰ Late drops <small>(within ${n(d.late_drop_hours)}h of game)</small></div><div class="ghost-list">${lateRows}</div>`:""}`;
+}
+
+// "How the group uses the app" on the stats page — the same numbers as
+// /group_health (services/app_usage.summary). Counts only, no names.
+function _appUsageHtml(u){
+  if(!u)return "";
+  const n=v=>Number(v||0).toLocaleString();
+  const icon={miniapp:"✈️",browser:"🌐",app:"📲"};
+  const used=(u.surfaces||[]).filter(s=>s.opens||s.people);
+  const most=Math.max(1,...used.map(s=>s.opens));
+  const rows=used.map(s=>`<div class="au-row">
+      <span class="au-name">${icon[s.surface]||""} ${esc(s.label)}</span>
+      <span class="au-bar"><span style="width:${Math.max(4,Math.round(100*s.opens/most))}%"></span></span>
+      <span class="au-num">${n(s.opens)} opens · ${n(s.people)} ${s.people===1?"person":"people"}</span>
+    </div>`).join("");
+  const votes=u.all_votes?`<div class="vp-summary">🗳 <strong>${n(u.web_votes)}</strong> of ${n(u.all_votes)} votes were cast on the web (<strong>${n(u.web_vote_share)}%</strong>); the rest in Telegram.</div>`:"";
+  return `<div class="stats-section-hdr">📱 How the group uses the app <small>(last ${n(u.days)} days)</small></div>
+    ${rows?`<div class="au-list">${rows}</div>`:'<div class="vp-summary">Nobody has opened the group page yet.</div>'}
+    ${votes}
+    <div class="vp-summary">🔔 ${n(u.bell_on)} with the bell on · ✉️ ${n(u.email_only_members)} member${u.email_only_members===1?"":"s"} without Telegram</div>
+    <div class="rt-note">Opens = times the page was opened. People who aren't signed in are counted once per day they visit.</div>`;
 }
 
 // ── Presence / heartbeat ──────────────────────────────────────────────────
@@ -2324,13 +2346,23 @@ if (!_sessionId) {
   sessionStorage.setItem("rc_sid", _sessionId);
 }
 
+// Where this page is running, for the group's usage stats
+// (services/app_usage): Telegram's Mini App, the installed app, or a browser.
+function _surface(){
+  if(_inTelegramApp())return "miniapp";
+  if(window.navigator.standalone===true||(window.matchMedia&&window.matchMedia("(display-mode: standalone)").matches))return "app";
+  return "browser";
+}
+
 async function sendHeartbeat() {
   if (!IS_GROUP) return;
   try {
+    const headers = {"Content-Type": "application/json"};
+    if (_idToken) headers["X-Identity-Token"] = _idToken;   // counts a signed-in person once, not per visit
     await fetch(`/api/v1/web/group/${URL_TOKEN}/heartbeat`, {
       method: "POST",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({session_id: _sessionId}),
+      headers,
+      body: JSON.stringify({session_id: _sessionId, surface: _surface()}),
       signal: AbortSignal.timeout(5000),
     });
   } catch(_) {}
@@ -4504,7 +4536,7 @@ window.doProxyVoteWeb=async function(voteType){
   try{
     const res=await fetch(`/api/v1/web/group/${URL_TOKEN}/proxy-vote`,{
       method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({id_token:_idToken,rollcall_num:activeTabIdx+1,rollcall_id:activeRcData.rollcall_id,proxy_name:name,vote:voteType}),
+      body:JSON.stringify({id_token:_idToken,rollcall_num:activeTabIdx+1,rollcall_id:activeRcData.rollcall_id,proxy_name:name,vote:voteType,surface:_surface()}),
       signal:AbortSignal.timeout(10000),
     });
     if(!res.ok){

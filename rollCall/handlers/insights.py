@@ -126,7 +126,9 @@ async def group_health_cmd(message):
     cid = message.chat.id
     try:
         await _require_admin(message)
-        await bot.send_message(cid, health_svc.render_text(health_svc.check(cid)))
+        from services import app_usage
+        await bot.send_message(cid, health_svc.render_text(health_svc.check(cid))
+                               + "\n\n" + app_usage.render_text(app_usage.summary(cid)))
     except Exception as e:
         await reply_error(message, e)
 

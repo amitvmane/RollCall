@@ -453,6 +453,7 @@ function _signOutHere(msg){
   // Admin state is derived from identity, so it has to go with it — otherwise
   // the admin card stays on screen for a signed-out user until a reload.
   _isWebAdmin=false;
+  _syncAdminRcControls();   // End button + Add someone go with it
   const ac=document.getElementById("admin-card");if(ac)ac.classList.add("hidden");
   const dac=document.getElementById("dues-admin-card");if(dac)dac.classList.add("hidden");
   const nb=document.getElementById("admin-nav-btn");if(nb)nb.classList.add("hidden");
@@ -1722,7 +1723,8 @@ function renderLists(){
       // one (up to 100 chars) kept its share of the row while the name was
       // squeezed to "…" — on a phone with the admin controls, to nothing.
       const cm=u.comment?`<span class="li-comment" title="${esc(u.comment)}">${esc(u.comment)}</span>`:"";
-      const tgDot=u.is_proxy===false?'<span class="tg-dot" title="Telegram user"></span>':"";
+      const tgDot=u.is_proxy===false?'<span class="tg-dot" title="Telegram user"></span>'
+        :u.is_proxy?'<span class="guest-tag" title="Added by an admin — not on Telegram">guest</span>':"";
       const adminActs=(_isWebAdmin&&statusKey!=="waiting")?_rowAdminActs(u,statusKey):"";
       return `<li class="${isYou?"you":""}">
         <span class="li-pos">${i+1}</span>${av}
@@ -3205,6 +3207,7 @@ window.toggleAdminPanel=function(){
 //               is the normal case for most members.
 function _setAdminCheckFailed(reason){
   _isWebAdmin=false;
+  _syncAdminRcControls();
   const card=document.getElementById("admin-card");
   if(card)card.classList.add("hidden");
   const warn=document.getElementById("admin-check-warning");
@@ -3385,8 +3388,8 @@ function _syncAdminRcControls(){
   const show=_isWebAdmin&&!!activeRcData;
   const endRow=document.getElementById("end-rc-row");
   if(endRow)endRow.style.display=show?"":"none";
-  const proxyItem=document.getElementById("adm-mi-proxy");
-  if(proxyItem)proxyItem.style.display=show?"":"none";
+  const addGuest=document.getElementById("add-guest");
+  if(addGuest)addGuest.classList.toggle("hidden",!show);
 }
 
 // ── Admin menu: two levels, one panel at a time ───────────────────────────
@@ -3397,7 +3400,6 @@ function _syncAdminRcControls(){
 const ADMIN_SECTIONS={
   settings:{},
   access:{},
-  proxy:{},
   templates:{load:()=>_ensureTemplatesLoaded()},
   scheduled:{load:()=>_ensureScheduledOnceLoaded()},
   merge:{load:()=>_ensureIdentityMergeLoaded()},
@@ -4426,15 +4428,74 @@ window.doCancelRcWeb=async function(){
   }
 };
 
-// ── Proxy vote (admin votes for a non-Telegram member — /sif parity) ─────
+// ── Add someone (admin votes for a non-Telegram member — /sif parity) ────
+// On the rollcall card, not in the admin menu. Names added before are
+// suggested (most recent first) so "Ravi" is reused rather than a typo
+// starting a new person the merge panel then has to fold back in.
 let _proxyVoting=false;
+let _guestNames=null;          // [{name,count,last_seen}] once loaded
+let _guestNamesFor=null;       // URL_TOKEN they were loaded for
+async function _loadGuestNames(){
+  if(_guestNames&&_guestNamesFor===URL_TOKEN)return;
+  try{
+    const res=await fetch(`/api/v1/web/group/${URL_TOKEN}/guest-names`,
+      {headers:{"X-Identity-Token":_idToken},signal:AbortSignal.timeout(8000)});
+    if(!res.ok)return;   // suggestions are a help, never a blocker
+    _guestNames=(await res.json()).guests||[];
+    _guestNamesFor=URL_TOKEN;
+  }catch(e){}
+}
+function _namesOnThisRollcall(){
+  const d=activeRcData||{};
+  return new Set([...(d.in||[]),...(d.out||[]),...(d.maybe||[]),...(d.waiting||[])]
+    .map(u=>(u.name||"").toLowerCase()));
+}
+window.renderGuestSuggestions=function(){
+  const box=document.getElementById("add-guest-sugg");
+  if(!box)return;
+  const q=(document.getElementById("proxy-name-input")?.value||"").trim().toLowerCase();
+  const here=_namesOnThisRollcall();
+  const list=(_guestNames||[]).filter(g=>!here.has(g.name.toLowerCase())
+    &&(!q||g.name.toLowerCase().includes(q))&&g.name.toLowerCase()!==q);
+  // Names starting with what was typed first, then the rest; recency
+  // order (the server's) within each.
+  list.sort((a,b)=>(b.name.toLowerCase().startsWith(q))-(a.name.toLowerCase().startsWith(q)));
+  box.innerHTML=list.slice(0,8).map(g=>
+    `<button type="button" class="add-guest-chip" data-on-click="pickGuestName" data-args="${rcArgs(g.name)}">${esc(g.name)}${g.count?`<span class="agc-n">${g.count}×</span>`:""}</button>`).join("");
+};
+window.pickGuestName=function(name){
+  const el=document.getElementById("proxy-name-input");
+  if(!el)return;
+  el.value=name;
+  el.focus();
+  renderGuestSuggestions();
+};
+window.openAddGuest=async function(){
+  if(!_idToken){toast("Sign in first (top right) — with Telegram or email.",3000);return;}
+  document.getElementById("add-guest-open")?.classList.add("hidden");
+  document.getElementById("add-guest-form")?.classList.remove("hidden");
+  document.getElementById("proxy-name-input")?.focus();
+  renderGuestSuggestions();
+  await _loadGuestNames();
+  renderGuestSuggestions();
+};
+window.closeAddGuest=function(){
+  const el=document.getElementById("proxy-name-input");
+  if(el)el.value="";
+  document.getElementById("add-guest-form")?.classList.add("hidden");
+  document.getElementById("add-guest-open")?.classList.remove("hidden");
+};
+window.addGuestKey=function(ev){
+  if(ev&&ev.key==="Enter"){ev.preventDefault();doProxyVoteWeb("in");}
+  else if(ev&&ev.key==="Escape")closeAddGuest();
+};
 window.doProxyVoteWeb=async function(voteType){
-  if(!_idToken){toast("Verify your Telegram identity first.",3500);return;}
+  if(!_idToken){toast("Sign in first (top right) — with Telegram or email.",3000);return;}
   if(!activeRcData){toast("No active rollcall.",2500);return;}
   if(_proxyVoting)return;
   const nameEl=document.getElementById("proxy-name-input");
   const name=(nameEl?.value||"").trim();
-  if(!name){toast("Enter the member's name first.",2500);return;}
+  if(!name){toast("Type a name or pick one first.",2500);nameEl?.focus();return;}
   _proxyVoting=true;
   try{
     const res=await fetch(`/api/v1/web/group/${URL_TOKEN}/proxy-vote`,{
@@ -4444,16 +4505,22 @@ window.doProxyVoteWeb=async function(voteType){
     });
     if(!res.ok){
       const d=await res.json().catch(()=>({}));
-      throw new Error(d.detail||"Failed to cast proxy vote");
+      throw new Error(d.detail||"Could not add them");
     }
     const updated=await res.json();
     activeRcData=updated;
     if(IS_GROUP&&groupData)groupData.rollcalls[activeTabIdx]=updated;
-    if(nameEl)nameEl.value="";
-    toast(`🗳 ${name} → ${voteType.toUpperCase()}`,2500);
+    // A new name joins the suggestions straight away, at the top.
+    if(_guestNames&&!_guestNames.some(g=>g.name.toLowerCase()===name.toLowerCase()))
+      _guestNames.unshift({name,count:1,last_seen:null});
+    // Stay open for the next one — adding three guests is three names, not
+    // three trips through a menu.
+    if(nameEl){nameEl.value="";nameEl.focus();}
+    toast(`➕ ${name} → ${voteType.toUpperCase()}`,2500);
     renderRollcall(updated);
+    renderGuestSuggestions();
   }catch(e){
-    toast(e.message||"Could not cast proxy vote",4000);
+    toast(e.message||"Could not add them",4000);
   }finally{
     _proxyVoting=false;
   }

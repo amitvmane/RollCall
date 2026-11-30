@@ -557,6 +557,16 @@ class WebIdentityListResponse(BaseModel):
     standalone: List[str] = Field(default_factory=list)
 
 
+class WebGuestName(BaseModel):
+    name: str
+    count: int = 0
+    last_seen: Optional[str] = None
+
+
+class WebGuestNamesResponse(BaseModel):
+    guests: List[WebGuestName]
+
+
 class WebIdentitySuggestion(BaseModel):
     alias_proxy_name: str
     candidate_kind: Literal["user", "proxy"]

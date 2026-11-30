@@ -401,6 +401,24 @@
     <!-- Lists -->
     <div class="card" id="lists-card">
       <div id="lists-container"></div>
+      <!-- Add someone (admins, while a rollcall is open): /sif on the page.
+           Outside #lists-container so a poll's redraw never wipes the name
+           being typed. Shown/hidden with #end-rc-row (_syncAdminRcControls). -->
+      <div id="add-guest" class="add-guest hidden">
+        <button type="button" id="add-guest-open" class="add-guest-open" data-on-click="openAddGuest">➕ Add someone</button>
+        <div id="add-guest-form" class="add-guest-form hidden">
+          <div class="add-guest-hint">Someone who isn't on Telegram (guest, +1) — same as /sif. Pick a name used before to keep their stats together.</div>
+          <input id="proxy-name-input" class="add-guest-input" type="text" placeholder="Name" maxlength="64" autocomplete="off" autocapitalize="words"
+                 data-on-input="renderGuestSuggestions" data-on-keydown="addGuestKey" data-args='[{"$":"event"}]'/>
+          <div id="add-guest-sugg" class="add-guest-sugg"></div>
+          <div class="add-guest-btns">
+            <button type="button" class="add-guest-btn in" data-on-click="doProxyVoteWeb" data-args='["in"]'>✅ IN</button>
+            <button type="button" class="add-guest-btn" data-on-click="doProxyVoteWeb" data-args='["out"]'>❌ OUT</button>
+            <button type="button" class="add-guest-btn" data-on-click="doProxyVoteWeb" data-args='["maybe"]'>🤔 MAYBE</button>
+            <button type="button" class="add-guest-btn done" data-on-click="closeAddGuest">Done</button>
+          </div>
+        </div>
+      </div>
     </div>
     <!-- Teams — filled by renderTeams() in app.js (group page only) -->
     <div class="card hidden" id="teams-card"></div>
@@ -557,12 +575,6 @@
           <span class="adm-mi-icon">🔐</span>
           <span class="adm-mi-text"><span class="adm-mi-title">Member access</span>
             <span class="adm-mi-sub">Generate a login or voting link</span></span>
-          <span class="adm-mi-chev">›</span>
-        </button>
-        <button class="adm-menu-item" id="adm-mi-proxy" role="menuitem" style="display:none" data-on-click="openAdminSection" data-args='["proxy"]'>
-          <span class="adm-mi-icon">🗳</span>
-          <span class="adm-mi-text"><span class="adm-mi-title">Proxy vote</span>
-            <span class="adm-mi-sub">Vote for someone who isn't on Telegram</span></span>
           <span class="adm-mi-chev">›</span>
         </button>
         <button class="adm-menu-item" role="menuitem" data-on-click="openAdminSection" data-args='["templates"]'>
@@ -734,24 +746,6 @@
           <div style="font-weight:600;margin-bottom:4px" id="weblogin-result-name"></div>
           <div style="word-break:break-all;font-family:monospace;font-size:.77rem;margin-bottom:8px" id="weblogin-result-url"></div>
           <button class="btn btn-secondary" style="width:100%;padding:8px" data-on-click="copyWebloginUrl">📋 Copy link</button>
-        </div>
-      </div>
-
-      <!-- Proxy vote needs an active rollcall; its menu entry and this panel
-           are shown/hidden together with #end-rc-row. -->
-      <div class="adm-panel hidden" id="adm-panel-proxy">
-        <div class="adm-panel-hdr">
-          <button class="adm-back" data-on-click="closeAdminSection">‹ Back</button>
-          <span class="adm-panel-title">🗳 Proxy vote</span>
-        </div>
-        <div id="proxy-vote-row">
-          <div class="adm-row-s" style="margin-bottom:10px">Vote on behalf of a member who isn't on Telegram (guest, +1) — same as /sif in the group.</div>
-          <input id="proxy-name-input" type="text" placeholder="Member name" style="width:100%;box-sizing:border-box;padding:9px 12px;border-radius:8px;border:1.5px solid var(--border);background:var(--bg);color:var(--text);font-size:.88rem;margin-bottom:8px"/>
-          <div style="display:flex;gap:8px">
-            <button class="btn" style="flex:1;padding:9px;border-radius:8px;font-weight:600;background:var(--border);color:var(--text)" data-on-click="doProxyVoteWeb" data-args='["in"]'>✅ IN</button>
-            <button class="btn" style="flex:1;padding:9px;border-radius:8px;font-weight:600;background:var(--border);color:var(--text)" data-on-click="doProxyVoteWeb" data-args='["out"]'>❌ OUT</button>
-            <button class="btn" style="flex:1;padding:9px;border-radius:8px;font-weight:600;background:var(--border);color:var(--text)" data-on-click="doProxyVoteWeb" data-args='["maybe"]'>🤔 MAYBE</button>
-          </div>
         </div>
       </div>
 

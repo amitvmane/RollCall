@@ -69,6 +69,7 @@ from api.schemas.web import (
     WebTeamsActionRequest,
     WebTeamsResponse,
     WebGroupStatsResponse,
+    WebGuestNamesResponse,
     WebHeartbeatRequest,
     WebIdentityGroupResponse,
     WebIdentityListResponse,
@@ -1159,6 +1160,22 @@ async def web_delete_template(
 # proxy, so stats/dues/ghost-tracking treat the aliases as one person. See
 # services/identity.py for the full design (alias/link table resolved at read
 # time, never rewrites history — unmerge is just deleting the link row).
+
+@router.get(
+    "/web/group/{group_token}/guest-names",
+    response_model=WebGuestNamesResponse,
+    summary="Names added before as guests, for Add someone (requires web-admin identity)",
+)
+async def web_guest_names(
+    group_token: str = Path(...),
+    id_token: Optional[str] = Depends(identity_from_header),
+) -> WebGuestNamesResponse:
+    # Admin-only like the proxy vote it feeds: the list is every guest
+    # name the group has used.
+    chat_id, _ = await _require_web_admin(group_token, id_token)
+    from services import identity as identity_svc
+    return WebGuestNamesResponse(guests=identity_svc.guest_names(chat_id))
+
 
 @router.get(
     "/web/group/{group_token}/identities",

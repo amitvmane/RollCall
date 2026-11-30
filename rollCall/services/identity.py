@@ -441,6 +441,35 @@ def list_all_identities(chat_id: int) -> list[dict]:
     return result
 
 
+def guest_names(chat_id: int, limit: int = 200) -> list[dict]:
+    """Names an admin has added before (proxy / /sif people), for the web
+    "Add someone" box to suggest — so picking "Ravi" reuses that person
+    instead of a typo starting a new one the merge queue must clean up.
+
+    Built from list_all_identities, so it agrees with the merge panel:
+    discarded names are left out, an alias merged into another guest is
+    counted under that guest's name, and an alias merged into a Telegram
+    member is left out (that person votes as themselves). Most recently
+    seen first: [{"name", "count", "last_seen"}]."""
+    out: dict[str, dict] = {}
+    for i in list_all_identities(chat_id):
+        if i["kind"] != "proxy":
+            continue
+        into = i["merged_into"]
+        if into is not None and into.get("kind") != "proxy":
+            continue
+        name = into["proxy_name"] if into is not None else i["proxy_name"]
+        row = out.setdefault(name.lower(), {"name": name, "count": 0, "last_seen": None})
+        if into is None:
+            row["name"] = name   # the canonical's own spelling wins
+        row["count"] += i["proxy_count"] or 0
+        seen = i["proxy_last_seen"]
+        if seen and (row["last_seen"] is None or seen > row["last_seen"]):
+            row["last_seen"] = seen
+    rows = sorted(out.values(), key=lambda r: (r["last_seen"] or "", r["count"]), reverse=True)
+    return rows[:limit]
+
+
 def list_discarded(chat_id: int) -> list[str]:
     """Every proxy name marked invalid/garbage in this chat (hidden from
     suggestions/picker/identities list, but reversible — see

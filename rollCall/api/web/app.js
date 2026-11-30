@@ -1465,7 +1465,10 @@ let _luDrag=null, _luSuppress=false;
 function _rolesHtml(lu,canEdit){
   const opts=sel=>`<option value=""${sel?"":" selected"}>No role</option>`+
     lu.roles.map(r=>`<option value="${esc(r.code)}"${sel===r.code?" selected":""}>${esc(r.emoji+" "+r.label)}</option>`).join("");
-  const row=(p,role,tm)=>`<div class="team-player"><span class="team-pname">${esc(p.name)}</span>`+
+  // 🧤 beside the wicket-keeper's name, so the keeper stands out in the list.
+  // Name on its own line, role menu under it: side by side, the menu's
+  // "🧤 Wicket-keeper" took the whole row on a phone and the name vanished.
+  const row=(p,role,tm)=>`<div class="team-player role-row"><span class="team-pname">${role==="WK"?'<span class="wk-mark" title="Wicket-keeper">🧤</span> ':""}${esc(p.name)}</span>`+
     (canEdit?`<select class="team-move" aria-label="Role for ${esc(p.name)}" data-on-change="lineupRole" data-args="${rcArgs(p.key,tm.no,RC_VALUE)}">${opts(role)}</select>`
             :`<span class="teams-sub">${esc(role||"—")}</span>`)+`</div>`;
   return `<div class="teams-grid">`+lu.teams.map(tm=>`<div class="team-col"><div class="team-name">${tm.emoji} Team ${esc(tm.label)} <span class="team-n">${tm.slots.length+tm.subs.length}</span></div>`+
@@ -1495,7 +1498,8 @@ function _lineupHtml(lu,canEdit){
     const [x,y]=_lineupXY(ti,sl.pos,tm.formation,board);
     const sel=_luSel&&sl.key&&_luSel.key===sl.key?" lu-sel":"";
     const target=_luSel&&!sl.key?" lu-target":"";
-    return `<button type="button" class="lu-slot lu-t${tm.no}${sl.key?" lu-filled"+drag:""}${sel}${target}" style="left:${x.toFixed(2)}%;top:${y.toFixed(2)}%"`+
+    const gk=sl.key&&sl.role==="GK"?" lu-gk":"";   // gold ring + GK tag, as in the picture
+    return `<button type="button" class="lu-slot lu-t${tm.no}${sl.key?" lu-filled"+drag:""}${gk}${sel}${target}" style="left:${x.toFixed(2)}%;top:${y.toFixed(2)}%"`+
       ` data-lu-team="${tm.no}" data-lu-pos="${esc(sl.pos)}"${sl.key?` data-lu-key="${esc(sl.key)}"`:""}`+
       (canEdit?` data-on-click="lineupTapSlot" data-args="${rcArgs(tm.no,sl.pos,sl.key||"")}"`:"")+
       ` aria-label="Team ${esc(tm.label)} ${esc(sl.role)}: ${sl.name?esc(sl.name):"empty"}">`+

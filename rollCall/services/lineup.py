@@ -601,6 +601,22 @@ def _draw_footer(d, W: int, H: int) -> None:
     d.text(((W - _text_w(d, label, f)) / 2, H - _FOOT_H + 11), label, font=f, fill=(148, 163, 184))
 
 
+KEEPER_GOLD = (255, 212, 59)     # app.js / style.css .lu-gk use the same colour
+
+
+def _keeper_badge(d, px: float, py: float, rr: float, size: int) -> None:
+    """A filled keeper's disc gets a gold ring and a 'GK' tag at its top
+    right — the keeper shows at a glance once initials replace the role
+    (the page draws the same, .lu-gk in style.css)."""
+    from utils.card_gen import _font, _text_w
+    d.ellipse([px - rr - 3, py - rr - 3, px + rr + 3, py + rr + 3], outline=KEEPER_GOLD, width=3)
+    f = _font(size, True)
+    w = _text_w(d, "GK", f) + 10
+    bx, by = px + rr * 0.45, py - rr - 8
+    d.rounded_rectangle([bx, by, bx + w, by + size + 6], radius=(size + 6) // 2, fill=KEEPER_GOLD)
+    d.text((bx + 5, by + 2), "GK", font=f, fill=(17, 24, 39))
+
+
 def _render_roles_png(rc, lv: dict) -> BytesIO:
     """Cricket: the two teams side by side, grouped by role."""
     from PIL import Image, ImageDraw
@@ -697,6 +713,8 @@ def _render_boards_png(rc, lv: dict) -> BytesIO:
                 d.ellipse([px - rr, py - rr, px + rr, py + rr], outline=(255, 255, 255), width=2)
                 ini, fnt, dy = sl["role"], f_role, 9
             d.text((px - _text_w(d, ini, fnt) / 2, py - dy), ini, font=fnt, fill=(255, 255, 255))
+            if sl["key"] and sl["role"] == "GK":
+                _keeper_badge(d, px, py, rr, 13)
             if sl["name"]:
                 label = _sanitize(_ellipsize(sl["name"], 12), bold=True)
                 lx = px - _text_w(d, label, f_name) / 2
@@ -774,6 +792,8 @@ def render_png(rc, lv: dict) -> BytesIO:
             fnt = f_disc if s["key"] else f_role
             iw = _text_w(d, ini, fnt)
             d.text((px - iw / 2, py - (15 if s["key"] else 10)), ini, font=fnt, fill=(255, 255, 255))
+            if s["key"] and s["role"] == "GK":
+                _keeper_badge(d, px, py, rr, 15)
             if not s["name"]:
                 continue
             label = _sanitize(_ellipsize(s["name"], 14), bold=True)

@@ -486,15 +486,15 @@ body.tg-mode .comment-input{background:var(--card);color:var(--text);border-colo
 .empty{color:var(--sub);font-size:.85rem;font-style:italic}
 .guest-tag{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;border:1px solid var(--border);color:var(--sub);font-size:.66rem;font-weight:600;line-height:1.5;vertical-align:middle;flex-shrink:0}
 .add-guest{margin-top:10px;padding-top:10px;border-top:1px solid var(--border)}
-.add-guest-open{width:100%;padding:9px;border-radius:8px;border:1.5px dashed var(--border);background:transparent;color:var(--accent);font-weight:600;font-size:.88rem;cursor:pointer;font-family:var(--font-body)}
+.add-guest-open{width:100%;min-height:44px;padding:9px;border-radius:8px;border:1.5px dashed var(--border);background:transparent;color:var(--accent);font-weight:600;font-size:.88rem;cursor:pointer;font-family:var(--font-body)}
 .add-guest-hint{font-size:.76rem;color:var(--sub);margin-bottom:8px}
-.add-guest-input{width:100%;box-sizing:border-box;padding:9px 12px;border-radius:8px;border:1.5px solid var(--border);background:var(--bg);color:var(--text);font-size:16px}
+.add-guest-input{width:100%;box-sizing:border-box;min-height:44px;padding:9px 12px;border-radius:8px;border:1.5px solid var(--border);background:var(--bg);color:var(--text);font-size:16px}
 .add-guest-sugg{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
 .add-guest-sugg:empty{display:none}
-.add-guest-chip{display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:5px 10px;border-radius:999px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:.8rem;cursor:pointer;font-family:var(--font-body);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.add-guest-chip{display:inline-flex;align-items:center;gap:5px;max-width:100%;min-height:40px;padding:5px 12px;border-radius:999px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:.8rem;cursor:pointer;font-family:var(--font-body);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .agc-n{color:var(--sub);font-size:.7rem}
 .add-guest-btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
-.add-guest-btn{flex:1 1 0;min-width:64px;padding:9px 6px;border-radius:8px;border:none;font-weight:600;font-size:.85rem;background:var(--border);color:var(--text);cursor:pointer;font-family:var(--font-body)}
+.add-guest-btn{flex:1 1 0;min-width:64px;min-height:44px;padding:9px 6px;border-radius:8px;border:none;font-weight:600;font-size:.85rem;background:var(--border);color:var(--text);cursor:pointer;font-family:var(--font-body)}
 .add-guest-btn.in{background:var(--in);color:#08170F}
 .add-guest-btn.done{background:transparent;border:1.5px solid var(--border);color:var(--sub)}
 
@@ -945,6 +945,9 @@ body.tg-mode .brand-group-sel{background:rgba(127,127,127,.16);color:var(--text)
 .team-n{font-family:var(--font-mono);color:var(--sub);font-weight:500;margin-left:4px}
 .team-player{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:.84rem;padding:3px 0}
 .team-pname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.role-row{flex-wrap:wrap;gap:2px 6px;padding:5px 0}
+.role-row .team-pname{flex:1 1 100%;font-weight:600}
+.role-row .team-move{flex:1 1 100%;min-width:0;min-height:36px}
 .team-pnum{color:var(--sub);font-variant-numeric:tabular-nums;display:inline-block;min-width:1.4em}
 /* Lineup (services/lineup.py): the two teams on a pitch. Team colours are
    fixed (red A, blue B) — they're the team's identity on the picture too. */
@@ -974,6 +977,9 @@ body.tg-mode .brand-group-sel{background:rgba(127,127,127,.16);color:var(--text)
 .lu-disc{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-size:.72rem;font-weight:700;
   border:2px dashed rgba(255,255,255,.7);background:rgba(255,255,255,.14);transition:transform .12s}
 .lu-filled .lu-disc{border:2px solid #fff;background:var(--lu-c);font-size:.8rem}
+.lu-gk .lu-disc{position:relative;box-shadow:0 0 0 3px #ffd43b}
+.lu-gk .lu-disc::after{content:"GK";position:absolute;top:-9px;right:-14px;padding:0 4px;border-radius:7px;
+  background:#ffd43b;color:#111827;font-size:.56rem;font-weight:800;line-height:14px}
 .lu-nm{font-size:.68rem;font-weight:600;max-width:74px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 1px 2px rgba(0,0,0,.65)}
 .lu-sel .lu-disc,.lu-over .lu-disc,.lu-target .lu-disc{transform:scale(1.14);border-color:#ffe066}
 .lu-slot:focus-visible .lu-disc,.lu-chip:focus-visible{outline:3px solid #ffe066;outline-offset:2px}

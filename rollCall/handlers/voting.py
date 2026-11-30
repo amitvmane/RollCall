@@ -53,6 +53,19 @@ def _voted_rollcall(cid, result):
     return (idx, manager.get_rollcall(cid, idx)) if idx is not None else (None, None)
 
 
+
+def _waitlisted_text(cid: int, name: str, result: dict) -> str:
+    """'Name → WAITING for 'Title' (ID: n) — IN is full (9/9), added to the
+    waitlist.' Named like
+    every other vote line; the rollcall found by id (_voted_rollcall)."""
+    from services.common import rollcall_name
+    idx, rc = _voted_rollcall(cid, result)
+    if rc is None:
+        return f"{name} → WAITING — IN is full, added to the waitlist."
+    return (f"{name} → WAITING for {rollcall_name(rc, idx + 1)} — IN is full "
+            f"({len(rc.inList)}/{rc.inListLimit}), added to the waitlist.")
+
+
 @bot.message_handler(func=lambda message: (message.text.split(" "))[0].split("@")[0].lower() == "/in")
 async def in_user(message):
     try:
@@ -120,7 +133,7 @@ async def in_user(message):
         if result["action"] == "waitlisted":
             if not manager.get_shh_mode(cid):
                 await best_effort(bot.send_message(
-                    cid, f"Event max limit is reached, {display_name} was added in waitlist"),
+                    cid, _waitlisted_text(cid, display_name, result)),
                     "waitlist notice", cid)
         elif result["action"] == "added":
             if not manager.get_shh_mode(cid):

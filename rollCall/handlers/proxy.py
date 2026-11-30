@@ -91,7 +91,8 @@ async def set_in_for(message):
 
         if result["action"] == "waitlisted":
             if not manager.get_shh_mode(cid):
-                await bot.send_message(cid, f"Event max limit is reached, {proxy_name} was added in waitlist")
+                from handlers.voting import _waitlisted_text
+                await bot.send_message(cid, _waitlisted_text(cid, proxy_name, result))
         elif result["action"] == "added":
             if not manager.get_shh_mode(cid):
                 await bot.send_message(cid, f"{proxy_name} is now IN!")

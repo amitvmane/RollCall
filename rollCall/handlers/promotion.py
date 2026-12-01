@@ -13,6 +13,7 @@ Everything that frees an IN slot now calls `announce_promotions` with the
 `promoted` list its service returned. Best-effort throughout: a Telegram
 failure must never fail the mutation that caused it.
 """
+from utils.tasks import spawn as _spawn
 import asyncio
 import logging
 
@@ -85,7 +86,7 @@ async def announce_promotions(
                 cid, [p_id], f"🎉 You're IN — {rc_title}",
                 f"A spot opened up and you're now IN for #{rc_number_1based}. See you there!",
                 tag="promoted")
-            asyncio.create_task(_push).add_done_callback(_log_task_exc)
+            _spawn(_push)
             if rc is not None:
                 from handlers.lifecycle import notify_proxy_owner_wait_to_in
                 await notify_proxy_owner_wait_to_in(rc, p_obj, cid, rc_title, rc_number_1based)

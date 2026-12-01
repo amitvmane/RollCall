@@ -26,6 +26,7 @@ Commands (all admin-only unless noted):
 
 Ledger mutation announcements always post, even in shh mode (durability).
 """
+from utils.tasks import spawn as _spawn
 import asyncio
 import logging
 import re
@@ -207,10 +208,10 @@ async def _finish_settle_dues(cid: int, result: dict, rc_idx_fallback: int = 0) 
     # what was posted.
     upi = result.get("upi_vpa")
     if upi:
-        asyncio.create_task(_send_close_qr(cid, upi, result["per_head"])).add_done_callback(_log_task_exc)
+        _spawn(_send_close_qr(cid, upi, result["per_head"]))
 
     # Receipt card (non-blocking best-effort)
-    asyncio.create_task(_send_close_receipt(cid, result)).add_done_callback(_log_task_exc)
+    _spawn(_send_close_receipt(cid, result))
 
     # If an active rollcall was ended, run the standard post-end cleanup
     end_res = result.get("end_result")
@@ -1452,7 +1453,7 @@ async def remind_dues(message):
         # Group summary (always)
         await send_md_fallback(cid, result["announcement"])
         # Individual DMs (best-effort, non-blocking)
-        asyncio.create_task(_send_dues_dms(cid, result)).add_done_callback(_log_task_exc)
+        _spawn(_send_dues_dms(cid, result))
     except Exception as e:
         await reply_error(message, e)
 

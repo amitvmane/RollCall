@@ -288,7 +288,8 @@ def _tell_admins_of_request(chat_id: int, name: str) -> None:
         coro = notify_users(chat_id, admins, "🚪 Someone wants to join",
                             f"{name} asked to join. Approve or deny under Admin → Members & joining.", "join")
         try:
-            asyncio.get_running_loop().create_task(coro)
+            from utils.tasks import spawn
+            spawn(coro)
         except RuntimeError:
             coro.close()
             from services import email_notify

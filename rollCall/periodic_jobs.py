@@ -17,6 +17,7 @@ Firing rules (all in each chat's own timezone):
   ghost auto-forgive  — daily sweep; sessions nobody ever marked up get
                         treated as "everyone attended" after a grace window
 """
+from utils.tasks import spawn as _spawn
 import asyncio
 import logging
 import os
@@ -315,7 +316,7 @@ async def _weekly_dues_nudges() -> None:
             from bot_state import send_md_fallback
             await send_md_fallback(chat_id, "🗓 Weekly dues reminder\n\n" + result["announcement"])
             from handlers.dues import _send_dues_dms
-            asyncio.create_task(_send_dues_dms(chat_id, result)).add_done_callback(_log_task_exc)
+            _spawn(_send_dues_dms(chat_id, result))
             logging.info(f"[periodic] weekly dues nudge sent for chat {chat_id}")
         except Exception:
             logging.exception(f"[periodic] weekly dues nudge failed for chat {chat_id}")

@@ -1,3 +1,4 @@
+from utils.tasks import spawn as _spawn
 import asyncio
 import calendar
 import logging
@@ -521,8 +522,7 @@ def ensure_reminder_loop(chat_id, tzname=None) -> bool:
         asyncio.get_running_loop()
     except RuntimeError:
         return False  # no loop (sync caller outside the bot) — resume_reminder_loops covers boot
-    from bot_state import _log_task_exc
-    asyncio.create_task(start(rollcalls, tzname, chat_id)).add_done_callback(_log_task_exc)
+    _spawn(start(rollcalls, tzname, chat_id))
     return True
 
 
@@ -566,11 +566,8 @@ async def resume_reminder_loops():
             rollcalls = manager.get_rollcalls(chat_id)
             if _loop_needed(chat_id, rollcalls):
                 tzname = chat.get("timezone", "Asia/Kolkata")
-                # Attach the done callback so any exception in the resumed
-                # reminder loop surfaces in logs. Without it, asyncio swallows
-                # the exception when the task is garbage-collected.
-                from bot_state import _log_task_exc
-                asyncio.create_task(start(rollcalls, tzname, chat_id)).add_done_callback(_log_task_exc)
+                # utils.tasks.spawn keeps the task alive and logs its exception.
+                _spawn(start(rollcalls, tzname, chat_id))
                 resumed += 1
                 logging.info(
                     f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] "

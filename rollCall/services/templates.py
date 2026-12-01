@@ -486,6 +486,8 @@ def upsert_template(
         one of event_day/event_time ends up set (both-or-neither)
     """
     name = _validate_name(name)
+    from services.common import cap_text
+    cap_text(title, "title"); cap_text(location, "location"); cap_text(fee, "fee")
     if event_day and event_day.lower() not in WEEKDAY_MAP:
         raise incorrectParameter(
             f"'{event_day}' is not a valid weekday. "

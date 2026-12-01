@@ -2,6 +2,7 @@
 Lifecycle handlers: /src, /erc, /set_title, /panel, inline keyboards, panel machinery,
 notify_proxy_owner_wait_to_in, and the btn_* callback handler.
 """
+from utils.tasks import spawn as _spawn
 import asyncio
 import logging
 import os
@@ -954,7 +955,7 @@ async def _cb_vote(call, cid: int, rc_number: int, rc, action: str) -> None:
         return
     _username = call.from_user.username or None
     if not _username:
-        asyncio.create_task(warn_no_username(cid, call.from_user.first_name)).add_done_callback(_log_task_exc)
+        _spawn(warn_no_username(cid, call.from_user.first_name))
     _first_name = _get_display_name(call.from_user)
 
     try:

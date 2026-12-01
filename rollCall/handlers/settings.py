@@ -1,6 +1,7 @@
 """
 Settings handlers: /srt, /srr, /event_fee, /individual_fee, /location, /set_limit, /shh, /louder
 """
+from utils.tasks import spawn as _spawn
 import asyncio
 import logging
 import re
@@ -349,7 +350,7 @@ async def wait_limit(message):
                     )
                 except Exception:
                     logging.warning(f"Could not DM demoted user {uid}")
-            asyncio.create_task(_dm_demoted()).add_done_callback(_log_task_exc)
+            _spawn(_dm_demoted())
 
         # Raising the cap promotes exactly like an /out does — same announcer,
         # so the message can't drift from the one every other path sends. (It

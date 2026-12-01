@@ -9,6 +9,7 @@ Adapters (Telegram handlers, future REST API) are responsible for parsing
 their input, calling these services, and formatting the returned dicts.
 """
 from __future__ import annotations
+from utils.tasks import spawn as _spawn
 
 import asyncio
 import logging
@@ -167,6 +168,8 @@ async def start_rollcall(
     # writes a row and appends to the chat cache, so raising after it would
     # leave a phantom rollcall behind — open-ended, visible in /rollcalls, and
     # never closing: precisely the state these checks exist to prevent.
+    from services.common import cap_text
+    cap_text(title, "title"); cap_text(location, "location"); cap_text(fee, "fee")
     tzname, finalize_dt = _resolve_close_time(chat_id, event_day, event_time, finalize_at)
 
     clean_title = (title or "").strip() or "<Empty>"
@@ -212,11 +215,10 @@ def announce_opened(chat_id: int, title: str) -> None:
     The one call for every way a rollcall starts (here and
     services.templates.build_rollcall_from_template)."""
     try:
-        loop = asyncio.get_running_loop()
+        asyncio.get_running_loop()
     except RuntimeError:
         return   # no event loop (a sync script): nothing to notify from
-    from bot_state import _log_task_exc
-    loop.create_task(_push_rollcall_started(chat_id, title)).add_done_callback(_log_task_exc)
+    _spawn(_push_rollcall_started(chat_id, title))
 
 
 async def _push_rollcall_started(chat_id: int, title: str) -> None:
@@ -329,8 +331,7 @@ async def end_rollcall(
     )
 
     # Fire web-push to subscribers — non-blocking, best-effort
-    from bot_state import _log_task_exc
-    asyncio.create_task(_push_rollcall_ended(chat_id, title)).add_done_callback(_log_task_exc)
+    _spawn(_push_rollcall_ended(chat_id, title))
 
     # Renumber map: after removing rollcall #N, every later rollcall shifts
     # down by 1. Adapters use this to update panel msg ids and announce
@@ -487,6 +488,8 @@ def set_title(
       rollCallNotStarted — no rollcalls active
       incorrectParameter — rc_number out of range
     """
+    from services.common import cap_text
+    cap_text(title, "title")
     rc = resolve_rollcall_or_raise(chat_id, rc_number)
     clean_title = title.strip() or "<Empty>"
     rc.title = clean_title

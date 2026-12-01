@@ -8,6 +8,7 @@ Each handler is now a thin Telegram adapter over services/voting.py:
   4. Format service result → send Telegram message
   5. Update panel
 """
+from utils.tasks import spawn as _spawn
 import asyncio
 import logging
 from datetime import datetime
@@ -81,7 +82,7 @@ async def in_user(message):
         username = message.from_user.username or None
 
         if not username:
-            asyncio.create_task(warn_no_username(cid, display_name)).add_done_callback(_log_task_exc)
+            _spawn(warn_no_username(cid, display_name))
 
         from db import upsert_chat_member as _upsert
         _upsert(cid, user_id, display_name, username)
@@ -169,7 +170,7 @@ async def out_user(message):
         username = message.from_user.username or None
 
         if not username:
-            asyncio.create_task(warn_no_username(cid, display_name)).add_done_callback(_log_task_exc)
+            _spawn(warn_no_username(cid, display_name))
 
         result = await vote_svc.vote_out(cid, user_id, display_name, username, comment, rc_number)
 
@@ -228,7 +229,7 @@ async def maybe_user(message):
         username = message.from_user.username or None
 
         if not username:
-            asyncio.create_task(warn_no_username(cid, display_name)).add_done_callback(_log_task_exc)
+            _spawn(warn_no_username(cid, display_name))
 
         result = await vote_svc.vote_maybe(cid, user_id, display_name, username, comment, rc_number)
 

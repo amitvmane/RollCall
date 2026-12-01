@@ -155,6 +155,32 @@ def rc_db_id(rc):
     return getattr(rc, "id", None) or getattr(rc, "db_id", None)
 
 
+def _tz(name):
+    """The rollcall's timezone; a bad stored value falls back to IST rather
+    than breaking every panel of that group."""
+    import pytz
+    try:
+        return pytz.timezone(name or "Asia/Kolkata")
+    except Exception:
+        return pytz.timezone("Asia/Kolkata")
+
+
+# Longest a title / location / fee may be. A panel is one Telegram message
+# (4096 chars); a pasted essay in one field made every panel post fail.
+TEXT_LIMITS = {"title": 200, "location": 300, "fee": 100}
+
+
+def cap_text(value, field: str):
+    """Refuse an over-long title/location/fee with a clear message."""
+    if value is None:
+        return value
+    limit = TEXT_LIMITS[field]
+    if len(str(value).strip()) > limit:
+        from exceptions import incorrectParameter
+        raise incorrectParameter(f"The {field} is too long (max {limit} characters).")
+    return value
+
+
 def game_time(rc):
     """When the game is (the rollcall's close time), timezone-aware, or None.
     A naive finalizeDate is the group's local time."""
@@ -162,8 +188,7 @@ def game_time(rc):
     if when is None:
         return None
     if when.tzinfo is None:
-        import pytz
-        when = pytz.timezone(getattr(rc, "timezone", None) or "Asia/Kolkata").localize(when)
+        when = _tz(getattr(rc, "timezone", None)).localize(when)
     return when
 
 
@@ -176,8 +201,7 @@ def rollcall_details(rc) -> list[tuple[str, str]]:
     out = []
     when = game_time(rc)
     if when is not None:
-        import pytz
-        local = when.astimezone(pytz.timezone(getattr(rc, "timezone", None) or "Asia/Kolkata"))
+        local = when.astimezone(_tz(getattr(rc, "timezone", None)))
         out.append(("🗓", local.strftime("%a %d %b %Y, %I:%M %p")))
     loc = str(getattr(rc, "location", None) or "").strip()
     if loc:

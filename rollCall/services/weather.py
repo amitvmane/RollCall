@@ -151,10 +151,14 @@ async def _nominatim(text: str, cc: str | None) -> dict | None | bool:
     None for no match, False when it didn't answer."""
     import asyncio
     global _nominatim_last
-    wait = _nominatim_last + _NOMINATIM_GAP - time.monotonic()
-    if wait > 0:
-        await asyncio.sleep(wait)
-    _nominatim_last = time.monotonic()
+    # Reserve this call's slot before awaiting, so two lookups at once
+    # queue 1.1s apart instead of both reading the same "last" and firing
+    # together (Nominatim's policy: at most one request per second).
+    now = time.monotonic()
+    slot = max(now, _nominatim_last + _NOMINATIM_GAP)
+    _nominatim_last = slot
+    if slot > now:
+        await asyncio.sleep(slot - now)
     params = {"q": text, "format": "jsonv2", "limit": 1, "addressdetails": 1}
     if cc:
         params["countrycodes"] = cc.lower()

@@ -190,7 +190,7 @@ async def buzz_command(message):
             else:
                 filtered.append(part)
         if filtered:
-            custom_msg = " ".join(filtered)
+            custom_msg = _esc_md(" ".join(filtered))   # sent as Markdown: "own_bat" must not break it
 
         no_rollcall = roll_call_not_started(message, manager) is False
 

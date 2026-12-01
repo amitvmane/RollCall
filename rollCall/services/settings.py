@@ -210,6 +210,8 @@ def set_location(
     rc_number: int = 0,
 ) -> dict:
     """Set the location field on a rollcall."""
+    from services.common import cap_text
+    cap_text(location, "location")
     rc = resolve_rollcall_or_raise(chat_id, rc_number)
     rc.location = location.strip() or None
     rc.save()
@@ -245,6 +247,8 @@ def set_event_fee(
     A non-empty fee must contain an amount /settle_dues can read the same
     way (see services.dues.parse_fee_amount) — "1.2k" is refused here rather
     than settled as ₹1 later."""
+    from services.common import cap_text
+    cap_text(fee, "fee")
     require_readable_fee(fee)
     rc = resolve_rollcall_or_raise(chat_id, rc_number)
     rc.event_fee = fee.strip() or None

@@ -205,6 +205,20 @@ def create_app() -> FastAPI:
     # Rate-limit middleware. Runs before routes; skips /health.
     app.middleware("http")(rate_limit_middleware)
 
+    # Body size cap. No request here needs more than a few KB (the largest
+    # is a template or a webhook URL), and nothing else bounded it — one
+    # oversized JSON body would be read into memory before validation.
+    # Declared length only; Cloudflare/nginx in front cap chunked uploads.
+    _max_body = 256 * 1024
+
+    async def _body_size_middleware(request: Request, call_next):
+        cl = request.headers.get("content-length")
+        if cl and cl.isdigit() and int(cl) > _max_body:
+            return JSONResponse(status_code=413, content=add_request_id(
+                {"error": "tooLarge", "detail": "Request body is too large."}, request))
+        return await call_next(request)
+    app.middleware("http")(_body_size_middleware)
+
     # Security headers on every response, including static files and the
     # 429s the rate limiter returns above. Registered last so it wraps
     # outermost — see api/security_headers.py for why the CSP refuses inline

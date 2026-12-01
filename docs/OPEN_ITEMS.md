@@ -10,7 +10,7 @@ Legend: **you** = needs the owner (server, accounts, decisions) · **code** = ca
 
 | # | Item | Who | Status |
 |---|------|-----|--------|
-| 1 | **Rotate the production bot token.** It is in public git history (found in the 2026-11-09 security audit) and can forge web logins. Set `IDENTITY_SECRET` first so nobody is signed out, then `/revoke` in BotFather and update `TELEGRAM_TOKEN`. | you | Open — last confirmed still live 2026-11-12 |
+| 1 | **Rotate the production bot token.** It is in public git history (2026-11-09 audit). `IDENTITY_SECRET` set 30-11-2026, but logins can still be forged until the token is revoked, because verification still accepts the key derived from it. Either `/revoke` now (web sessions from before 30 Nov sign in once more) or wait until 30-12-2026 (no one signed out). Then update `TELEGRAM_TOKEN` and `make build`. | you | Open: secret set, token still live |
 | 2 | **After the 11.1 deploy** (live 30-11-2026; web files verified identical to `3e56e09` on 1 Dec): one real email sign-in from a phone, if SMTP is set (`SMTP_HOST`, `SMTP_FROM`, SPF/DKIM/DMARC on that domain); check `/health` from the bot. | you | Open |
 | 3 | Install the Renovate GitHub app (config already in `renovate.json`). | you | Open |
 | 4 | Run the server as non-root: `APP_UID`/`APP_GID=10001` in `.env` → `make fix-perms` → `make build`. | you | Open |

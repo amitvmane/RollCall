@@ -229,6 +229,17 @@ def _summarise(rows: list, days: int) -> dict:
     }
 
 
+def can_see(user_id) -> bool:
+    """Usage numbers are for the app owner only (config.ADMINS — the same
+    people as /health), not group admins or members (user's decision
+    2026-12-01). The one rule every surface asks."""
+    try:
+        from config import ADMINS
+        return isinstance(user_id, int) and user_id in ADMINS
+    except Exception:
+        return False
+
+
 def summary(chat_id: int, days: int = WINDOW_DAYS) -> dict:
     """One group's use of the app over the last `days` days, plus how many
     have the bell on and how many members have no Telegram."""

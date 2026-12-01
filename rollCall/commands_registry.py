@@ -468,10 +468,7 @@ COMMANDS = [
         "details": (
             "One list of the chores that slip: no game scheduled, a game with no time or "
             "location, no-shows waiting for review, no UPI set, members owing a lot. "
-            "Each item names the command that fixes it. Same list on the web: Admin → Group health. "
-            "Ends with how the group uses the app outside the chat over the last 30 days: opens and "
-            "people in Telegram's Mini App, a browser and the installed app, the share of votes cast "
-            "on the web, bell subscribers and members without Telegram (also on the web Stats page)."
+            "Each item names the command that fixes it. Same list on the web: Admin → Group health."
         ),
     },
     {

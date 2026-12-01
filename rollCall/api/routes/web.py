@@ -346,9 +346,10 @@ async def get_web_group_stats(
     )
     data = stats_svc.web_group_stats(group_token, lookup_name=name, lookup_user_id=user_id)
     if chat:
-        # Counts only (no names), for everyone who can see the group's stats.
+        # App owner only (services/app_usage.can_see) — not group admins.
         from services import app_usage
-        data["app_usage"] = app_usage.summary(int(chat["chat_id"]))
+        if app_usage.can_see(user_id):
+            data["app_usage"] = app_usage.summary(int(chat["chat_id"]))
     return WebGroupStatsResponse(**data)
 
 

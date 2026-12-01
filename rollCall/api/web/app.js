@@ -2317,8 +2317,8 @@ function renderStats(d){
   ${lateRows?`<div class="stats-section-hdr" title="IN → OUT/MAYBE within ${n(d.late_drop_hours)}h of game time">⏰ Late drops <small>(within ${n(d.late_drop_hours)}h of game)</small></div><div class="ghost-list">${lateRows}</div>`:""}`;
 }
 
-// "How the group uses the app" on the stats page — the same numbers as
-// /group_health (services/app_usage.summary). Counts only, no names.
+// "How the group uses the app" on the stats page — sent only to the app
+// owner (services/app_usage.can_see); everyone else gets no app_usage.
 function _appUsageHtml(u){
   if(!u)return "";
   const n=v=>Number(v||0).toLocaleString();
@@ -2335,6 +2335,7 @@ function _appUsageHtml(u){
   // in both rows above but counted once here.
   const uniq=used.length?`<div class="vp-summary">👤 <strong>${n(u.signed_in_people)}</strong> unique ${u.signed_in_people===1?"person":"people"} signed in${u.guest_visits?` · ${n(u.guest_visits)} visit${u.guest_visits===1?"":"s"} not signed in`:""}</div>`:"";
   return `<div class="stats-section-hdr">📱 How the group uses the app <small>(last ${n(u.days)} days)</small></div>
+    <div class="rt-note">🔒 Only you see this, as the app owner. Group admins and members don't.</div>
     ${uniq}
     ${rows?`<div class="au-list">${rows}</div>`:'<div class="vp-summary">Nobody has opened the group page yet.</div>'}
     ${votes}

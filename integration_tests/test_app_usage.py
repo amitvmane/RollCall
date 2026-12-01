@@ -1,8 +1,8 @@
 """
 App use outside the Telegram chat (2026-11-30): per group, how often the page
 is opened in Telegram's Mini App, a browser or the installed app, by how many
-people, and what share of votes are cast on the web — on the stats page,
-/group_health and the owner's /health.
+people, and what share of votes are cast on the web. App owner only
+(config.ADMINS, 2026-12-01): web stats page, /group_health and /health.
 """
 import os
 from unittest.mock import patch
@@ -99,7 +99,8 @@ class TestRoutes(IntegrationBase):
         r = self.client.post(f"/api/v1/web/group/{self.token}/heartbeat", json={"session_id": "def"})
         self.assertEqual(r.status_code, 204, r.text)
 
-        r = self.client.get(f"/api/v1/web/group/{self.token}/stats")
+        owner = {"X-Identity-Token": issue_identity_token(ADMIN_USER["id"])}
+        r = self.client.get(f"/api/v1/web/group/{self.token}/stats", headers=owner)
         self.assertEqual(r.status_code, 200, r.text)
         u = r.json()["app_usage"]
         by = {b["surface"]: b for b in u["surfaces"]}
@@ -112,6 +113,27 @@ class TestRoutes(IntegrationBase):
         get_mock_bot().send_message.reset_mock()
         await group_health_cmd(self.msg("/group_health", ADMIN_USER))
         self.assertTrue(any("📱 App use outside Telegram chat" in t for t in self.sent_texts()), self.sent_texts())
+
+    # ── App owner only (2026-12-01): not group admins, not members ──────────
+
+    def test_stats_page_hides_usage_from_everyone_but_the_owner(self):
+        from api.identity import issue_identity_token
+        url = f"/api/v1/web/group/{self.token}/stats"
+        anon = self.client.get(url).json()
+        self.assertIsNone(anon.get("app_usage"))
+        member = self.client.get(url, headers={"X-Identity-Token": issue_identity_token(USERS[0]["id"])}).json()
+        self.assertIsNone(member.get("app_usage"))
+        owner = self.client.get(url, headers={"X-Identity-Token": issue_identity_token(ADMIN_USER["id"])}).json()
+        self.assertIsNotNone(owner.get("app_usage"))
+
+    async def test_group_health_from_a_group_admin_has_no_usage(self):
+        from handlers.insights import group_health_cmd
+        get_mock_bot().get_chat_member.return_value.status = "administrator"
+        get_mock_bot().send_message.reset_mock()
+        await group_health_cmd(self.msg("/group_health", USERS[0]))
+        texts = self.sent_texts()
+        self.assertTrue(any("Group health" in t for t in texts), texts)
+        self.assertFalse(any("App use outside" in t for t in texts), texts)
 
 
 class TestReviewFixes(TestRoutes):

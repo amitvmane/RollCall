@@ -127,8 +127,10 @@ async def group_health_cmd(message):
     try:
         await _require_admin(message)
         from services import app_usage
-        await bot.send_message(cid, health_svc.render_text(health_svc.check(cid))
-                               + "\n\n" + app_usage.render_text(app_usage.summary(cid)))
+        text = health_svc.render_text(health_svc.check(cid))
+        if app_usage.can_see(message.from_user.id):   # app owner only
+            text += "\n\n" + app_usage.render_text(app_usage.summary(cid))
+        await bot.send_message(cid, text)
     except Exception as e:
         await reply_error(message, e)
 

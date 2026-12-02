@@ -6,44 +6,44 @@ from pydantic import BaseModel, Field
 # ── Request bodies ────────────────────────────────────────────────────────────
 
 class DuesCloseGameRequest(BaseModel):
-    id_token: str = Field(..., description="Signed identity token of the admin")
+    id_token: str = Field(..., description="Signed identity token of the admin", max_length=4096)
     subsidy: int = Field(0, ge=0, description="Amount to subsidise from the group fund (₹)")
     rc_number: int = Field(0, ge=0, description="Which active rollcall to close: 0 = first, 1 = second, … (for groups with multiple simultaneous rollcalls)")
 
 
 class DuesMarkPenaltyRequest(BaseModel):
-    id_token: str
-    tier_name: str = Field(..., description="Penalty tier name (e.g. 'ditch', 'late_short')")
-    member_name: str = Field(..., description="First name, @username, or proxy name")
+    id_token: str = Field(..., max_length=4096)
+    tier_name: str = Field(..., description="Penalty tier name (e.g. 'ditch', 'late_short')", max_length=100)
+    member_name: str = Field(..., description="First name, @username, or proxy name", max_length=100)
 
 
 class DuesMarkPaidRequest(BaseModel):
-    id_token: str
-    member_name: str = Field(..., description="First name, @username, or proxy name")
+    id_token: str = Field(..., max_length=4096)
+    member_name: str = Field(..., description="First name, @username, or proxy name", max_length=100)
     amount: Optional[int] = Field(None, gt=0, description="Amount paid (₹); omit to use full outstanding balance")
 
 
 class DuesWaiveRequest(BaseModel):
-    id_token: str
-    member_name: str
+    id_token: str = Field(..., max_length=4096)
+    member_name: str = Field(..., max_length=100)
     amount: int = Field(..., gt=0, description="Amount to waive (₹)")
-    reason: str = Field("", description="Reason for the waiver (shown in ledger)")
+    reason: str = Field("", description="Reason for the waiver (shown in ledger)", max_length=500)
 
 
 class DuesReimburseRequest(BaseModel):
-    id_token: str
-    member_name: str
+    id_token: str = Field(..., max_length=4096)
+    member_name: str = Field(..., max_length=100)
     amount: int = Field(..., gt=0, description="Reimbursement amount (₹)")
-    reason: str = ""
+    reason: str = Field('', max_length=500)
 
 
 class DuesAddAdhocRequest(BaseModel):
-    id_token: str
-    member_name: str = Field(..., description="Player who joined after the game was closed")
+    id_token: str = Field(..., max_length=4096)
+    member_name: str = Field(..., description="Player who joined after the game was closed", max_length=100)
 
 
 class DuesCancelGameRequest(BaseModel):
-    id_token: str
+    id_token: str = Field(..., max_length=4096)
     n_index: int = Field(
         0, ge=0,
         description="Which closure to cancel: 0 = latest, 1 = second-most-recent, … "
@@ -58,43 +58,43 @@ class DuesCancelGameRequest(BaseModel):
 
 
 class DuesFundExpenseRequest(BaseModel):
-    id_token: str
+    id_token: str = Field(..., max_length=4096)
     amount: int = Field(..., gt=0, description="Expense amount (₹)")
-    description: str = Field(..., min_length=1, description="What the money was spent on")
+    description: str = Field(..., min_length=1, description="What the money was spent on", max_length=500)
 
 
 class DuesFundTopupRequest(BaseModel):
-    id_token: str
+    id_token: str = Field(..., max_length=4096)
     amount: int = Field(..., gt=0, description="Amount added to fund (₹)")
-    description: str = Field("", description="Reason for the top-up")
+    description: str = Field("", description="Reason for the top-up", max_length=500)
 
 
 class DuesSetCollectorRequest(BaseModel):
-    id_token: str
-    member_name: str = Field(..., description="Collector's first name or @username")
+    id_token: str = Field(..., max_length=4096)
+    member_name: str = Field(..., description="Collector's first name or @username", max_length=100)
     paid_ground: bool = Field(False, description="True if the collector fronted the ground cost")
 
 
 class DuesUpsertTierRequest(BaseModel):
-    id_token: str
+    id_token: str = Field(..., max_length=4096)
     amount: int = Field(..., gt=0, description="Penalty amount in whole rupees (₹)")
-    description: str = Field("", description="Human-readable description of when this tier applies")
+    description: str = Field("", description="Human-readable description of when this tier applies", max_length=500)
 
 
 class DuesSelfPaidRequest(BaseModel):
-    id_token: str
+    id_token: str = Field(..., max_length=4096)
     amount: Optional[int] = Field(None, gt=0, description="Amount paid (₹); omit to use full outstanding balance")
 
 
 class DuesSettingsPatchRequest(BaseModel):
-    id_token: str
-    upi_vpa: Optional[str] = Field(None, description="UPI VPA for payment instructions, e.g. name@bank")
+    id_token: str = Field(..., max_length=4096)
+    upi_vpa: Optional[str] = Field(None, description="UPI VPA for payment instructions, e.g. name@bank", max_length=100)
     dues_round_step: Optional[int] = Field(None, gt=0, description="Rounding step for per-head calculation (₹)")
-    dues_self_paid_mode: Optional[str] = Field(None, description="'auto' or 'off'")
+    dues_self_paid_mode: Optional[str] = Field(None, description="'auto' or 'off'", max_length=16)
 
 
 class DuesEnableRequest(BaseModel):
-    id_token: str
+    id_token: str = Field(..., max_length=4096)
 
 
 # ── Response models ───────────────────────────────────────────────────────────

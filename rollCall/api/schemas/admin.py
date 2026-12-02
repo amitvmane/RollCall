@@ -12,7 +12,7 @@ class AdminRequest(BaseModel):
     """Common admin identity payload required for audit logging."""
 
     admin_user_id: int = Field(..., description="Telegram user id of the acting admin")
-    admin_name: str = Field(..., description="Display name of the acting admin")
+    admin_name: str = Field(..., description="Display name of the acting admin", max_length=100)
 
 
 class DeleteUserRequest(AdminRequest):

@@ -11,16 +11,17 @@ class StartRollcallRequest(BaseModel):
     title: Optional[str] = Field(
         None,
         description="Rollcall title. Empty/None → '<Empty>' placeholder.",
+        max_length=200,
     )
     started_by_user_id: int = Field(..., description="Telegram user id of the caller")
-    started_by_name: str
-    started_by_username: Optional[str] = None
+    started_by_name: str = Field(..., max_length=100)
+    started_by_username: Optional[str] = Field(None, max_length=100)
 
 
 class EndRollcallRequest(BaseModel):
     ended_by_user_id: int
-    ended_by_name: str
-    ended_by_username: Optional[str] = None
+    ended_by_name: str = Field(..., max_length=100)
+    ended_by_username: Optional[str] = Field(None, max_length=100)
 
 
 class RollcallResponse(BaseModel):

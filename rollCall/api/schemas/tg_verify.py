@@ -1,6 +1,6 @@
 """Schemas for Telegram deep-link identity verification."""
 from typing import Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class TgVerifyStartResponse(BaseModel):
@@ -27,17 +27,17 @@ class TgLoginConfigResponse(BaseModel):
 class TgLoginRequest(BaseModel):
     """Payload the Telegram Login Widget passes to its onauth callback."""
     id: int
-    first_name: str
+    first_name: str = Field(..., max_length=100)
     auth_date: int
-    hash: str
-    last_name: Optional[str] = None
-    username: Optional[str] = None
-    photo_url: Optional[str] = None
+    hash: str = Field(..., max_length=128)
+    last_name: Optional[str] = Field(None, max_length=100)
+    username: Optional[str] = Field(None, max_length=100)
+    photo_url: Optional[str] = Field(None, max_length=2048)
 
 
 class MemberTokenLoginRequest(BaseModel):
     """Persistent personal login code issued by /mytoken."""
-    token: str
+    token: str = Field(..., max_length=4096)
 
 
 class TgVerifyStatusResponse(BaseModel):

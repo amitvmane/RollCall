@@ -129,9 +129,9 @@ class WebGroupResponse(BaseModel):
 
 
 class WebGroupSettingsRequest(BaseModel):
-    id_token: str = Field(..., description="Signed identity token of the admin making the change")
+    id_token: str = Field(..., description="Signed identity token of the admin making the change", max_length=4096)
     shh_mode: Optional[bool] = Field(None, description="Silent mode — suppresses per-vote bot notifications")
-    timezone: Optional[str] = Field(None, description="IANA timezone, e.g. Asia/Kolkata — usually the admin's browser-detected zone")
+    timezone: Optional[str] = Field(None, description="IANA timezone, e.g. Asia/Kolkata — usually the admin's browser-detected zone", max_length=64)
     admin_rights: Optional[bool] = Field(None, description="Admin-only mode — restricts bot commands to Telegram admins")
     ghost_tracking_enabled: Optional[bool] = Field(None, description="Track members who RSVP IN but don't show up")
     absent_limit: Optional[int] = Field(None, ge=1, le=99, description="Missed sessions before a ghost warning triggers")
@@ -152,14 +152,14 @@ class WebGroupSettingsRequest(BaseModel):
 
 
 class ScheduledRollcallRequest(BaseModel):
-    id_token: str = Field(..., description="Signed identity token of the admin")
+    id_token: str = Field(..., description="Signed identity token of the admin", max_length=4096)
     title: str = Field(..., min_length=1, max_length=200, description="Rollcall title")
-    scheduled_at: str = Field(..., description="ISO 8601 UTC datetime when the rollcall should auto-start, e.g. 2026-07-01T09:00:00Z")
+    scheduled_at: str = Field(..., description="ISO 8601 UTC datetime when the rollcall should auto-start, e.g. 2026-07-01T09:00:00Z", max_length=40)
     location: Optional[str] = Field(None, max_length=200)
     fee: Optional[str] = Field(None, max_length=50)
     limit: Optional[int] = Field(None, ge=1, le=1000)
-    event_day: Optional[str] = Field(None, description="Weekday to auto-close on (both-or-neither with event_time)")
-    event_time: Optional[str] = Field(None, description="HH:MM to auto-close at (both-or-neither with event_day)")
+    event_day: Optional[str] = Field(None, description="Weekday to auto-close on (both-or-neither with event_time)", max_length=16)
+    event_time: Optional[str] = Field(None, description="HH:MM to auto-close at (both-or-neither with event_day)", max_length=8)
     offset_days: Optional[int] = Field(None, ge=0, description="Alternative to event_day/event_time: close N days after opening")
     offset_hours: Optional[int] = Field(None, ge=0)
     offset_minutes: Optional[int] = Field(None, ge=0)
@@ -208,7 +208,7 @@ class WebVoteRequest(BaseModel):
     # A raw tg_user_id is no longer trusted on its own — attributing a vote to a
     # real Telegram account requires a signed identity token proving that
     # account. Without one the vote is recorded as a name-only proxy entry.
-    id_token: Optional[str] = Field(None, description="Signed identity token to attribute the vote to a real Telegram user")
+    id_token: Optional[str] = Field(None, description="Signed identity token to attribute the vote to a real Telegram user", max_length=4096)
     # Telegram @handle (without @) passed alongside the name so the model can
     # format "First (@handle)" when a proxy with the same first name exists.
     username: Optional[str] = Field(None, max_length=64, description="Telegram username (without @) for display-name disambiguation")
@@ -220,7 +220,7 @@ class WebProxyVoteRequest(BaseModel):
     """Admin casts a vote on behalf of a non-Telegram member (web parity for
     /sif /sof /smf). The actor is resolved from the signed id_token, never
     from a client-supplied id."""
-    id_token: str = Field(..., description="Signed identity token of the acting web admin")
+    id_token: str = Field(..., description="Signed identity token of the acting web admin", max_length=4096)
     rollcall_num: int = Field(..., ge=1, description="1-based rollcall number")
     rollcall_id: Optional[int] = Field(None, description="Db id of the rollcall the page was showing. Wins over rollcall_num, whose position shifts when an earlier rollcall closes; 409 if it has closed")
     proxy_name: str = Field(..., min_length=1, max_length=64, description="Name of the member being voted for")
@@ -231,7 +231,7 @@ class WebProxyVoteRequest(BaseModel):
 
 class WebRemoveUserRequest(BaseModel):
     """Web parity for the admin console's per-voter remove action."""
-    id_token: str = Field(..., description="Signed identity token of the acting web admin")
+    id_token: str = Field(..., description="Signed identity token of the acting web admin", max_length=4096)
     rollcall_num: int = Field(..., ge=1, description="1-based rollcall number")
     rollcall_id: Optional[int] = Field(None, description="Db id of the rollcall the page was showing. Wins over rollcall_num, whose position shifts when an earlier rollcall closes; 409 if it has closed")
     name: str = Field(..., min_length=1, max_length=64, description="Display name or @username of the user to remove")
@@ -241,7 +241,7 @@ class WebRemoveUserRequest(BaseModel):
 
 class WebMoveUserRequest(BaseModel):
     """Web parity for the admin console's per-voter move-to-list action."""
-    id_token: str = Field(..., description="Signed identity token of the acting web admin")
+    id_token: str = Field(..., description="Signed identity token of the acting web admin", max_length=4096)
     rollcall_num: int = Field(..., ge=1, description="1-based rollcall number")
     rollcall_id: Optional[int] = Field(None, description="Db id of the rollcall the page was showing. Wins over rollcall_num, whose position shifts when an earlier rollcall closes; 409 if it has closed")
     name: str = Field(..., min_length=1, max_length=64, description="Display name or @username to match")
@@ -440,6 +440,7 @@ class PushSubscribeRequest(BaseModel):
             "member's identity. Omitted for guest subscribers, who get an "
             "unlinked subscription exactly as before."
         ),
+        max_length=4096,
     )
     guest_name: Optional[str] = Field(
         None, max_length=64,
@@ -450,11 +451,11 @@ class PushSubscribeRequest(BaseModel):
 
 
 class PushUnsubscribeRequest(BaseModel):
-    endpoint: str = Field(..., min_length=10)
+    endpoint: str = Field(..., min_length=10, max_length=2048)
 
 
 class PushStatusRequest(BaseModel):
-    endpoint: str = Field(..., min_length=10)
+    endpoint: str = Field(..., min_length=10, max_length=2048)
 
 
 class PushStatusResponse(BaseModel):
@@ -462,7 +463,7 @@ class PushStatusResponse(BaseModel):
 
 
 class PushRelinkRequest(BaseModel):
-    endpoint: str = Field(..., min_length=10)
+    endpoint: str = Field(..., min_length=10, max_length=2048)
 
 
 class VapidPublicKeyResponse(BaseModel):
@@ -470,25 +471,25 @@ class VapidPublicKeyResponse(BaseModel):
 
 
 class WebStartRollcallRequest(BaseModel):
-    id_token: str = Field(..., description="Signed identity token of the admin starting the rollcall")
+    id_token: str = Field(..., description="Signed identity token of the admin starting the rollcall", max_length=4096)
     title: str = Field(..., min_length=1, max_length=200, description="Rollcall title")
     location: Optional[str] = Field(None, max_length=200)
     fee: Optional[str] = Field(None, max_length=50)
     limit: Optional[int] = Field(None, ge=1, le=1000)
-    event_day: Optional[str] = Field(None, description="Weekday name the event happens on — used to auto-close (both-or-neither with event_time). Ignored if finalize_at is set.")
-    event_time: Optional[str] = Field(None, description="HH:MM the event happens at — used to auto-close (both-or-neither with event_day). Ignored if finalize_at is set.")
-    finalize_at: Optional[str] = Field(None, description="UTC ISO 8601 datetime — exact one-time close time, for a rollcall that doesn't recur. Takes precedence over event_day/event_time.")
+    event_day: Optional[str] = Field(None, description="Weekday name the event happens on — used to auto-close (both-or-neither with event_time). Ignored if finalize_at is set.", max_length=16)
+    event_time: Optional[str] = Field(None, description="HH:MM the event happens at — used to auto-close (both-or-neither with event_day). Ignored if finalize_at is set.", max_length=8)
+    finalize_at: Optional[str] = Field(None, description="UTC ISO 8601 datetime — exact one-time close time, for a rollcall that doesn't recur. Takes precedence over event_day/event_time.", max_length=40)
     save_as_template: Optional[str] = Field(None, max_length=50, description="If set, also saves these fields as a reusable template under this name")
 
 
 class WebEndRollcallRequest(BaseModel):
-    id_token: str = Field(..., description="Signed identity token of the admin ending the rollcall")
+    id_token: str = Field(..., description="Signed identity token of the admin ending the rollcall", max_length=4096)
     rollcall_num: int = Field(1, ge=1, description="1-based rollcall number to end (defaults to first)")
     rollcall_id: Optional[int] = Field(None, description="DB id of the rollcall the page showed. When given, the server acts on THAT rollcall wherever it now sits (409 if it has closed) instead of trusting rollcall_num, which shifts when another rollcall ends first")
 
 
 class WebCancelRollcallRequest(BaseModel):
-    id_token: str = Field(..., description="Signed identity token of the admin cancelling the rollcall")
+    id_token: str = Field(..., description="Signed identity token of the admin cancelling the rollcall", max_length=4096)
     rollcall_num: int = Field(1, ge=1, description="1-based rollcall number to cancel (defaults to first)")
     rollcall_id: Optional[int] = Field(None, description="DB id of the rollcall the page showed. When given, the server acts on THAT rollcall wherever it now sits (409 if it has closed) instead of trusting rollcall_num, which shifts when another rollcall ends first")
     reason: Optional[str] = Field(None, max_length=200, description="Optional free-text reason (e.g. 'rain', 'low count')")
@@ -592,14 +593,14 @@ class WebIdentitySuggestionsResponse(BaseModel):
 
 
 class WebMergeIdentityRequest(BaseModel):
-    id_token: str = Field(..., description="Signed identity token of the acting web admin")
+    id_token: str = Field(..., description="Signed identity token of the acting web admin", max_length=4096)
     alias_proxy_name: str = Field(..., max_length=40, description="Proxy name being folded in")
     canonical_user_id: Optional[int] = Field(None, description="Merge target: a real Telegram user")
     canonical_proxy_name: Optional[str] = Field(None, max_length=40, description="Merge target: another proxy name")
 
 
 class WebUnmergeIdentityRequest(BaseModel):
-    id_token: str = Field(..., description="Signed identity token of the acting web admin")
+    id_token: str = Field(..., description="Signed identity token of the acting web admin", max_length=4096)
     alias_proxy_name: str = Field(..., max_length=40)
 
 
@@ -608,7 +609,7 @@ class WebUnmergeIdentityResponse(BaseModel):
 
 
 class WebDismissSuggestionRequest(BaseModel):
-    id_token: str = Field(..., description="Signed identity token of the acting web admin")
+    id_token: str = Field(..., description="Signed identity token of the acting web admin", max_length=4096)
     alias_proxy_name: str = Field(..., max_length=40)
     candidate_user_id: Optional[int] = None
     candidate_proxy_name: Optional[str] = Field(None, max_length=40)
@@ -619,7 +620,7 @@ class WebDismissSuggestionResponse(BaseModel):
 
 
 class WebDiscardIdentityRequest(BaseModel):
-    id_token: str = Field(..., description="Signed identity token of the acting web admin")
+    id_token: str = Field(..., description="Signed identity token of the acting web admin", max_length=4096)
     alias_proxy_name: str = Field(..., max_length=40, description="Invalid/garbage proxy name to hide")
 
 
@@ -628,7 +629,7 @@ class WebDiscardIdentityResponse(BaseModel):
 
 
 class WebUndiscardIdentityRequest(BaseModel):
-    id_token: str = Field(..., description="Signed identity token of the acting web admin")
+    id_token: str = Field(..., description="Signed identity token of the acting web admin", max_length=4096)
     alias_proxy_name: str = Field(..., max_length=40)
 
 
@@ -637,7 +638,7 @@ class WebUndiscardIdentityResponse(BaseModel):
 
 
 class WebStandaloneIdentityRequest(BaseModel):
-    id_token: str = Field(..., description="Signed identity token of the acting web admin")
+    id_token: str = Field(..., description="Signed identity token of the acting web admin", max_length=4096)
     alias_proxy_name: str = Field(
         ..., max_length=40,
         description="Proxy name confirmed to be a real person with no Telegram account")
@@ -648,7 +649,7 @@ class WebStandaloneIdentityResponse(BaseModel):
 
 
 class WebUnstandaloneIdentityRequest(BaseModel):
-    id_token: str = Field(..., description="Signed identity token of the acting web admin")
+    id_token: str = Field(..., description="Signed identity token of the acting web admin", max_length=4096)
     alias_proxy_name: str = Field(..., max_length=40)
 
 
@@ -660,16 +661,16 @@ class WebSetScheduleRequest(BaseModel):
     """When the template auto-opens a new rollcall — distinct from
     WebUpdateTemplateRequest.event_day/event_time, which is when the game
     itself happens and is used to auto-close it."""
-    id_token: str = Field(..., description="Signed identity token of the acting web admin")
+    id_token: str = Field(..., description="Signed identity token of the acting web admin", max_length=4096)
     recurrence_type: Literal["daily", "weekly", "biweekly", "monthly"] = "weekly"
-    schedule_day: Optional[str] = Field(None, description="Weekday name (weekly/biweekly) — ignored for monthly/daily")
-    schedule_time: str = Field(..., description="HH:MM local time")
+    schedule_day: Optional[str] = Field(None, description="Weekday name (weekly/biweekly) — ignored for monthly/daily", max_length=16)
+    schedule_time: str = Field(..., description="HH:MM local time", max_length=8)
     monthly_day: Optional[int] = Field(None, ge=1, le=31, description="Day of month (monthly only)")
-    expires_at: Optional[str] = Field(None, description="\"YYYY-MM-DD\" — schedule auto-disables after this date (template stays). Defaults to 1 year out if omitted.")
+    expires_at: Optional[str] = Field(None, description="\"YYYY-MM-DD\" — schedule auto-disables after this date (template stays). Defaults to 1 year out if omitted.", max_length=40)
 
 
 class WebToggleScheduleRequest(BaseModel):
-    id_token: str = Field(..., description="Signed identity token of the acting web admin")
+    id_token: str = Field(..., description="Signed identity token of the acting web admin", max_length=4096)
 
 
 class WebUpdateTemplateRequest(BaseModel):
@@ -684,13 +685,13 @@ class WebUpdateTemplateRequest(BaseModel):
     rollcall started from this template) — distinct from schedule_day/
     schedule_time on WebSetScheduleRequest, which control when the rollcall
     auto-opens."""
-    id_token: str = Field(..., description="Signed identity token of the acting web admin")
+    id_token: str = Field(..., description="Signed identity token of the acting web admin", max_length=4096)
     title: Optional[str] = Field(None, max_length=200)
     location: Optional[str] = Field(None, max_length=200)
     fee: Optional[str] = Field(None, max_length=50)
     limit: Optional[int] = Field(None, ge=0, le=1000, description="0 clears the cap (no valid real limit is 0)")
-    event_day: Optional[str] = Field(None, description="Weekday name the event itself happens on (used for auto-close)")
-    event_time: Optional[str] = Field(None, description="HH:MM the event itself happens at (used for auto-close)")
+    event_day: Optional[str] = Field(None, description="Weekday name the event itself happens on (used for auto-close)", max_length=16)
+    event_time: Optional[str] = Field(None, description="HH:MM the event itself happens at (used for auto-close)", max_length=8)
     # Alternative to event_day/event_time for a one-time close time (the New
     # Rollcall modal's Schedule -> Once path uses this instead of a weekday,
     # since "next Xday" doesn't make sense for a single specific occurrence
@@ -704,7 +705,7 @@ class WebUpdateTemplateRequest(BaseModel):
 
 
 class WebStartTemplateRequest(BaseModel):
-    id_token: str = Field(..., description="Signed identity token of the acting web admin")
+    id_token: str = Field(..., description="Signed identity token of the acting web admin", max_length=4096)
     extra_title: Optional[str] = Field(None, max_length=200, description="Optional suffix appended to the template's base title")
 
 
@@ -733,7 +734,7 @@ class WebGhostSessionsResponse(BaseModel):
 
 
 class WebGhostReviewRequest(BaseModel):
-    id_token: str = Field(..., description="Signed identity token of the acting web admin")
+    id_token: str = Field(..., description="Signed identity token of the acting web admin", max_length=4096)
     rollcall_id: int = Field(..., description="Which ended rollcall is being reviewed")
     ghost_user_ids: List[int] = Field(default_factory=list, description="Real members who did not show")
     ghost_proxy_names: List[str] = Field(default_factory=list, description="Proxy/guest names who did not show")
@@ -762,9 +763,9 @@ class WebAdminListResponse(BaseModel):
 
 
 class WebSetAdminRoleRequest(BaseModel):
-    id_token: str = Field(..., description="Signed identity token of the acting owner")
+    id_token: str = Field(..., description="Signed identity token of the acting owner", max_length=4096)
     tg_user_id: int = Field(..., description="Whose role to change")
-    role: str = Field(..., description="'owner' or 'admin'")
+    role: str = Field(..., description="'owner' or 'admin'", max_length=16)
 
 
 class WebHealthItem(BaseModel):

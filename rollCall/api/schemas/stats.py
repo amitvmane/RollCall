@@ -105,20 +105,20 @@ class GhostSettingsResponse(BaseModel):
 class ToggleGhostRequest(BaseModel):
     enabled: bool
     admin_user_id: int
-    admin_name: str
+    admin_name: str = Field(..., max_length=100)
 
 
 class SetAbsentLimitRequest(BaseModel):
     limit: int = Field(..., ge=1)
     admin_user_id: int
-    admin_name: str
+    admin_name: str = Field(..., max_length=100)
 
 
 class ClearAbsentRequest(BaseModel):
     admin_user_id: int
-    admin_name: str
+    admin_name: str = Field(..., max_length=100)
     target_user_id: Optional[int] = None
-    proxy_name: Optional[str] = None
+    proxy_name: Optional[str] = Field(None, max_length=100)
 
 
 class ClearAbsentResponse(BaseModel):
@@ -145,48 +145,49 @@ class ChatSettingsResponse(BaseModel):
 
 
 class SetTimezoneRequest(BaseModel):
-    timezone: str
+    timezone: str = Field(..., max_length=64)
     admin_user_id: int
-    admin_name: str
+    admin_name: str = Field(..., max_length=100)
 
 
 class SetShhModeRequest(BaseModel):
     enabled: bool
     admin_user_id: int
-    admin_name: str
+    admin_name: str = Field(..., max_length=100)
 
 
 class SetLimitRequest(BaseModel):
     limit: int = Field(..., ge=0)
     admin_user_id: int
-    admin_name: str
+    admin_name: str = Field(..., max_length=100)
 
 
 class SetLocationRequest(BaseModel):
-    location: str
+    location: str = Field(..., max_length=300)
     admin_user_id: int
-    admin_name: str
+    admin_name: str = Field(..., max_length=100)
 
 
 class SetFeeRequest(BaseModel):
-    fee: str
+    fee: str = Field(..., max_length=100)
     admin_user_id: int
-    admin_name: str
+    admin_name: str = Field(..., max_length=100)
 
 
 class SetTitleRequest(BaseModel):
-    title: str
+    title: str = Field(..., max_length=200)
     admin_user_id: int
-    admin_name: str
+    admin_name: str = Field(..., max_length=100)
 
 
 class SetWhenRequest(BaseModel):
     datetime_str: str = Field(
         ...,
         description="'cancel' to clear, or 'DD-MM-YYYY HH:MM' in the rollcall's timezone",
+        max_length=40,
     )
     admin_user_id: int
-    admin_name: str
+    admin_name: str = Field(..., max_length=100)
 
 
 class SetReminderRequest(BaseModel):
@@ -194,4 +195,4 @@ class SetReminderRequest(BaseModel):
         None, description="Hours before finalize_date to send reminder. None/null cancels."
     )
     admin_user_id: int
-    admin_name: str
+    admin_name: str = Field(..., max_length=100)

@@ -3419,6 +3419,10 @@ def delete_user_by_name(rollcall_id: int, name: str) -> bool:
                 (rollcall_id, name)
             )
             rows_deleted = cursor.rowcount
+            # Who the activity log names: the guest by name, or — when the
+            # name matched a real member below — that member's id and name,
+            # so the feed never calls a member "(guest)".
+            removed_uid, removed_name = 0, name
 
             # When a proxy is deleted, also purge their ghost_records row so they
             # no longer appear on the /absent_stats leaderboard.
@@ -3436,10 +3440,17 @@ def delete_user_by_name(rollcall_id: int, name: str) -> bool:
 
                 # Username is unique within a rollcall, so try it first.
                 cursor.execute(
+                    f"SELECT user_id, first_name FROM users WHERE rollcall_id = {ph} AND username = {ph}",
+                    (rollcall_id, clean_name)
+                )
+                _by_username = cursor.fetchone()
+                cursor.execute(
                     f"DELETE FROM users WHERE rollcall_id = {ph} AND username = {ph}",
                     (rollcall_id, clean_name)
                 )
                 rows_deleted = cursor.rowcount
+                if rows_deleted and _by_username:
+                    removed_uid, removed_name = int(_by_username[0]), _by_username[1] or clean_name
 
                 if rows_deleted == 0:
                     # Fall back to first_name — but only when it uniquely identifies one user.
@@ -3455,13 +3466,15 @@ def delete_user_by_name(rollcall_id: int, name: str) -> bool:
                             (rollcall_id, uid)
                         )
                         rows_deleted = cursor.rowcount
+                        if rows_deleted:
+                            removed_uid, removed_name = int(uid), clean_name
                     elif len(matches) > 1:
                         logging.warning(
                             f"delete_user_by_name: '{clean_name}' matches {len(matches)} users in rollcall {rollcall_id}; refusing to delete"
                         )
 
             if rows_deleted:
-                _log_vote(cursor, rollcall_id, 0, name, None, "removed")
+                _log_vote(cursor, rollcall_id, removed_uid, removed_name, None, "removed")
                 _webhook("vote.removed", rollcall_id=rollcall_id, data={"member": {"name": name}})
             return rows_deleted > 0
 

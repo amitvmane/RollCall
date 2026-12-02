@@ -79,3 +79,19 @@ class TestVoteHistory(IntegrationBase):
             c.execute("UPDATE admin_actions SET created_at = '2020-01-01 00:00:00'")
         self.assertEqual(db.prune_vote_log(90), 1)
         self.assertTrue(db.count_admin_audit_log(CHAT_ID) >= 1, "admin rows are kept")
+
+    async def test_member_removed_by_name_is_not_called_a_guest(self):
+        # delete_user_by_name falls through to real members (by @username,
+        # then a unique first name); the log must name them as members.
+        from rollcall_manager import manager
+        from services import activity
+        await self.start_rc("Sunday")
+        await self.vote_in(USERS[0])
+        await self.vote_in(USERS[1])
+        rc_id = manager.get_rollcall(CHAT_ID, 0).id
+        self.assertTrue(db.delete_user_by_name(rc_id, USERS[0]["first_name"]))
+        self.assertTrue(db.delete_user_by_name(rc_id, "@" + USERS[1]["username"]))
+        texts = [i["text"] for i in activity.feed(CHAT_ID) if "removed" in i["text"]]
+        self.assertIn(f"🗑 {USERS[0]['first_name']} was removed from 'Sunday'", texts)
+        self.assertIn(f"🗑 {USERS[1]['first_name']} was removed from 'Sunday'", texts)
+        self.assertFalse([t for t in texts if "(guest)" in t], texts)

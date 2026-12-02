@@ -1061,11 +1061,21 @@ body.tg-mode .brand-group-sel{background:rgba(127,127,127,.16);color:var(--text)
 .cap-pick select{min-height:40px;max-width:11em;padding:6px 8px;border-radius:8px;border:1.5px solid var(--border);background:var(--card);color:var(--text);font-size:.82rem}
 .cap-line{margin-top:6px}
 .lu-caps{display:flex;flex-direction:column;gap:6px;margin-top:8px}
-.lu-cap{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:.82rem;font-weight:600}
+.lu-cap{display:flex;flex-direction:column;align-items:flex-start;gap:4px;font-size:.82rem;font-weight:600}
 .lu-cap .cap-row{margin-top:0}
+.lu-cap-h{display:flex;align-items:center;gap:6px}
 .bat-order{margin-top:10px;border-top:1px solid var(--border);padding-top:8px}
 .bat-hdr{font-size:.78rem;font-weight:700;color:var(--sub);margin-bottom:4px}
-.bat-row{display:flex;align-items:center;gap:6px;font-size:.84rem;min-height:40px}
-.bat-no{width:1.6em;color:var(--sub);text-align:right}
-.bat-nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bat-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 6px;font-size:.84rem;padding:4px 0;border-bottom:1px solid var(--border)}
+.bat-no{color:var(--sub)}
+.bat-nm{flex:1 1 7em;min-width:0;overflow-wrap:anywhere}
+.bat-btns{display:flex;gap:6px;margin-left:auto}
 .bat-mv{min-width:40px;min-height:40px;padding:0 8px}
+
+/* Recent activity card (members). */
+.act-toggle{display:flex;justify-content:space-between;align-items:center;width:100%;min-height:44px;background:none;border:0;padding:0;color:var(--text);font-weight:700;font-size:.95rem;cursor:pointer;text-align:left}
+.act-chev{color:var(--sub)}
+.act-list{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
+.act-item{display:flex;justify-content:space-between;gap:10px;font-size:.84rem;border-bottom:1px solid var(--border);padding-bottom:6px}
+.act-text{min-width:0;overflow-wrap:anywhere}
+.act-when{flex-shrink:0;color:var(--sub);font-size:.74rem}

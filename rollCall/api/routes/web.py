@@ -1865,6 +1865,23 @@ def _require_taking_part(chat_id: int, uid: int) -> None:
 
 
 @router.get(
+    "/web/group/{group_token}/activity",
+    summary="The group's recent activity, newest first (members only)",
+    include_in_schema=False,
+)
+async def web_group_activity(
+    group_token: str = Path(...),
+    id_token: Optional[str] = Depends(identity_from_header),
+) -> dict:
+    # Members only, like the chat a Telegram group's members read — not
+    # anyone holding the group link (services/activity.py).
+    chat_id, uid = _member_of(group_token, id_token or "")
+    _require_taking_part(chat_id, uid)
+    from services import activity
+    return {"days": activity.WINDOW_DAYS, "items": activity.feed(chat_id)}
+
+
+@router.get(
     "/web/group/{group_token}/recap",
     response_model=WebRecapResponse,
     summary="The signed-in member's own recap in this group",

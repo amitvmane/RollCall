@@ -236,6 +236,53 @@ function _relTime(ts){
   return`${Math.floor(months/12)}y ago`;
 }
 
+// ── Recent activity (services/activity.py) ───────────────────────────────
+// What a Telegram group sees in its chat — who voted, what changed — for
+// members on the web, most of all web-only groups. Collapsed; loads on open.
+let _actOpen=false,_actItems=null,_actErr="";
+function _syncActivityCard(){
+  const c=document.getElementById("activity-card");
+  if(!c)return;
+  if(!IS_GROUP||!_idToken){c.classList.add("hidden");return;}
+  c.classList.remove("hidden");
+  _renderActivity();
+}
+function _actWhen(iso){
+  const d=new Date(iso);if(isNaN(d))return"";
+  const m=Math.floor((Date.now()-d.getTime())/60000);
+  if(m<1)return"just now";if(m<60)return`${m}m ago`;
+  const h=Math.floor(m/60);if(h<24)return`${h}h ago`;
+  return `${Math.floor(h/24)}d ago`;
+}
+function _renderActivity(){
+  const c=document.getElementById("activity-card");
+  if(!c)return;
+  let h=`<button type="button" class="act-toggle" data-on-click="toggleActivity" aria-expanded="${_actOpen}">`+
+    `<span>📰 Recent activity</span><span class="act-chev">${_actOpen?"▾":"▸"}</span></button>`;
+  if(_actOpen){
+    if(_actErr)h+=`<p class="teams-sub">${esc(_actErr)}</p>`;
+    else if(_actItems===null)h+=`<p class="teams-sub">Loading…</p>`;
+    else if(!_actItems.length)h+=`<p class="teams-sub">Nothing in the last two weeks.</p>`;
+    else h+=`<ul class="act-list">`+_actItems.map(i=>`<li class="act-item"><span class="act-text">${esc(i.text)}</span><span class="act-when">${esc(_actWhen(i.at))}</span></li>`).join("")+`</ul>`+
+      `<p class="rt-note">Last two weeks. A vote shows as it stands now.</p>`;
+  }
+  c.innerHTML=h;
+}
+window.toggleActivity=async function(){
+  _actOpen=!_actOpen;
+  _renderActivity();
+  if(!_actOpen)return;
+  _actErr="";_actItems=null;_renderActivity();
+  try{
+    const res=await fetch(`/api/v1/web/group/${URL_TOKEN}/activity`,
+      {headers:{"X-Identity-Token":_idToken},signal:AbortSignal.timeout(8000)});
+    const d=await res.json().catch(()=>({}));
+    if(!res.ok){_actErr=d.detail||"Couldn't load activity.";}
+    else _actItems=d.items||[];
+  }catch(_){_actErr="Couldn't load activity.";}
+  _renderActivity();
+};
+
 // ── Theme ─────────────────────────────────────────────────────────────────
 // Theme (Light / Dark / Auto) lives in /shared/theme-init.js — one copy for
 // every surface; the header buttons call its window.toggleTheme.
@@ -1092,6 +1139,8 @@ window.closeSignIn=function(){
 
 // Keeps the header chip in sync with whatever identity render just happened.
 function renderAcctControl(){
+  // Sign-in state changed: the members-only activity card follows it.
+  if(IS_GROUP&&groupData){if(!_idToken){_actOpen=false;_actItems=null;}_syncActivityCard();}
   const av=document.getElementById("acct-av");
   const label=document.getElementById("acct-label");
   if(!av||!label)return;
@@ -1391,7 +1440,8 @@ function renderTeams(rc){
   card.classList.remove("hidden");
   const canEdit=!!_idToken&&!t.locked;
   const formBtn=(label,n)=>`<button class="btn btn-secondary teams-btn" data-on-click="teamsForm" data-args="${rcArgs(n)}">${label}</button>`;
-  let h=`<div class="teams-hdr"><span class="teams-title">⚽ Teams</span>${t.locked?`<span class="teams-lock">🔒 Locked${t.locked_by==="game"?" · game time":""}</span>`:""}</div>`;
+  const sportEmoji={football:"⚽",hockey:"🏑",futsal:"🥅",cricket:"🏏"}[(groupData&&groupData.sport)||""]||"👥";
+  let h=`<div class="teams-hdr"><span class="teams-title">${sportEmoji} Teams</span>${t.locked?`<span class="teams-lock">🔒 Locked${t.locked_by==="game"?" · game time":""}</span>`:""}</div>`;
   if(!t.formed){
     h+=`<p class="teams-sub">No teams yet · ${t.players_in} IN. Players are split at random.</p>`;
     if(_idToken){
@@ -1473,9 +1523,9 @@ function _rolesHtml(lu,canEdit){
             :`<span class="teams-sub">${esc(role||"—")}</span>`)+`</div>`;
   // Batting order: numbered, ↑/↓ to move one place (services/lineup.move_batter).
   const batting=tm=>(tm.batting&&tm.batting.length)?`<div class="bat-order"><div class="bat-hdr">🏏 Batting order</div>`+
-    tm.batting.map((b,i)=>`<div class="bat-row"><span class="bat-no">${i+1}.</span><span class="bat-nm">${esc(_luDisp(tm,b.key,b.name))}</span>`+
-      (canEdit?`<button type="button" class="btn btn-secondary bat-mv" data-on-click="lineupBat" data-args="${rcArgs(tm.no,b.key,"up")}"${i===0?" disabled":""} aria-label="Move ${esc(b.name)} up">↑</button>`+
-               `<button type="button" class="btn btn-secondary bat-mv" data-on-click="lineupBat" data-args="${rcArgs(tm.no,b.key,"down")}"${i===tm.batting.length-1?" disabled":""} aria-label="Move ${esc(b.name)} down">↓</button>`:"")+
+    tm.batting.map((b,i)=>`<div class="bat-row"><span class="bat-nm"><span class="bat-no">${i+1}.</span> ${esc(_luDisp(tm,b.key,b.name))}</span>`+
+      (canEdit?`<span class="bat-btns"><button type="button" class="btn btn-secondary bat-mv" data-on-click="lineupBat" data-args="${rcArgs(tm.no,b.key,"up")}"${i===0?" disabled":""} aria-label="Move ${esc(b.name)} up">↑</button>`+
+               `<button type="button" class="btn btn-secondary bat-mv" data-on-click="lineupBat" data-args="${rcArgs(tm.no,b.key,"down")}"${i===tm.batting.length-1?" disabled":""} aria-label="Move ${esc(b.name)} down">↓</button></span>`:"")+
       `</div>`).join("")+`</div>`:"";
   return `<div class="teams-grid">`+lu.teams.map(tm=>`<div class="team-col"><div class="team-name">${tm.emoji} Team ${esc(tm.label)} <span class="team-n">${tm.slots.length+tm.subs.length}</span></div>`+
     tm.slots.map(sl=>row(sl,sl.role,tm)).join("")+tm.subs.map(p=>row(p,"",tm)).join("")+_captainsHtml(tm,canEdit)+batting(tm)+`</div>`).join("")+`</div>`+
@@ -1553,7 +1603,7 @@ function _lineupHtml(lu,canEdit){
     tm.slots.forEach(sl=>{h+=slotHtml(tm,ti,sl);});
   });
   h+=`</div><div class="lu-subs">`+lu.teams.map(subsHtml).join("")+`</div>`;
-  h+=`<div class="lu-caps">`+lu.teams.map(tm=>{const c=_captainsHtml(tm,canEdit);return c?`<div class="lu-cap lu-t${tm.no}"><span class="lu-dot lu-t${tm.no}"></span>${esc(tm.label)} ${c}</div>`:"";}).join("")+`</div>`;
+  h+=`<div class="lu-caps">`+lu.teams.map(tm=>{const c=_captainsHtml(tm,canEdit);return c?`<div class="lu-cap lu-t${tm.no}"><span class="lu-cap-h"><span class="lu-dot lu-t${tm.no}"></span>Team ${esc(tm.label)}</span>${c}</div>`:"";}).join("")+`</div>`;
   return h;
 }
 
@@ -1909,6 +1959,7 @@ function renderGroup(){
   }else if(rcs.length===1){$("tab-card").classList.add("hidden");renderRollcall(rcs[0]);}
   else{$("tab-card").classList.remove("hidden");if(activeTabIdx>=rcs.length)activeTabIdx=0;renderTabs(rcs);renderRollcall(rcs[activeTabIdx]);}
   _syncViewTabs();
+  _syncActivityCard();
   loadWebStats();
   // Show bookmark card + share button in group mode
   const bc=document.getElementById("bookmark-card");

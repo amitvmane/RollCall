@@ -41,3 +41,41 @@ class TestActivityFeed(IntegrationBase):
         r = c.get(url, headers={"X-Identity-Token": issue_identity_token(USERS[0]["id"])})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertTrue(r.json()["items"])
+
+
+class TestVoteHistory(IntegrationBase):
+    """Every vote change goes in the activity log (admin_actions, 'vote'),
+    hidden from the admin audit log, pruned after 90 days (2026-12-02)."""
+
+    async def test_every_change_is_shown_in_order(self):
+        from services import activity
+        await self.start_rc("Sunday")
+        await self.vote_in(USERS[0])
+        await self.vote_out(USERS[0])
+        await self.vote_in(USERS[0])
+        name = USERS[0]["first_name"]
+        texts = [i["text"] for i in activity.feed(CHAT_ID) if name in i["text"]]
+        self.assertIn(f"✅ {name} is IN for 'Sunday'", texts)
+        self.assertIn(f"❌ {name}: IN → OUT for 'Sunday'", texts)
+        self.assertIn(f"✅ {name}: OUT → IN for 'Sunday'", texts)
+        self.assertEqual(len(texts), 3, texts)
+
+    async def test_repeat_vote_logs_nothing_and_audit_log_stays_admin_only(self):
+        await self.start_rc("Sunday")
+        await self.vote_in(USERS[0])
+        await self.vote_in(USERS[0])
+        with db._cursor() as c:
+            ph = "%s" if db.db_type == "postgresql" else "?"
+            c.execute(f"SELECT COUNT(*) FROM admin_actions WHERE chat_id = {ph} AND action_type = 'vote'", (CHAT_ID,))
+            self.assertEqual(c.fetchone()[0], 1)
+        self.assertFalse([r for r in db.get_admin_audit_log(CHAT_ID, 100) if r["action_type"] == "vote"])
+        self.assertEqual(db.count_admin_audit_log(CHAT_ID),
+                         len(db.get_admin_audit_log(CHAT_ID, 1000)))
+
+    async def test_prune_drops_only_old_vote_rows(self):
+        await self.start_rc("Sunday")
+        await self.vote_in(USERS[0])
+        with db._cursor(commit=True) as c:
+            c.execute("UPDATE admin_actions SET created_at = '2020-01-01 00:00:00'")
+        self.assertEqual(db.prune_vote_log(90), 1)
+        self.assertTrue(db.count_admin_audit_log(CHAT_ID) >= 1, "admin rows are kept")

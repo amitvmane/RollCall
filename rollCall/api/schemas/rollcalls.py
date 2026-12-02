@@ -95,7 +95,7 @@ class LineupTeam(BaseModel):
 class LineupResponse(BaseModel):
     rollcall_id: int
     available: bool = Field(..., description="False when the group has no sport set or the game doesn't have 2–4 teams")
-    sport: Optional[str] = Field(None, description="football, hockey, futsal or cricket")
+    sport: Optional[str] = Field(None, description="football, hockey, futsal, basketball or cricket")
     players_per_side: Optional[int] = None
     locked: bool
     teams: List[LineupTeam] = Field(default_factory=list)

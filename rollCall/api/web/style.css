@@ -1079,3 +1079,8 @@ body.tg-mode .brand-group-sel{background:rgba(127,127,127,.16);color:var(--text)
 .act-item{display:flex;justify-content:space-between;gap:10px;font-size:.84rem;border-bottom:1px solid var(--border);padding-bottom:6px}
 .act-text{min-width:0;overflow-wrap:anywhere}
 .act-when{flex-shrink:0;color:var(--sub);font-size:.74rem}
+
+/* Basketball court (lineup): wood planks, painted keys, orange hoops. */
+.lu-pitch.lu-court,.lu-pitch.lu-half.lu-court{background:repeating-linear-gradient(180deg,#d69c62 0 8.33%,#cd935a 8.33% 16.66%)}
+.lu-court-lines .paint{fill:rgba(178,88,58,.85)}
+.lu-court-lines .hoop{stroke:#f06e28;stroke-width:.6}

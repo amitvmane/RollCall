@@ -275,7 +275,7 @@ class TestLineupRules(_Base):
         self.assertEqual(_lu().view(self._rc())["side"], 5)
 
     def test_activity_of_ignores_an_unknown_sport(self):
-        self.assertEqual(_lu().activity_of({"teams_enabled": 1, "sport": "basketball"}), "game")
+        self.assertEqual(_lu().activity_of({"teams_enabled": 1, "sport": "curling"}), "game")
         self.assertEqual(_lu().activity_of({"teams_enabled": 0, "sport": "football"}), "event")
         self.assertEqual(_lu().activity_of({"teams_enabled": 1, "sport": "cricket"}), "cricket")
 
@@ -661,3 +661,34 @@ class TestMoreSports(_Base):
         r = c.post(url, json={"action": "lineup_bat", "team_no": 1, "who_key": key, "position": "up"}, headers=hdr)
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["lineup"]["teams"][0]["batting"][0]["key"], key)
+
+
+class TestBasketball(_Base):
+    """A court, five a side, PG/SG/SF/PF/C (2026-12-02)."""
+
+    def setUp(self):
+        super().setUp()
+        db.update_chat_settings(CHAT_ID, sport="basketball")
+
+    async def test_five_named_positions_and_subs(self):
+        rc = await self._game(10, teams=2)
+        lv = _lu().view(rc)
+        self.assertTrue(lv["court"])
+        self.assertEqual((lv["side"], lv["options"]), (5, ["2-2"]))
+        t = lv["teams"][0]
+        self.assertEqual(sorted(s["role"] for s in t["slots"]), ["C", "PF", "PG", "SF", "SG"])
+        self.assertEqual(lv["placed"], 10, "teams are auto-placed when made")
+        with self.assertRaises(Exception):
+            _lu().set_side(self._rc(), 6, "Admin")
+        with self.assertRaises(Exception):
+            _lu().set_formation(self._rc(), 1, "1-2-1", "Admin")
+        text = _lu().render_text(self._rc(), lv)
+        self.assertIn("🏀 Lineup", text)
+        self.assertIn("PG ", text)
+        self.assertNotIn("(2-2)", text)
+        for layout_teams in (2, 3):
+            if layout_teams == 3:
+                _teams().form(self._rc(), 3, "Admin")
+            png = _lu().render_png(self._rc(), _lu().view(self._rc())).getvalue()
+            self.assertEqual(png[:4], b"\x89PNG")
+        self.assertEqual(_lu().parse_activity("hoops"), "basketball")

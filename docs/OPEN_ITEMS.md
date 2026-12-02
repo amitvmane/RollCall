@@ -34,8 +34,6 @@ Legend: **you** = needs the owner (server, accounts, decisions) · **code** = ca
 | Ground suggestions / booking monitoring (admin-driven grounds list first). | Parked 2026-11-17 |
 | Late drops: a penalty ("teeth"). Late drops are recorded and shown since 738dfed, deliberately with no charge. | Watch the data first |
 | Embeddable voting widget and SDK for other sites. | After #7 |
-| Activity feed: exact step-by-step vote history (today a vote shows as it stands now — the vote rows keep only the latest state). Needs a new table — ask first. | Idea |
-| Basketball lineup (a court and 5 named positions). | Idea — ask first |
 | `_ph()` placeholder helper is copied in ~15 modules; fold into one `db.ph()` when those files are next touched (not worth a churn-only change). | Refactor, low |
 
 ## Dropped — don't resurrect
@@ -45,6 +43,7 @@ Legend: **you** = needs the owner (server, accounts, decisions) · **code** = ca
 
 ## Recently done
 
+- 2026-12-02 — Activity feed shows every vote change (IN → OUT → IN), logged in the existing activity log (admin_actions, action_type 'vote'; hidden from /audit_log; pruned after 90 days). Basketball lineup: a court, 5 a side, PG/SG/SF/PF/C, on the web and in the picture.
 - 2026-12-02 — Every client-sent text field length-capped (ratchet test); number-based REST rollcall paths removed (410 naming the by-id path); owner-only all-groups app usage on the web home screen; hockey and futsal lineups, captain / vice-captain for every sport, cricket batting order; members-only recent activity card on the group page (from existing tables).
 - 2026-12-01 — Whole-repo review: /buzz custom text escaped (an underscore made Telegram refuse the buzz); title/location/fee capped at 200/300/100 chars on every surface (a pasted essay made every panel post fail); bad stored timezone falls back instead of breaking the panel; background tasks kept alive until done (utils/tasks.spawn); Nominatim calls spaced under concurrency; API bodies over 256 KB refused (413). Verified clean: route auth, SQL, HTML/Markdown escaping, callback chat scoping, chat locks on vote paths, outbound fetch hosts.
 - 2026-12-01 — App usage stats are app-owner only (config.ADMINS): web Stats page shows them only to the owner, /group_health only when the owner runs it; group admins and members no longer see them.

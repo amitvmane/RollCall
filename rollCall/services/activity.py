@@ -4,10 +4,10 @@ A group's recent activity, newest first — for the group's web page.
 A Telegram group sees every change in its chat; a web-only group has only
 push/email per person, so its members had nowhere to see "who changed what".
 This feed is read from tables that already exist (no new table): rollcalls
-opened and closed, each person's latest vote on recent games, late drop-outs,
-people who joined, and changes to a game's time / place / fee / limit /
-title. A vote changed twice shows once, as it stands now — the vote rows keep
-only the latest state.
+opened and closed, every vote change (the activity log — admin_actions rows
+with action_type 'vote', written by db._log_vote since 2026-12-02), late
+drop-outs, people who joined, and changes to a game's time / place / fee /
+limit / title. Votes from before the log began show as they stand now.
 """
 from __future__ import annotations
 
@@ -31,6 +31,17 @@ _ACTIONS = {
 }
 _VOTE = {"in": "✅ {name} is IN for {rc}", "out": "❌ {name} is OUT of {rc}",
          "maybe": "🤔 {name} is MAYBE for {rc}", "waitlist": "⏳ {name} is waiting for {rc}"}
+_LABEL = {"in": "IN", "out": "OUT", "maybe": "MAYBE", "waitlist": "WAITING"}
+_ICON = {"in": "✅", "out": "❌", "maybe": "🤔", "waitlist": "⏳", "removed": "🗑"}
+
+
+def _vote_text(name: str, old: str, new: str, rc: str) -> str:
+    """'Ravi IN → OUT for 'Sunday'' — or, first vote, 'Ravi is IN for …'."""
+    if new == "removed":
+        return f"🗑 {name} was removed from {rc}"
+    if old and old in _LABEL:
+        return f"{_ICON.get(new, '•')} {name}: {_LABEL[old]} → {_LABEL.get(new, new)} for {rc}"
+    return _VOTE.get(new, "• {name} → " + new + " for {rc}").format(name=name, rc=rc)
 
 
 def _ph() -> str:
@@ -74,6 +85,21 @@ def feed(chat_id: int, days: int = WINDOW_DAYS, limit: int = LIMIT) -> list[dict
                     out.append({"at": _iso(created), "kind": "opened", "text": f"📣 {_title(title)} opened"})
                 if ended is not None:
                     out.append({"at": _iso(ended), "kind": "closed", "text": f"🏁 {_title(title)} closed"})
+            # The vote log (exact history) — and when it began, so current-state
+            # rows are only used for votes from before it.
+            c.execute(f"SELECT a.admin_id, a.admin_name, a.target_name, a.details, a.created_at, r.title "
+                      f"FROM admin_actions a LEFT JOIN rollcalls r ON r.id = a.rollcall_id "
+                      f"WHERE a.chat_id = {ph} AND a.action_type = 'vote' AND a.created_at >= {ph}",
+                      (chat_id, since))
+            logged = c.fetchall()
+            for uid, name, new, old, at, title in logged:
+                who = (name or "Someone") + (" (guest)" if not uid else "")
+                out.append({"at": _iso(at), "kind": "vote",
+                            "text": _vote_text(who, (old or "").lower(), (new or "").lower(), _title(title))})
+            c.execute(f"SELECT MIN(created_at) FROM admin_actions WHERE chat_id = {ph} AND action_type = 'vote'",
+                      (chat_id,))
+            row = c.fetchone()
+            log_start = _iso(row[0]) if row and row[0] is not None else None
             if rcs:
                 ids = list(rcs)
                 marks = ", ".join([ph] * len(ids))
@@ -81,14 +107,14 @@ def feed(chat_id: int, days: int = WINDOW_DAYS, limit: int = LIMIT) -> list[dict
                           f"WHERE rollcall_id IN ({marks}) AND updated_at >= {ph}", (*ids, since))
                 for rid, first, uname, status, at in c.fetchall():
                     tpl = _VOTE.get(str(status).lower())
-                    if tpl:
+                    if tpl and (log_start is None or _iso(at) < log_start):
                         out.append({"at": _iso(at), "kind": "vote",
                                     "text": tpl.format(name=first or uname or "Someone", rc=_title(rcs[int(rid)][1]))})
                 c.execute(f"SELECT rollcall_id, name, status, updated_at FROM proxy_users "
                           f"WHERE rollcall_id IN ({marks}) AND updated_at >= {ph}", (*ids, since))
                 for rid, name, status, at in c.fetchall():
                     tpl = _VOTE.get(str(status).lower())
-                    if tpl:
+                    if tpl and (log_start is None or _iso(at) < log_start):
                         out.append({"at": _iso(at), "kind": "vote",
                                     "text": tpl.format(name=f"{name} (guest)", rc=_title(rcs[int(rid)][1]))})
             c.execute(f"SELECT l.user_name, l.minutes_before, l.dropped_at, r.title FROM late_drops l "

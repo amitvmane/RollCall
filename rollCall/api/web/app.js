@@ -264,7 +264,7 @@ function _renderActivity(){
     else if(_actItems===null)h+=`<p class="teams-sub">Loading…</p>`;
     else if(!_actItems.length)h+=`<p class="teams-sub">Nothing in the last two weeks.</p>`;
     else h+=`<ul class="act-list">`+_actItems.map(i=>`<li class="act-item"><span class="act-text">${esc(i.text)}</span><span class="act-when">${esc(_actWhen(i.at))}</span></li>`).join("")+`</ul>`+
-      `<p class="rt-note">Last two weeks. A vote shows as it stands now.</p>`;
+      `<p class="rt-note">Last two weeks.</p>`;
   }
   c.innerHTML=h;
 }
@@ -1440,7 +1440,7 @@ function renderTeams(rc){
   card.classList.remove("hidden");
   const canEdit=!!_idToken&&!t.locked;
   const formBtn=(label,n)=>`<button class="btn btn-secondary teams-btn" data-on-click="teamsForm" data-args="${rcArgs(n)}">${label}</button>`;
-  const sportEmoji={football:"⚽",hockey:"🏑",futsal:"🥅",cricket:"🏏"}[(groupData&&groupData.sport)||""]||"👥";
+  const sportEmoji={football:"⚽",hockey:"🏑",futsal:"🥅",basketball:"🏀",cricket:"🏏"}[(groupData&&groupData.sport)||""]||"👥";
   let h=`<div class="teams-hdr"><span class="teams-title">${sportEmoji} Teams</span>${t.locked?`<span class="teams-lock">🔒 Locked${t.locked_by==="game"?" · game time":""}</span>`:""}</div>`;
   if(!t.formed){
     h+=`<p class="teams-sub">No teams yet · ${t.players_in} IN. Players are split at random.</p>`;
@@ -1496,6 +1496,16 @@ const _LU_LINES=`<svg class="lu-lines" viewBox="0 0 68 100" preserveAspectRatio=
 const _LU_HALF=`<svg class="lu-lines" viewBox="0 0 68 62" preserveAspectRatio="none" aria-hidden="true">`+
   `<rect x="2" y="2" width="64" height="58"/><path d="M24 2a10 10 0 0 0 20 0"/>`+
   `<rect x="16" y="46" width="36" height="14"/><rect x="25" y="55" width="18" height="5"/></svg>`;
+// Basketball (services/lineup._draw_court): a basket at each end / the bottom.
+const _LU_COURT=`<svg class="lu-lines lu-court-lines" viewBox="0 0 68 100" preserveAspectRatio="none" aria-hidden="true">`+
+  `<rect x="2" y="2" width="64" height="96"/><line x1="2" y1="50" x2="66" y2="50"/><circle cx="34" cy="50" r="8"/>`+
+  `<rect class="paint" x="23" y="2" width="22" height="18"/><rect class="paint" x="23" y="80" width="22" height="18"/>`+
+  `<path d="M5.4 2v6a28.6 28.6 0 0 0 57.2 0V2"/><path d="M5.4 98v-6a28.6 28.6 0 0 1 57.2 0v6"/>`+
+  `<circle class="hoop" cx="34" cy="6.8" r="2.4"/><circle class="hoop" cx="34" cy="93.2" r="2.4"/></svg>`;
+const _LU_COURT_HALF=`<svg class="lu-lines lu-court-lines" viewBox="0 0 68 62" preserveAspectRatio="none" aria-hidden="true">`+
+  `<rect x="2" y="2" width="64" height="58"/><path d="M24 2a10 10 0 0 0 20 0"/>`+
+  `<rect class="paint" x="23" y="36" width="22" height="24"/>`+
+  `<path d="M5.4 60v-6a28.6 28.6 0 0 1 57.2 0v6"/><circle class="hoop" cx="34" cy="54" r="2.4"/></svg>`;
 // Same numbers as services/lineup.pitch_xy, so the page matches the picture.
 function _lineupXY(ti,pos,formation,board){
   const lines=[1].concat(String(formation).split("-").map(Number));
@@ -1558,7 +1568,9 @@ function _lineupHtml(lu,canEdit){
   if(lu.kind==="roles")return _rolesHtml(lu,canEdit);
   const drag=canEdit?" lu-drag":"";
   let h="";
-  if(canEdit){
+  if(lu.court){
+    h+=`<p class="teams-sub">5-a-side · PG, SG, SF, PF and C</p>`;
+  }else if(canEdit){
     h+=`<div class="lu-controls"><span class="lu-step" role="group" aria-label="Players per side">`+
       `<button type="button" class="btn btn-secondary" data-on-click="lineupSide" data-args="${rcArgs(lu.side-1)}"${lu.side<=(lu.side_min||4)?" disabled":""} aria-label="Fewer per side">−</button>`+
       `<b>${lu.side}-a-side</b>`+
@@ -1592,12 +1604,12 @@ function _lineupHtml(lu,canEdit){
     // How the teams play is the admin's call — nothing here assumes a rotation.
     h+=`<div class="lu-boards lu-n${lu.teams.length}">`+lu.teams.map((tm,ti)=>
       `<div class="lu-board lu-t${tm.no}"><div class="lu-bhead"><span class="lu-btag">Team ${esc(tm.label)} · ${tm.slots.filter(sl=>sl.key).length+tm.subs.length}</span>`+
-      `<span class="teams-sub">${esc(tm.formation)}</span></div>`+
-      `<div class="lu-pitch lu-half" role="group" aria-label="Team ${esc(tm.label)} pitch">${_LU_HALF}`+
+      `<span class="teams-sub">${lu.court?"":esc(tm.formation)}</span></div>`+
+      `<div class="lu-pitch lu-half${lu.court?" lu-court":""}" role="group" aria-label="Team ${esc(tm.label)} ${lu.court?"court":"pitch"}">${lu.court?_LU_COURT_HALF:_LU_HALF}`+
       tm.slots.map(sl=>slotHtml(tm,ti,sl)).join("")+`</div>${subsHtml(tm)}${_captainsHtml(tm,canEdit)}</div>`).join("")+`</div>`;
     return h;
   }
-  h+=`<div class="lu-pitch" role="group" aria-label="Pitch">${_LU_LINES}`;
+  h+=`<div class="lu-pitch${lu.court?" lu-court":""}" role="group" aria-label="${lu.court?"Court":"Pitch"}">${lu.court?_LU_COURT:_LU_LINES}`;
   lu.teams.forEach((tm,ti)=>{
     h+=`<span class="lu-tag lu-tag${ti} lu-t${tm.no}">Team ${esc(tm.label)}</span>`;
     tm.slots.forEach(sl=>{h+=slotHtml(tm,ti,sl);});
@@ -4035,11 +4047,11 @@ window.setActivity=async function(value){
     if(groupData){
       groupData.activity=value;
       groupData.teams_enabled=value!=="event";
-      if(value!=="event")groupData.sport=["football","hockey","futsal","cricket"].includes(value)?value:null;
+      if(value!=="event")groupData.sport=["football","hockey","futsal","basketball","cricket"].includes(value)?value:null;
     }
     toast({event:"🎉 Event — no teams",game:"🔢 Game — teams are numbered lists",
       football:"⚽ Football — teams go on a pitch",hockey:"🏑 Hockey — teams go on a pitch",
-      futsal:"🥅 Futsal — teams go on a court",cricket:"🏏 Cricket — give each player a role"}[value]||"Saved",2400);
+      futsal:"🥅 Futsal — teams go on a court",basketball:"🏀 Basketball — five a side on a court",cricket:"🏏 Cricket — give each player a role"}[value]||"Saved",2400);
     loadGroup().catch(()=>{});
   }
 };

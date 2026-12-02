@@ -57,6 +57,7 @@ class WebLineup(BaseModel):
     side_min: Optional[int] = Field(None, description="Fewest players per side for this sport")
     side_max: Optional[int] = Field(None, description="Most players per side for this sport")
     side_auto: bool = True
+    court: bool = Field(False, description="Basketball: a court with PG/SG/SF/PF/C, no formation choice")
     options: list[str] = Field(default_factory=list, description="Formations for this side size")
     locked: bool = False
     placed: int = 0
@@ -127,7 +128,7 @@ class WebGroupResponse(BaseModel):
     weather_alerts: bool = False
     teams_enabled: bool = False
     sport: Optional[str] = None   # services/lineup.SPORTS key; None = plain team lists
-    activity: str = "event"       # services/lineup.ACTIVITIES: event | game | football | hockey | futsal | cricket
+    activity: str = "event"       # services/lineup.ACTIVITIES: event | game | football | hockey | futsal | basketball | cricket
     join_approval: bool = False   # joining from the link needs an admin's OK
     buzz_mute_after: int = 3      # skip members after N unanswered buzzes; 0 = never
     web_only: bool = False        # no Telegram chat behind this group
@@ -145,9 +146,9 @@ class WebGroupSettingsRequest(BaseModel):
     vote_digest_hours: Optional[int] = Field(None, ge=1, le=48, description="Hours between bundled summaries (with vote_notices=bundled)")
     weather_alerts: Optional[bool] = Field(None, description="Forecast heads-up before games with a location")
     teams_enabled: Optional[bool] = Field(None, description="Teams on/off for the group (off by default)")
-    sport: Optional[Literal["football", "hockey", "futsal", "cricket", "none"]] = Field(
+    sport: Optional[Literal["football", "hockey", "futsal", "basketball", "cricket", "none"]] = Field(
         None, description="football: 2–4 teams on a pitch; cricket: a role per player; none: plain lists")
-    activity: Optional[Literal["event", "game", "football", "hockey", "futsal", "cricket"]] = Field(
+    activity: Optional[Literal["event", "game", "football", "hockey", "futsal", "basketball", "cricket"]] = Field(
         None, description="What the group does — event: no teams; game: team lists; football: teams on a "
                           "pitch; cricket: a role per player. Sets teams_enabled and sport together")
     join_approval: Optional[bool] = Field(

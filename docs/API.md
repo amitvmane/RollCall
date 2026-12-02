@@ -123,6 +123,8 @@ play each other is up to the group's admin — the lineup doesn't say.
   players who don't have a role yet.
 - **Hockey and futsal** use the football pitch exactly as above (`sport` is
   `hockey` or `futsal`; futsal is 4–6 a side, hockey 6–11).
+- **Basketball:** a court, always 5 a side and formation `"2-2"`; the five
+  `positions` have `role` `C` (`"0:0"`), `PF`, `SF` (`"1:…"`), `SG`, `PG` (`"2:…"`).
 - **Captains (any sport):** each team has `captain` and `vice_captain` — a
   player object, or `null` when not set.
 - **Cricket batting order:** each team has `batting_order`, every player on

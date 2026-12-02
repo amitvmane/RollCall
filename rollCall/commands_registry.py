@@ -106,7 +106,7 @@ COMMANDS = [
     {
         "name": "lineup", "aliases": [], "scope": "user", "category": "View Lists",
         "args": "[pic] [::N]", "sample": "/lineup pic",
-        "summary": "Show the teams by position (football, hockey, futsal) or role (cricket)",
+        "summary": "Show the teams by position (football, hockey, futsal, basketball) or role (cricket)",
         "details": (
             "For groups with a sport set (/sport) and 2, 3 or 4 teams. Football: who plays where "
             "(GK, DEF, MID, FWD) and the subs. Cricket: each player's role - 🧤 WK, 🏏 BAT, "
@@ -128,13 +128,14 @@ COMMANDS = [
     },
     {
         "name": "sport", "aliases": [], "scope": "admin", "category": "Settings",
-        "args": "[event | game | football | hockey | futsal | cricket]", "sample": "/sport football",
-        "summary": "Set what the group does: event, game, a sport (football, hockey, futsal, cricket)",
+        "args": "[event | game | football | hockey | futsal | basketball | cricket]", "sample": "/sport football",
+        "summary": "Set what the group does: event, game or a sport",
         "details": (
             "event: a gathering - no teams, just who's coming. "
             "game: split the IN list into 2, 3 or 4 teams (numbered lists). "
             "football: each team's formation is shown on a pitch with positions (2, 3 or 4 "
             "teams), 4-11 a side. hockey: the same pitch, 6-11 a side. futsal: the same, 4-6 a side. "
+            "basketball: five a side on a court - PG, SG, SF, PF and C. "
             "cricket: each player gets a role - wicket-keeper, batter, all-rounder, bowler - "
             "and a batting order (cricket doesn't need a formation view). Every sport can name a "
             "captain and vice-captain per team on the web page. See /teams and /lineup. "

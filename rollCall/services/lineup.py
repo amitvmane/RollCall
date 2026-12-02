@@ -58,6 +58,9 @@ SPORTS = {
     "football": {"label": "Football", "emoji": "⚽", "kind": "pitch", "sides": (4, 11)},
     "hockey": {"label": "Hockey", "emoji": "🏑", "kind": "pitch", "sides": (6, 11)},
     "futsal": {"label": "Futsal", "emoji": "🥅", "kind": "pitch", "sides": (4, 6)},
+    # A court, 5 a side, one fixed shape: C at the basket, PF/SF on the
+    # wings, SG/PG up top (COURT_SLOTS). Same engine as the pitch.
+    "basketball": {"label": "Basketball", "emoji": "🏀", "kind": "pitch", "sides": (5, 5), "court": True},
     "cricket": {"label": "Cricket", "emoji": "🏏", "kind": "roles"},
 }
 
@@ -84,11 +87,12 @@ ACTIVITIES = {
     "football": {"label": "Football", "emoji": "⚽", "teams": True, "sport": "football"},
     "hockey": {"label": "Hockey", "emoji": "🏑", "teams": True, "sport": "hockey"},
     "futsal": {"label": "Futsal", "emoji": "🥅", "teams": True, "sport": "futsal"},
+    "basketball": {"label": "Basketball", "emoji": "🏀", "teams": True, "sport": "basketball"},
     "cricket": {"label": "Cricket", "emoji": "🏏", "teams": True, "sport": "cricket"},
 }
 _ACTIVITY_ALIASES = {"gathering": "event", "meetup": "event", "social": "event", "teams": "game",
                      "other": "game", "soccer": "football", "fieldhockey": "hockey",
-                     "five-a-side": "futsal", "5-a-side": "futsal"}
+                     "five-a-side": "futsal", "5-a-side": "futsal", "hoops": "basketball"}
 
 
 MIN_SIDE, MAX_SIDE = 4, 11
@@ -105,6 +109,20 @@ FORMATIONS = {
     11: ["4-3-3", "4-4-2", "3-5-2"],
 }
 _LINE_ROLES = {2: ["DEF", "FWD"], 3: ["DEF", "MID", "FWD"]}
+
+# Basketball's one shape, as "<line>:<index>" spots the pitch maths already
+# places (formation "2-2": the basket, then two wings, then two up top).
+COURT_FORMATION = "2-2"
+COURT_SLOTS = [("0:0", "C"), ("1:0", "PF"), ("1:1", "SF"), ("2:0", "SG"), ("2:1", "PG")]
+
+
+def is_court(sport_key: Optional[str]) -> bool:
+    return bool(SPORTS.get(sport_key or "", {}).get("court"))
+
+
+def formations_for(sport_key: Optional[str], side: int) -> list[str]:
+    """The shapes a team can take at this side size, for this sport."""
+    return [COURT_FORMATION] if is_court(sport_key) else FORMATIONS[side]
 
 
 # ── sport (per group) ───────────────────────────────────────────────────────
@@ -142,7 +160,8 @@ def parse_activity(value: Optional[str]) -> str:
     v = (value or "").strip().lower()
     v = _ACTIVITY_ALIASES.get(v, v)
     if v not in ACTIVITIES:
-        raise incorrectParameter("Pick one: event (no teams), game (team lists), football, hockey, futsal or cricket.")
+        raise incorrectParameter("Pick one: event (no teams), game (team lists), football, hockey, futsal, "
+                                 "basketball or cricket.")
     return v
 
 
@@ -174,6 +193,8 @@ def activity_note(v: str) -> str:
                   "6 to 11 a side (/lineup).",
         "futsal": "🥅 Futsal — make 2, 3 or 4 teams and each one's formation is drawn on a court, "
                   "4 to 6 a side (/lineup).",
+        "basketball": "🏀 Basketball — make 2, 3 or 4 teams; each team's five are drawn on a court "
+                      "as PG, SG, SF, PF and C (/lineup).",
         "cricket": "🏏 Cricket — cricket doesn't need a pitch or formation, so instead each player gets a role: "
                    "🧤 wicket-keeper, 🏏 batter, ⭐ all-rounder or 🎯 bowler, plus a batting order "
                    "(set them on the group's web page; /lineup shows them).",
@@ -192,8 +213,11 @@ def layout_for(count: int) -> str:
     return "faceoff" if count == 2 else "boards"
 
 
-def slots(formation: str) -> list[tuple[str, str]]:
-    """[(position, role)] for one team: keeper first, then back to front."""
+def slots(formation: str, sport_key: Optional[str] = None) -> list[tuple[str, str]]:
+    """[(position, role)] for one team: keeper first, then back to front
+    (basketball: C, PF, SF, SG, PG)."""
+    if is_court(sport_key):
+        return list(COURT_SLOTS)
     lines = [int(n) for n in formation.split("-")]
     roles = _LINE_ROLES[len(lines)]
     out = [("0:0", "GK")]
@@ -222,7 +246,7 @@ def _settings(rc, players_in: int, count: int = 2) -> tuple[int, bool, dict]:
         side = default_side(players_in, count, sp)
     forms = {}
     saved = st.get("formations") or {}
-    presets = FORMATIONS[side]
+    presets = formations_for(sp, side)
     for no in range(1, count + 1):
         f = saved.get(str(no))
         forms[no] = f if f in presets else presets[(no - 1) % len(presets)]
@@ -277,10 +301,11 @@ def view(rc, tv: Optional[dict] = None) -> dict:
         return _with_captains(rc, _roles_view(out, tv, saved))
     side, auto, forms = _settings(rc, tv["players_in"], tv["count"])
     lo, hi = side_range(sp)
-    out.update(available=True, kind="pitch", side=side, side_auto=auto, options=FORMATIONS[side],
+    out.update(available=True, kind="pitch", side=side, side_auto=auto, options=formations_for(sp, side),
+               court=is_court(sp),
                side_min=lo, side_max=hi)
     for team in tv["teams"]:
-        layout = slots(forms[team["no"]])
+        layout = slots(forms[team["no"]], sp)
         valid = {p for p, _r in layout}
         taken: dict = {}
         subs = []
@@ -372,10 +397,10 @@ def _write(rc, rows: list[dict], actor: str) -> None:
     db.set_team_players(rc_db_id(rc), rows, actor)
 
 
-def _reflow(lv_team: dict, new_formation: str) -> list[dict]:
+def _reflow(lv_team: dict, new_formation: str, sport_key: Optional[str] = None) -> list[dict]:
     """Re-seat a team's placed players, in spot order, into new_formation."""
     placed = [s for s in lv_team["slots"] if s["key"]]
-    new = slots(new_formation)
+    new = slots(new_formation, sport_key)
     out = []
     for i, s in enumerate(placed):
         out.append({"who_key": s["key"], "name": s["name"], "team_no": lv_team["no"],
@@ -401,9 +426,10 @@ def set_side(rc, side, actor: str) -> dict:
     lv = view(rc)
     forms = {}
     for t in lv["teams"]:
-        old = FORMATIONS[lv["side"]].index(t["formation"]) if t["formation"] in FORMATIONS[lv["side"]] else 0
-        forms[t["no"]] = FORMATIONS[side][min(old, len(FORMATIONS[side]) - 1)]
-    rows = [r for t in lv["teams"] for r in _reflow(t, forms[t["no"]])]
+        was, now = formations_for(lv["sport"], lv["side"]), formations_for(lv["sport"], side)
+        old = was.index(t["formation"]) if t["formation"] in was else 0
+        forms[t["no"]] = now[min(old, len(now) - 1)]
+    rows = [r for t in lv["teams"] for r in _reflow(t, forms[t["no"]], lv["sport"])]
     _save(rc, side, forms)
     _write(rc, rows, actor)
     return view(rc)
@@ -416,12 +442,13 @@ def set_formation(rc, team_no, formation: str, actor: str) -> dict:
     team = next((t for t in lv["teams"] if str(t["no"]) == str(team_no)), None)
     if team is None:
         raise incorrectParameter("Unknown team.")
-    if formation not in FORMATIONS[lv["side"]]:
-        raise incorrectParameter(f"For {lv['side']}-a-side pick one of: {', '.join(FORMATIONS[lv['side']])}.")
+    options = formations_for(lv["sport"], lv["side"])
+    if formation not in options:
+        raise incorrectParameter(f"For {lv['side']}-a-side pick one of: {', '.join(options)}.")
     forms = {t["no"]: t["formation"] for t in lv["teams"]}
     forms[team["no"]] = formation
     _save(rc, lv["side"], forms)
-    _write(rc, _reflow(team, formation), actor)
+    _write(rc, _reflow(team, formation, lv["sport"]), actor)
     return view(rc)
 
 
@@ -584,12 +611,17 @@ def render_text(rc, lv: dict) -> str:
     lines[0] += f" · {lv['side']}-a-side" + (f" · {len(lv['teams'])} teams" if lv.get("layout") == "boards" else "")
     for t in lv["teams"]:
         lines.append("")
-        lines.append(f"{t['emoji']} Team {t['label']} · {_team_count(t)} ({t['formation']})")
-        by_line: dict = {}                       # one row per line, keeper first
-        for s in t["slots"]:
-            by_line.setdefault(s["pos"].split(":")[0], (s["role"], []))[1].append(disp(t, s["key"], s["name"]) or "—")
-        for role, names in by_line.values():
-            lines.append(f"{role:<4}{', '.join(names)}")
+        if lv.get("court"):
+            lines.append(f"{t['emoji']} Team {t['label']} · {_team_count(t)}")
+            for s in sorted(t["slots"], key=lambda s: ["PG", "SG", "SF", "PF", "C"].index(s["role"])):
+                lines.append(f"{s['role']:<3} {disp(t, s['key'], s['name']) or '—'}")
+        else:
+            lines.append(f"{t['emoji']} Team {t['label']} · {_team_count(t)} ({t['formation']})")
+            by_line: dict = {}                       # one row per line, keeper first
+            for s in t["slots"]:
+                by_line.setdefault(s["pos"].split(":")[0], (s["role"], []))[1].append(disp(t, s["key"], s["name"]) or "—")
+            for role, names in by_line.values():
+                lines.append(f"{role:<4}{', '.join(names)}")
         if t["subs"]:
             lines.append(f"SUB {', '.join(disp(t, s['key'], s['name']) for s in t['subs'])}")
     if lv.get("locked"):
@@ -790,6 +822,49 @@ def _render_roles_png(rc, lv: dict) -> BytesIO:
     return _to_bytes(img)
 
 
+COURT_WOOD = ((214, 156, 98), (205, 147, 90))
+COURT_PAINT = (178, 88, 58)
+COURT_LINE = (252, 248, 240)
+
+
+def _draw_court(d, x0, y0, x1, y1, half: bool, lw: int) -> None:
+    """A basketball court: wood planks, white lines. Full: a basket at each
+    end (top and bottom). Half: one basket at the bottom, the centre circle's
+    half at the top — the same layout as the half-pitch boards."""
+    W, H = x1 - x0, y1 - y0
+    planks = 12
+    for i in range(planks):
+        sy, ey = y0 + H * i // planks, y0 + H * (i + 1) // planks
+        d.rectangle([x0, sy, x1, ey], fill=COURT_WOOD[i % 2])
+    m = 10
+    d.rectangle([x0 + m, y0 + m, x1 - m, y1 - m], outline=COURT_LINE, width=lw)
+    cx = (x0 + x1) / 2
+    ends = [False] if half else [True, False]       # False = the bottom basket
+    span = H if half else H / 2
+    if half:
+        r = W * 0.15
+        d.arc([cx - r, y0 + m - r, cx + r, y0 + m + r], 0, 180, fill=COURT_LINE, width=lw)
+    else:
+        d.line([x0 + m, y0 + H / 2, x1 - m, y0 + H / 2], fill=COURT_LINE, width=lw)
+        r = W * 0.12
+        d.ellipse([cx - r, y0 + H / 2 - r, cx + r, y0 + H / 2 + r], outline=COURT_LINE, width=lw)
+    for top in ends:
+        base = y0 + m if top else y1 - m
+        sign = 1 if top else -1
+        kw, kh = W * 0.32, span * 0.38
+        ky0, ky1 = sorted((base, base + sign * kh))
+        d.rectangle([cx - kw / 2, ky0, cx + kw / 2, ky1], fill=COURT_PAINT, outline=COURT_LINE, width=lw)
+        ft = base + sign * kh                          # free-throw line: its circle
+        fr = kw / 2
+        d.ellipse([cx - fr, ft - fr, cx + fr, ft + fr], outline=COURT_LINE, width=lw)
+        hoop = base + sign * span * 0.1
+        hr = W * 0.035
+        d.ellipse([cx - hr, hoop - hr, cx + hr, hoop + hr], outline=(240, 110, 40), width=lw + 1)
+        tr = W * 0.42                                  # three-point arc around the hoop
+        start, end = (0, 180) if top else (180, 360)
+        d.arc([cx - tr, hoop - tr, cx + tr, hoop + tr], start, end, fill=COURT_LINE, width=lw)
+
+
 def _render_boards_png(rc, lv: dict) -> BytesIO:
     """3–4 teams: a half-pitch per team, every team attacking up."""
     from PIL import Image, ImageDraw
@@ -807,8 +882,9 @@ def _render_boards_png(rc, lv: dict) -> BytesIO:
     f_title, f_sub = _font(38, True), _font(24)
     f_name, f_disc, f_role, f_tag, f_subs = _font(19, True), _font(21, True), _font(15), _font(20, True), _font(19)
     d.text((pad, 30), _sanitize(_ellipsize(f"Lineup — {_title(rc)}", 48), bold=True), font=f_title, fill=(255, 255, 255))
-    d.text((pad, 78), _sanitize(f"{lv['side']}-a-side · {n} teams · "
-                                + " · ".join(f"{t['label']} {t['formation']}" for t in lv["teams"])),
+    d.text((pad, 78), _sanitize(f"{lv['side']}-a-side · {n} teams"
+                                + ("" if lv.get("court") else " · " + " · ".join(
+                                    f"{t['label']} {t['formation']}" for t in lv["teams"]))),
            font=f_sub, fill=(148, 163, 184))
     chalk, lw = (235, 245, 238), 2
     for ti, t in enumerate(lv["teams"]):
@@ -819,18 +895,21 @@ def _render_boards_png(rc, lv: dict) -> BytesIO:
         d.rounded_rectangle([bx, by, bx + _text_w(d, tag, f_tag) + 28, by + 34], radius=17, fill=color)
         d.text((bx + 14, by + 5), tag, font=f_tag, fill=(255, 255, 255))
         y0, x0, x1, y1 = by + TAG, bx, bx + BW, by + TAG + BH
-        for i in range(8):
-            sy, ey = y0 + BH * i // 8, y0 + BH * (i + 1) // 8
-            d.rectangle([x0, sy, x1, ey], fill=(47, 138, 74) if i % 2 == 0 else (42, 125, 67))
-        m = 10
-        d.rectangle([x0 + m, y0 + m, x1 - m, y1 - m], outline=chalk, width=lw)
         cx = (x0 + x1) / 2
-        r = BW * 0.15
-        d.arc([cx - r, y0 + m - r, cx + r, y0 + m + r], 0, 180, fill=chalk, width=lw)   # centre circle, half
-        bw_, bh_ = BW * 0.53, BH * 0.2
-        d.rectangle([cx - bw_ / 2, y1 - m - bh_, cx + bw_ / 2, y1 - m], outline=chalk, width=lw)
-        sw_, sh_ = BW * 0.24, BH * 0.07
-        d.rectangle([cx - sw_ / 2, y1 - m - sh_, cx + sw_ / 2, y1 - m], outline=chalk, width=lw)
+        if lv.get("court"):
+            _draw_court(d, x0, y0, x1, y1, half=True, lw=lw)
+        else:
+            for i in range(8):
+                sy, ey = y0 + BH * i // 8, y0 + BH * (i + 1) // 8
+                d.rectangle([x0, sy, x1, ey], fill=(47, 138, 74) if i % 2 == 0 else (42, 125, 67))
+            m = 10
+            d.rectangle([x0 + m, y0 + m, x1 - m, y1 - m], outline=chalk, width=lw)
+            r = BW * 0.15
+            d.arc([cx - r, y0 + m - r, cx + r, y0 + m + r], 0, 180, fill=chalk, width=lw)   # centre circle, half
+            bw_, bh_ = BW * 0.53, BH * 0.2
+            d.rectangle([cx - bw_ / 2, y1 - m - bh_, cx + bw_ / 2, y1 - m], outline=chalk, width=lw)
+            sw_, sh_ = BW * 0.24, BH * 0.07
+            d.rectangle([cx - sw_ / 2, y1 - m - sh_, cx + sw_ / 2, y1 - m], outline=chalk, width=lw)
         for sl in t["slots"]:
             px, py = pitch_xy(ti, sl["pos"], t["formation"], board=True)
             px, py = x0 + BW * px / 100, y0 + BH * py / 100
@@ -874,29 +953,33 @@ def render_png(rc, lv: dict) -> BytesIO:
 
     d.text((40, 30), _sanitize(_ellipsize(f"Lineup — {_title(rc)}", 40), bold=True), font=f_title, fill=(255, 255, 255))
     d.text((40, 78), _sanitize(f"{lv['side']}-a-side · "
-                               + " vs ".join(f"Team {t['label']} {t['formation']}" for t in lv["teams"])),
+                               + " vs ".join(f"Team {t['label']}" + ("" if lv.get("court") else f" {t['formation']}")
+                                             for t in lv["teams"])),
            font=f_sub, fill=(148, 163, 184))
 
     x0, y0, x1, y1 = 40, HEAD, W - 40, HEAD + PH
-    stripes = 10
-    for i in range(stripes):
-        sy = y0 + (y1 - y0) * i // stripes
-        ey = y0 + (y1 - y0) * (i + 1) // stripes
-        d.rectangle([x0, sy, x1, ey], fill=(47, 138, 74) if i % 2 == 0 else (42, 125, 67))
-    chalk, lw = (235, 245, 238), 3
     pw, ph = x1 - x0, y1 - y0
-    d.rectangle([x0 + 12, y0 + 12, x1 - 12, y1 - 12], outline=chalk, width=lw)
-    d.line([x0 + 12, y0 + ph // 2, x1 - 12, y0 + ph // 2], fill=chalk, width=lw)
-    r = pw * 0.12
-    cx, cy = x0 + pw / 2, y0 + ph / 2
-    d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=chalk, width=lw)
-    for top in (True, False):
-        bw, bh = pw * 0.53, ph * 0.14
-        gy0 = y0 + 12 if top else y1 - 12 - bh
-        d.rectangle([cx - bw / 2, gy0, cx + bw / 2, gy0 + bh], outline=chalk, width=lw)
-        sw, sh = pw * 0.26, ph * 0.05
-        sy0 = y0 + 12 if top else y1 - 12 - sh
-        d.rectangle([cx - sw / 2, sy0, cx + sw / 2, sy0 + sh], outline=chalk, width=lw)
+    if lv.get("court"):
+        _draw_court(d, x0, y0, x1, y1, half=False, lw=3)
+    else:
+        stripes = 10
+        for i in range(stripes):
+            sy = y0 + (y1 - y0) * i // stripes
+            ey = y0 + (y1 - y0) * (i + 1) // stripes
+            d.rectangle([x0, sy, x1, ey], fill=(47, 138, 74) if i % 2 == 0 else (42, 125, 67))
+        chalk, lw = (235, 245, 238), 3
+        d.rectangle([x0 + 12, y0 + 12, x1 - 12, y1 - 12], outline=chalk, width=lw)
+        d.line([x0 + 12, y0 + ph // 2, x1 - 12, y0 + ph // 2], fill=chalk, width=lw)
+        r = pw * 0.12
+        cx, cy = x0 + pw / 2, y0 + ph / 2
+        d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=chalk, width=lw)
+        for top in (True, False):
+            bw, bh = pw * 0.53, ph * 0.14
+            gy0 = y0 + 12 if top else y1 - 12 - bh
+            d.rectangle([cx - bw / 2, gy0, cx + bw / 2, gy0 + bh], outline=chalk, width=lw)
+            sw, sh = pw * 0.26, ph * 0.05
+            sy0 = y0 + 12 if top else y1 - 12 - sh
+            d.rectangle([cx - sw / 2, sy0, cx + sw / 2, sy0 + sh], outline=chalk, width=lw)
 
     def spot(team_index: int, pos: str, formation: str) -> tuple[float, float]:
         x, y = pitch_xy(team_index, pos, formation)

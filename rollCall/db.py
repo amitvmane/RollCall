@@ -2951,6 +2951,31 @@ def _next_pos_with_cursor(cursor, rollcall_id: int, status: str) -> int:
     return max(max_real, max_proxy) + 1
 
 
+def _log_vote(cursor, rollcall_id: int, user_id, name: str, old: Optional[str], new: str) -> None:
+    """One row in the activity log (admin_actions, action_type 'vote') per
+    real change of someone's vote — in the vote's own transaction, so the
+    log never disagrees with the lists. admin_id is the voter (0 for a
+    guest). Hidden from the admin audit log; pruned after 90 days
+    (prune_vote_log). Read by services/activity.py."""
+    if old == new:
+        return
+    ph = '%s' if db_type == 'postgresql' else '?'
+    cursor.execute(
+        f"INSERT INTO admin_actions (chat_id, admin_id, admin_name, action_type, target_name, rollcall_id, details) "
+        f"SELECT chat_id, {ph}, {ph}, 'vote', {ph}, id, {ph} FROM rollcalls WHERE id = {ph}",
+        (user_id if isinstance(user_id, int) else 0, name or "", new, old or "", rollcall_id))
+
+
+def prune_vote_log(days: int = 90) -> int:
+    """Delete vote rows of the activity log older than `days`."""
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    cutoff = (_dt.now(_tz.utc) - _td(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+    ph = '%s' if db_type == 'postgresql' else '?'
+    with _cursor(commit=True) as cursor:
+        cursor.execute(f"DELETE FROM admin_actions WHERE action_type = 'vote' AND created_at < {ph}", (cutoff,))
+        return cursor.rowcount or 0
+
+
 def add_or_update_user(rollcall_id: int, user_id: int, first_name: str, username: str, status: str, comment: str = '') -> bool:
     """Insert or update a regular user. Position assigned once per bucket, preserved on re-entry."""
     if status not in _VALID_STATUSES:
@@ -2966,6 +2991,7 @@ def add_or_update_user(rollcall_id: int, user_id: int, first_name: str, username
                 (rollcall_id, user_id)
             )
             existing = cursor.fetchone()
+            _prev_vote = dict(existing)['status'] if existing else None
 
             if existing:
                 existing = dict(existing)
@@ -3035,6 +3061,7 @@ def add_or_update_user(rollcall_id: int, user_id: int, first_name: str, username
             cursor.execute(
                 f"UPDATE buzz_log SET responded = 1 WHERE user_id = {ph} AND responded = 0 AND "
                 f"chat_id = (SELECT chat_id FROM rollcalls WHERE id = {ph})", (user_id, rollcall_id))
+            _log_vote(cursor, rollcall_id, user_id, first_name, _prev_vote, status)
             _webhook("vote.changed", rollcall_id=rollcall_id,
                      data={"member": {"user_id": user_id, "name": first_name, "username": username,
                                       "guest": False}, "status": status, "comment": comment or ""})
@@ -3059,6 +3086,7 @@ def add_or_update_proxy_user(rollcall_id: int, name: str, status: str, comment: 
                 (rollcall_id, name)
             )
             existing = cursor.fetchone()
+            _prev_vote = dict(existing)['status'] if existing else None
 
             if existing:
                 existing = dict(existing)
@@ -3122,6 +3150,7 @@ def add_or_update_proxy_user(rollcall_id: int, name: str, status: str, comment: 
                         updated_at     = excluded.updated_at
                 """, (rollcall_id, name, status, comment, proxy_owner_id, in_pos, out_pos, wait_pos))
 
+            _log_vote(cursor, rollcall_id, None, name, _prev_vote, status)
             _webhook("vote.changed", rollcall_id=rollcall_id,
                      data={"member": {"user_id": None, "name": name, "guest": True}, "status": status,
                            "comment": comment or ""})
@@ -3432,6 +3461,7 @@ def delete_user_by_name(rollcall_id: int, name: str) -> bool:
                         )
 
             if rows_deleted:
+                _log_vote(cursor, rollcall_id, 0, name, None, "removed")
                 _webhook("vote.removed", rollcall_id=rollcall_id, data={"member": {"name": name}})
             return rows_deleted > 0
 
@@ -3448,6 +3478,10 @@ def delete_user_by_id(rollcall_id: int, user_id) -> bool:
             ph = '%s' if db_type == 'postgresql' else '?'
             rows_deleted = 0
             if isinstance(user_id, int):
+                cursor.execute(f"SELECT first_name FROM users WHERE rollcall_id = {ph} AND user_id = {ph}",
+                               (rollcall_id, user_id))
+                _row = cursor.fetchone()
+                _gone_name = (_row[0] if not isinstance(_row, dict) else _row["first_name"]) if _row else ""
                 cursor.execute(
                     f"DELETE FROM users WHERE rollcall_id = {ph} AND user_id = {ph}",
                     (rollcall_id, user_id)
@@ -3460,6 +3494,8 @@ def delete_user_by_id(rollcall_id: int, user_id) -> bool:
                 )
                 rows_deleted = cursor.rowcount
             if rows_deleted:
+                _log_vote(cursor, rollcall_id, user_id,
+                          _gone_name if isinstance(user_id, int) else str(user_id), None, "removed")
                 _webhook("vote.removed", rollcall_id=rollcall_id,
                          data={"member": _member_ref(user_id)})
             return rows_deleted > 0
@@ -5632,7 +5668,8 @@ def get_admin_audit_log(chat_id: int, limit: int = 15, offset: int = 0) -> List[
             ph = '%s' if db_type == 'postgresql' else '?'
             cursor.execute(
                 f"SELECT id, admin_name, action_type, target_name, rollcall_id, details, created_at "
-                f"FROM admin_actions WHERE chat_id = {ph} ORDER BY created_at DESC LIMIT {ph} OFFSET {ph}",
+                f"FROM admin_actions WHERE chat_id = {ph} AND action_type <> 'vote' "
+                f"ORDER BY created_at DESC LIMIT {ph} OFFSET {ph}",
                 (chat_id, limit, offset),
             )
             return [dict(row) for row in cursor.fetchall()]
@@ -5647,7 +5684,7 @@ def count_admin_audit_log(chat_id: int) -> int:
         with _cursor() as cursor:
             ph = '%s' if db_type == 'postgresql' else '?'
             cursor.execute(
-                f"SELECT COUNT(*) FROM admin_actions WHERE chat_id = {ph}",
+                f"SELECT COUNT(*) FROM admin_actions WHERE chat_id = {ph} AND action_type <> 'vote'",
                 (chat_id,),
             )
             row = cursor.fetchone()
@@ -7906,7 +7943,7 @@ def get_last_admin_actor(chat_id: int) -> Optional[Dict]:
             ph = "%s" if db_type == "postgresql" else "?"
             cursor.execute(
                 f"""SELECT admin_id, admin_name FROM admin_actions
-                    WHERE chat_id = {ph} ORDER BY id DESC LIMIT 1""",
+                    WHERE chat_id = {ph} AND action_type <> 'vote' ORDER BY id DESC LIMIT 1""",
                 (chat_id,),
             )
             row = cursor.fetchone()

@@ -136,6 +136,12 @@ async def run_periodic_jobs() -> None:
             _apu.prune()
     except Exception:
         logging.exception("[periodic] app usage flush failed")
+    if datetime.now(timezone.utc).hour == 3 and datetime.now(timezone.utc).minute == 5:
+        try:
+            import db as _db_vl
+            _db_vl.prune_vote_log()      # activity log vote rows, 90 days
+        except Exception:
+            logging.exception("[periodic] vote log prune failed")
     if datetime.now(timezone.utc).minute == 0:
         try:
             from api import partner_gateway as _pg

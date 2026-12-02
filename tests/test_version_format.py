@@ -21,26 +21,16 @@ to 2022, some with a time and some without.
 Added 2026-09-06.
 """
 import os
-import re
+import sys
 import unittest
 
-_CORE = os.path.join(os.path.dirname(__file__), "..", "rollCall", "handlers", "core.py")
-
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "rollCall"))
 
 def _load_helpers():
-    """Exec the two pure helpers standalone.
-
-    Importing handlers.core pulls in the whole bot stack for two functions
-    that touch nothing but a dict, so lift them out instead.
-    """
-    src = open(_CORE, encoding="utf-8").read()
-    ns = {}
-    for fn in ("_friendly_release_date", "_format_release"):
-        m = re.search(rf"^def {fn}\(.*?(?=^def |^@bot)", src, re.S | re.M)
-        if m is None:
-            raise AssertionError(f"{fn} not found in handlers/core.py")
-        exec(m.group(0), ns)
-    return ns["_format_release"], ns["_friendly_release_date"]
+    """The two pure helpers, from their one home (services/release_notes.py,
+    shared by /version, the web page and the post-deploy announcement)."""
+    from services.release_notes import format_release, friendly_release_date
+    return format_release, friendly_release_date
 
 
 class TestVersionFormatting(unittest.TestCase):

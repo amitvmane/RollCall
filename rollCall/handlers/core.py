@@ -1,13 +1,12 @@
 """
 Core handlers: /start, /help, /rollcalls, /version, /set_admins, /unset_admins, /timezone, /broadcast
 """
-import json
 import logging
 import os
 
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 
-from bot_state import bot, data_file_path, guarded, reply_error, send_long
+from bot_state import bot, guarded, reply_error, send_long
 from config import ADMINS
 from exceptions import insufficientPermissions, parameterMissing
 from functions import admin_rights, auto_complete_timezone
@@ -691,72 +690,27 @@ async def config_timezone(message):
         await reply_error(message, e)
 
 
-def _friendly_release_date(raw) -> str:
-    """"06-09-2026 12:58 UTC" -> "6 September 2026".
-
-    Falls back to the raw string on anything unexpected: these are 50-odd
-    hand-typed dates going back to 2022, some with a time and some without,
-    so the format is a convention rather than a guarantee — and a changelog
-    is not worth raising over.
-    """
-    from datetime import datetime as _dt
-    raw = (raw or "").strip()
-    if not raw:
-        return ""
-    try:
-        parsed = _dt.strptime(raw.split(" ")[0], "%d-%m-%Y")
-    except ValueError:
-        return raw
-    return f"{parsed.day} {parsed.strftime('%B %Y')}"
-
-
-def _format_release(version: dict) -> str:
-    """Render one version.json entry as the message members actually read.
-
-    This used to print the raw record — "Version:", "Description:",
-    "Deployed: Y", "Deployed datetime:" — which showed the version number
-    twice (the descriptions carry their own header) and exposed an internal
-    deployment flag that means nothing to a player. The changelog is written
-    for members, so it is now shown as written, with a plain release date.
-    """
-    desc = str(version.get("Description") or "").strip()
-    ver = version.get("Version")
-
-    # Descriptions have led with their own "10.3 — Title" header for many
-    # releases now. Only add one when the entry lacks it, so the number is
-    # never duplicated and never missing.
-    if ver is not None and not desc.startswith(str(ver)):
-        desc = f"RollCall v{ver}" + ("\n\n" + desc if desc else "")
-
-    released = _friendly_release_date(version.get("DeployedDatetime"))
-    if released:
-        desc += f"\n\nReleased {released}"
-    return desc
+# One reader/renderer for /version, the web page and the post-deploy
+# announcement: services/release_notes.py.
+from services.release_notes import format_release as _format_release  # noqa: E402
 
 
 @bot.message_handler(func=lambda message: message.text.lower().split("@")[0].split(" ")[0] == "/version")
 @bot.message_handler(func=lambda message: message.text.lower().split("@")[0].split(" ")[0] == "/v")
+@guarded
 async def version_command(message):
+    from services.release_notes import ReleaseUnavailable, live_release
     try:
-        with open(data_file_path('version.json'), 'r') as file:
-            data = json.load(file)
-    except FileNotFoundError:
-        logging.error("[version_command] version.json not found")
+        version = live_release()
+    except ReleaseUnavailable:
+        logging.exception("[version_command] version.json unavailable")
         await bot.send_message(message.chat.id, "Version information is currently unavailable.")
         return
-    except json.JSONDecodeError as e:
-        logging.exception(f"[version_command] Failed to parse version.json: {e}")
-        await bot.send_message(message.chat.id, "Version information is currently unavailable.")
+    if version is None:
+        logging.warning("[version_command] No deployed version found in version.json")
+        await bot.send_message(message.chat.id, "No released version information found.")
         return
-
-    for i in range(len(data)):
-        version = data[-1 - i]
-        if version.get("DeployedOnProd") == 'Y':
-            await bot.send_message(message.chat.id, _format_release(version))
-            return
-
-    logging.warning("[version_command] No deployed version found in version.json")
-    await bot.send_message(message.chat.id, "No released version information found.")
+    await bot.send_message(message.chat.id, _format_release(version))
 
 
 @bot.message_handler(func=lambda message: message.text.lower().split("@")[0].split(" ")[0] == "/rollcalls")

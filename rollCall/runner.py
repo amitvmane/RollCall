@@ -717,6 +717,19 @@ async def _announce_downtime() -> None:
         logger.exception("⚠️  Could not announce downtime")
 
 
+def _announce_release() -> None:
+    """Post a newly deployed release to every group, once
+    (services/release_notes.py). After Telegram is reachable, like the
+    downtime notice; in the background so a long post never holds up
+    polling. A restart, reconnect or same-version fix posts nothing."""
+    try:
+        from services.release_notes import announce_new_release
+        from utils.tasks import spawn
+        spawn(announce_new_release(bot, list(ADMINS)))
+    except Exception:
+        logger.exception("release announcement not started")
+
+
 async def _post_connect_setup(me) -> None:
     """Register commands and wire Mini App button after a successful Telegram connection."""
     try:
@@ -725,6 +738,7 @@ async def _post_connect_setup(me) -> None:
         logger.warning(f"⚠️  Failed to register bot commands: {e}")
 
     await _announce_downtime()
+    _announce_release()
 
     if _rest_api_enabled():
         _miniapp_url = os.environ.get("MINIAPP_URL", "").strip()

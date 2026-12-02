@@ -563,6 +563,7 @@ document.addEventListener("keydown",e=>{
   if(!$("account-modal").classList.contains("hidden"))closeAccount();
   if(_signinHome)closeSignIn();
   closeInstallHelp();
+  closeReleaseNotes();
 });
 
 // Three states, deliberately distinct: Telegram-verified, guest (a name but no
@@ -3076,6 +3077,42 @@ window.closeInstallHelp=function(){
   m.classList.add("hidden");
   if(!_signinHome)document.body.classList.remove("modal-open");
 };
+
+// ── What's new (services/release_notes.web_payload) ─────────────────────
+// The live version in the footer; tapping it shows the same notes as
+// /version. A dot marks a version this browser hasn't opened yet.
+let _release=null;
+function _releaseSeen(){try{return localStorage.getItem("rc_release_seen")||"";}catch(_){return "";}}
+function _renderReleaseFoot(){
+  const foot=$("app-foot"),btn=$("app-foot-btn");
+  if(!foot||!btn||!_release||!_release.available){if(foot)foot.classList.add("hidden");return;}
+  const fresh=_releaseSeen()!==_release.version;
+  btn.innerHTML=`RollCall v${esc(_release.version)} · What's new${fresh?' <span class="app-foot-new" aria-label="new"></span>':""}`;
+  foot.classList.remove("hidden");
+}
+async function _loadRelease(){
+  try{
+    const res=await fetch("/api/v1/web/release",{signal:AbortSignal.timeout(8000)});
+    if(!res.ok)return;
+    _release=await res.json();
+    _renderReleaseFoot();
+  }catch(_){}
+}
+window.openReleaseNotes=function(){
+  if(!_release||!_release.available)return;
+  $("release-body").textContent=_release.text||"";
+  $("release-modal").classList.remove("hidden");
+  document.body.classList.add("modal-open");
+  try{localStorage.setItem("rc_release_seen",_release.version);}catch(_){}
+  _renderReleaseFoot();
+};
+window.closeReleaseNotes=function(){
+  const m=$("release-modal");
+  if(!m||m.classList.contains("hidden"))return;
+  m.classList.add("hidden");
+  if(!_signinHome)document.body.classList.remove("modal-open");
+};
+_loadRelease();
 
 window.copyInstallLink=async function(){
   try{

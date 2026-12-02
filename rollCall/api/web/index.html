@@ -153,6 +153,19 @@
   </div>
 </div>
 
+<!-- What's new: the live release (services/release_notes.py — the same text
+     as /version and the post every group gets after a new version). -->
+<div id="release-modal" class="hidden" role="dialog" aria-modal="true" aria-labelledby="release-title">
+  <div class="signin-backdrop" data-on-click="closeReleaseNotes"></div>
+  <div class="signin-sheet">
+    <div class="signin-hdr">
+      <span class="signin-title" id="release-title">✨ What's new</span>
+      <button class="signin-close" data-on-click="closeReleaseNotes" aria-label="Close what's new">✕</button>
+    </div>
+    <div id="release-body" class="release-body"></div>
+  </div>
+</div>
+
 <div id="tg-offline-bar" class="tg-offline-bar hidden" role="alert">
   ⚠️ <strong>Bot is offline</strong> — web voting still works, but Telegram notifications may be delayed.
   <button class="tg-offline-close" aria-label="Dismiss offline notice" data-on-click="uiHideParent" data-args='[{"$":"this"}]'>✕</button>
@@ -850,6 +863,9 @@
     </section><!-- /#view-admin -->
   </div>
 </div>
+<footer class="app-foot hidden" id="app-foot">
+  <button type="button" class="app-foot-btn" id="app-foot-btn" data-on-click="openReleaseNotes" aria-label="What's new in this version"></button>
+</footer>
 <div class="toast-local" id="toast-local" role="alert" aria-live="assertive" aria-atomic="true"></div>
 
 <script src="/web/app.js"></script>

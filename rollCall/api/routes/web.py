@@ -354,6 +354,17 @@ async def get_web_group_stats(
 
 
 @router.get(
+    "/web/release",
+    summary="The live release: version number and its notes (what /version shows)",
+    include_in_schema=False,
+)
+async def web_release() -> dict:
+    # Public, like /version in any group: release notes carry nothing private.
+    from services import release_notes
+    return release_notes.web_payload()
+
+
+@router.get(
     "/web/owner/app-usage",
     summary="App owner only: how every group uses the app outside the chat",
     include_in_schema=False,

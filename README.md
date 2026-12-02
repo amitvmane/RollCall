@@ -177,6 +177,7 @@ variables:
 | `UPDATE_STALE_HOURS` | No | How long the bot may receive **nothing at all** from Telegram before `/health` reports `no_updates` (default: `24`). Deliberately generous — a quiet group overnight must never page anyone. A single stale update *type* is shown on `/health` but never alarms |
 | `DOWNTIME_MIN_MINUTES` | No | How long a gap must be before the bot announces it on recovery (default: `5`). Shorter gaps are still recorded and shown in `/health`, they just don't ping you — so a routine redeploy stays quiet |
 | `RELEASE_ANNOUNCE` | No | `off` stops the automatic post of a new version's release notes to every group after a deploy (default: `on`). It posts once per new version number, never for fixes to the same version or restarts; the web page's "What's new" shows the notes either way |
+| `RELEASE_MARK_FILE` | No | Second record of the last announced version, outside the database, so restoring an older backup never re-posts a release (default: `/app/data/release_announced`) |
 | `API_DOCS_ENABLED` | No | `true` to serve `/api/docs`, `/api/redoc` and the OpenAPI schema. **Off by default** — they're unauthenticated and rate-limit-exempt, so on a publicly reachable deployment they hand any visitor a full map of every endpoint |
 | `REST_API_HOST` | No | Bind address for the REST API (default: `127.0.0.1`) |
 | `WEBHOOK_SECRET_TOKEN` | No | Auto-generated when `WEBHOOK_URL` is set — verifies `/webhook` POSTs really came from Telegram |

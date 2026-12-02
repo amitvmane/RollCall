@@ -139,9 +139,12 @@ built-ins are refused. `scripts/web_ui_check.py` and `web_layout_check.js`
 `services/release_notes.py` is the one reader of `version.json`'s live
 (`DeployedOnProd: "Y"`) entry: `/version`, the web footer's "What's new"
 (`GET /web/release`, public) and the post to every Telegram group after a
-deploy. That post goes out once, when the live **version number rises**
-(recorded in `system_config.release_announced_version` before sending, so a
-restart mid-post never repeats it). Amending the live entry, a restart or a
+deploy. That post goes out once, when the live **version number rises**,
+recorded BEFORE sending in two places — `system_config.release_announced_version`
+by compare-and-set (one winner across processes) and `RELEASE_MARK_FILE` in the
+data folder (a restored older DB can't re-post); the higher one wins. Chat ids
+are de-duplicated; sends retry only after a 429 (not posted). Tests:
+`integration_tests/test_release_notes.py::TestNeverTwice`. Amending the live entry, a restart or a
 rollback posts nothing; the first boot with no record only records. So: a
 fix amends the live entry, and a new version gets a new entry.
 
@@ -328,6 +331,7 @@ which deletes and re-inserts the row — that silently reset `role` on every
 | `UPDATE_STALE_HOURS` | `24` | total inbound silence before `/health` reports `no_updates`. Two signals here, doing different jobs: `bot_state.update_ages()` tracks the last update **per type** and is shown on `/health` to *diagnose* ("commands 2m ago · button taps 3d ago" names the fault), while only **total** silence is allowed to alarm — a per-type alarm cannot tell a broken group from one that never taps buttons. The unambiguous alarm is `bot_state.check_update_delivery()`, which asks Telegram hourly what it will actually deliver and flags `undelivered_<type>` when our requested list isn't stored. Never a 503: a deaf bot still serves web/REST, and restarting doesn't fix Telegram's delivery config |
 | `DOWNTIME_MIN_MINUTES` | `5` | a boot gap shorter than this is recorded but not announced, so a routine `make build` restart doesn't page anyone. The bot stamps a heartbeat into `system_config` every minute (`uptime.py`, called from the `check_reminders` minute tick) and compares it to the clock on the next boot; the gap is DMed to `WATCHDOG_CHAT_ID`/`ADMIN1` from `_post_connect_setup`, i.e. **after** Telegram is reachable — a long outage is usually a network outage, so announcing at boot would send it into the void. This is the only downtime record that survives an outage which took the watchdog container down too |
 | `RELEASE_ANNOUNCE` | `on` | `off` stops the automatic post of a new version to every group (`services/release_notes.py`). The web page's "What's new" still shows it |
+| `RELEASE_MARK_FILE` | `/app/data/release_announced` | the announced version, also kept outside the DB so a restored older backup never re-posts a release |
 | `WATCHDOG_CHAT_ID` | falls back to `ADMIN1` | where the watchdog sidecar sends alerts. The watchdog polls `/health` and DMs a human when the bot is unreachable or reports DEGRADED — the only component that *notifies* rather than just recovers. Needs the target to have DMed the bot once (Telegram forbids bots opening a conversation); with neither this nor `ADMIN1` set it logs a reminder and alerts nobody |
 | `WATCHDOG_INTERVAL_SECONDS` | `300` | how often the watchdog polls `/health` |
 | `WATCHDOG_FAILURES_BEFORE_ALERT` | `3` | consecutive bad polls before alerting — rides out a routine restart without paging anyone |

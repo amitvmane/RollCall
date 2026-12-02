@@ -123,6 +123,81 @@ class TestReleaseAnnouncement(IntegrationBase):
             self.assertEqual(self.rn.web_payload(), {"available": False})
 
 
+class TestNeverTwice(TestReleaseAnnouncement):
+    """Owner's requirement (2026-12-02): one release, one message per group —
+    whatever the boot sequence, process count or database restore does."""
+
+    def setUp(self):
+        super().setUp()
+        self.mark = tempfile.mktemp(suffix=".mark")
+        self._files.append(self.mark)
+        open(self.mark, "w").close()
+        os.unlink(self.mark)
+        self.enterContext(patch.dict(os.environ, {"RELEASE_MARK_FILE": self.mark}))
+
+    def tearDown(self):
+        self._files = [f for f in self._files if os.path.exists(f)]
+        super().tearDown()
+
+    def _count_group_posts(self, bot):
+        return {g: self._sent_to(bot).count(g) for g in self.groups}
+
+    async def test_two_boots_at_once_post_once(self):
+        import asyncio
+        db.set_system_config(KEY, "11.2")
+        bot = MagicMock()
+        bot.send_message = AsyncMock()
+        with self._live((11.3, "Y")), patch.dict(os.environ, {"RELEASE_ANNOUNCE": "on"}):
+            results = await asyncio.gather(*[self.rn.announce_new_release(bot, [], gap_seconds=0)
+                                             for _ in range(3)])
+        self.assertEqual(len([r for r in results if r]), 1)
+        self.assertEqual(self._count_group_posts(bot), {g: 1 for g in self.groups})
+
+    def test_other_process_claimed_first_loses_the_swap(self):
+        # This process read 11.2, another process recorded 11.3 meanwhile.
+        db.set_system_config(KEY, "11.3")
+        with self._live((11.3, "Y")), patch.object(db, "get_system_config", return_value="11.2"):
+            self.assertIsNone(self.rn.claim_new_release())
+
+    async def test_restored_old_database_does_not_repost(self):
+        db.set_system_config(KEY, "11.2")
+        result, bot = await self._deploy((11.3, "Y"))
+        self.assertTrue(result)
+        with open(self.mark) as f:
+            self.assertEqual(f.read(), "11.3")
+        # A backup from before 11.3 is restored: the DB says 11.2 again.
+        db.set_system_config(KEY, "11.2")
+        result, bot = await self._deploy((11.3, "Y"))
+        self.assertIsNone(result)
+        bot.send_message.assert_not_called()
+        self.assertEqual(db.get_system_config(KEY), "11.3", "the lagging DB record is brought back up")
+
+    async def test_lost_marker_file_does_not_repost(self):
+        db.set_system_config(KEY, "11.3")
+        result, bot = await self._deploy((11.3, "Y"))
+        self.assertIsNone(result)
+        with open(self.mark) as f:
+            self.assertEqual(f.read(), "11.3", "the marker is rewritten from the DB")
+
+    async def test_duplicate_chat_ids_get_one_message(self):
+        db.set_system_config(KEY, "11.2")
+        dup = self.groups + self.groups + [str(self.groups[0])]
+        with patch.object(db, "get_all_chat_ids", return_value=dup):
+            result, bot = await self._deploy((11.3, "Y"))
+        self.assertEqual(self._count_group_posts(bot), {g: 1 for g in self.groups})
+
+    async def test_crash_mid_post_never_reposts(self):
+        db.set_system_config(KEY, "11.2")
+        bot = MagicMock()
+        bot.send_message = AsyncMock(side_effect=[None, KeyboardInterrupt()])
+        with self._live((11.3, "Y")):
+            with self.assertRaises(KeyboardInterrupt):
+                await self.rn.announce_new_release(bot, [], gap_seconds=0)
+        result, bot = await self._deploy((11.3, "Y"))   # the restart
+        self.assertIsNone(result)
+        bot.send_message.assert_not_called()
+
+
 class TestWebRelease(IntegrationBase):
 
     def test_route_shows_the_live_version_to_anyone(self):

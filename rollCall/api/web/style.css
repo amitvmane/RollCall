@@ -1054,3 +1054,18 @@ body.tg-mode .brand-group-sel{background:rgba(127,127,127,.16);color:var(--text)
 .usage-tbl td{padding:5px 4px;border-bottom:1px solid var(--border);color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .usage-tbl td:first-child{width:40%}
 .usage-route{font-family:ui-monospace,Menlo,monospace;font-size:.72rem}
+
+/* Captain / vice-captain pickers and the cricket batting order (lineup). */
+.cap-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.cap-pick{display:flex;align-items:center;gap:6px;font-size:.78rem;color:var(--sub)}
+.cap-pick select{min-height:40px;max-width:11em;padding:6px 8px;border-radius:8px;border:1.5px solid var(--border);background:var(--card);color:var(--text);font-size:.82rem}
+.cap-line{margin-top:6px}
+.lu-caps{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.lu-cap{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:.82rem;font-weight:600}
+.lu-cap .cap-row{margin-top:0}
+.bat-order{margin-top:10px;border-top:1px solid var(--border);padding-top:8px}
+.bat-hdr{font-size:.78rem;font-weight:700;color:var(--sub);margin-bottom:4px}
+.bat-row{display:flex;align-items:center;gap:6px;font-size:.84rem;min-height:40px}
+.bat-no{width:1.6em;color:var(--sub);text-align:right}
+.bat-nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bat-mv{min-width:40px;min-height:40px;padding:0 8px}

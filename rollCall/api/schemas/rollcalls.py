@@ -87,12 +87,15 @@ class LineupTeam(BaseModel):
     formation: str = Field(..., description="Outfield lines back to front, e.g. 2-3-1")
     positions: List[LineupPosition]
     subs: List[LineupPlayer]
+    captain: Optional[LineupPlayer] = Field(None, description="The team's captain, if set")
+    vice_captain: Optional[LineupPlayer] = Field(None, description="The team's vice-captain, if set")
+    batting_order: Optional[List[LineupPlayer]] = Field(None, description="Cricket: the batting order")
 
 
 class LineupResponse(BaseModel):
     rollcall_id: int
     available: bool = Field(..., description="False when the group has no sport set or the game doesn't have 2–4 teams")
-    sport: Optional[str] = Field(None, description="e.g. football")
+    sport: Optional[str] = Field(None, description="football, hockey, futsal or cricket")
     players_per_side: Optional[int] = None
     locked: bool
     teams: List[LineupTeam] = Field(default_factory=list)

@@ -1468,13 +1468,40 @@ function _rolesHtml(lu,canEdit){
   // 🧤 beside the wicket-keeper's name, so the keeper stands out in the list.
   // Name on its own line, role menu under it: side by side, the menu's
   // "🧤 Wicket-keeper" took the whole row on a phone and the name vanished.
-  const row=(p,role,tm)=>`<div class="team-player role-row"><span class="team-pname">${role==="WK"?'<span class="wk-mark" title="Wicket-keeper">🧤</span> ':""}${esc(p.name)}</span>`+
+  const row=(p,role,tm)=>`<div class="team-player role-row"><span class="team-pname">${role==="WK"?'<span class="wk-mark" title="Wicket-keeper">🧤</span> ':""}${esc(_luDisp(tm,p.key,p.name))}</span>`+
     (canEdit?`<select class="team-move" aria-label="Role for ${esc(p.name)}" data-on-change="lineupRole" data-args="${rcArgs(p.key,tm.no,RC_VALUE)}">${opts(role)}</select>`
             :`<span class="teams-sub">${esc(role||"—")}</span>`)+`</div>`;
+  // Batting order: numbered, ↑/↓ to move one place (services/lineup.move_batter).
+  const batting=tm=>(tm.batting&&tm.batting.length)?`<div class="bat-order"><div class="bat-hdr">🏏 Batting order</div>`+
+    tm.batting.map((b,i)=>`<div class="bat-row"><span class="bat-no">${i+1}.</span><span class="bat-nm">${esc(_luDisp(tm,b.key,b.name))}</span>`+
+      (canEdit?`<button type="button" class="btn btn-secondary bat-mv" data-on-click="lineupBat" data-args="${rcArgs(tm.no,b.key,"up")}"${i===0?" disabled":""} aria-label="Move ${esc(b.name)} up">↑</button>`+
+               `<button type="button" class="btn btn-secondary bat-mv" data-on-click="lineupBat" data-args="${rcArgs(tm.no,b.key,"down")}"${i===tm.batting.length-1?" disabled":""} aria-label="Move ${esc(b.name)} down">↓</button>`:"")+
+      `</div>`).join("")+`</div>`:"";
   return `<div class="teams-grid">`+lu.teams.map(tm=>`<div class="team-col"><div class="team-name">${tm.emoji} Team ${esc(tm.label)} <span class="team-n">${tm.slots.length+tm.subs.length}</span></div>`+
-    tm.slots.map(sl=>row(sl,sl.role,tm)).join("")+tm.subs.map(p=>row(p,"",tm)).join("")+`</div>`).join("")+`</div>`+
+    tm.slots.map(sl=>row(sl,sl.role,tm)).join("")+tm.subs.map(p=>row(p,"",tm)).join("")+_captainsHtml(tm,canEdit)+batting(tm)+`</div>`).join("")+`</div>`+
     `<p class="teams-sub">🧤 WK wicket-keeper · 🏏 BAT batter · ⭐ AR all-rounder · 🎯 BOWL bowler</p>`;
 }
+window.lineupBat=function(team,key,dir){_teamsAction({action:"lineup_bat",team_no:Number(team),who_key:key,position:dir});};
+
+// Captain / vice-captain, any sport: "Ravi (C)", "Amit (VC)" on every sheet.
+function _luMembers(tm){return tm.slots.filter(s=>s.key).map(s=>({key:s.key,name:s.name})).concat(tm.subs||[]);}
+function _luDisp(tm,key,name){
+  if(key&&key===tm.captain)return `${name} (C)`;
+  if(key&&key===tm.vice_captain)return `${name} (VC)`;
+  return name;
+}
+function _captainsHtml(tm,canEdit){
+  const ms=_luMembers(tm);
+  const nameOf=k=>(ms.find(m=>m.key===k)||{}).name;
+  if(!canEdit){
+    const bits=[tm.captain?`C: ${esc(nameOf(tm.captain)||"")}`:"",tm.vice_captain?`VC: ${esc(nameOf(tm.vice_captain)||"")}`:""].filter(Boolean);
+    return bits.length?`<div class="teams-sub cap-line">${bits.join(" · ")}</div>`:"";
+  }
+  const pick=(role,cur)=>`<label class="cap-pick">${role==="C"?"Captain":"Vice-captain"} <select data-on-change="lineupCaptain" data-args="${rcArgs(tm.no,role,RC_VALUE)}" aria-label="Team ${esc(tm.label)} ${role==="C"?"captain":"vice-captain"}">`+
+    `<option value=""${cur?"":" selected"}>—</option>`+ms.map(m=>`<option value="${esc(m.key)}"${m.key===cur?" selected":""}>${esc(m.name)}</option>`).join("")+`</select></label>`;
+  return `<div class="cap-row">${pick("C",tm.captain)}${pick("VC",tm.vice_captain)}</div>`;
+}
+window.lineupCaptain=function(team,role,key){_teamsAction({action:"lineup_captain",team_no:Number(team),position:role,who_key:key||""});};
 window.lineupRole=function(key,team,role){_teamsAction({action:"lineup_place",who_key:key,team_no:Number(team),position:role||""});};
 
 function _lineupHtml(lu,canEdit){
@@ -1483,9 +1510,9 @@ function _lineupHtml(lu,canEdit){
   let h="";
   if(canEdit){
     h+=`<div class="lu-controls"><span class="lu-step" role="group" aria-label="Players per side">`+
-      `<button type="button" class="btn btn-secondary" data-on-click="lineupSide" data-args="${rcArgs(lu.side-1)}"${lu.side<=4?" disabled":""} aria-label="Fewer per side">−</button>`+
+      `<button type="button" class="btn btn-secondary" data-on-click="lineupSide" data-args="${rcArgs(lu.side-1)}"${lu.side<=(lu.side_min||4)?" disabled":""} aria-label="Fewer per side">−</button>`+
       `<b>${lu.side}-a-side</b>`+
-      `<button type="button" class="btn btn-secondary" data-on-click="lineupSide" data-args="${rcArgs(lu.side+1)}"${lu.side>=11?" disabled":""} aria-label="More per side">+</button></span>`+
+      `<button type="button" class="btn btn-secondary" data-on-click="lineupSide" data-args="${rcArgs(lu.side+1)}"${lu.side>=(lu.side_max||11)?" disabled":""} aria-label="More per side">+</button></span>`+
       lu.teams.map(tm=>`<label class="lu-form"><span class="lu-dot lu-t${tm.no}"></span>${esc(tm.label)} `+
         `<select data-on-change="lineupFormation" data-args="${rcArgs(tm.no,RC_VALUE)}" aria-label="Team ${esc(tm.label)} formation">`+
         lu.options.map(f=>`<option value="${esc(f)}"${f===tm.formation?" selected":""}>${esc(f)}</option>`).join("")+`</select></label>`).join("")+
@@ -1503,12 +1530,12 @@ function _lineupHtml(lu,canEdit){
       ` data-lu-team="${tm.no}" data-lu-pos="${esc(sl.pos)}"${sl.key?` data-lu-key="${esc(sl.key)}"`:""}`+
       (canEdit?` data-on-click="lineupTapSlot" data-args="${rcArgs(tm.no,sl.pos,sl.key||"")}"`:"")+
       ` aria-label="Team ${esc(tm.label)} ${esc(sl.role)}: ${sl.name?esc(sl.name):"empty"}">`+
-      `<span class="lu-disc">${sl.key?esc(_luInitials(sl.name)):esc(sl.role)}</span>${sl.name?`<span class="lu-nm">${esc(sl.name)}</span>`:""}</button>`;
+      `<span class="lu-disc">${sl.key?esc(_luInitials(sl.name)):esc(sl.role)}</span>${sl.name?`<span class="lu-nm">${esc(_luDisp(tm,sl.key,sl.name))}</span>`:""}</button>`;
   };
   const subsHtml=tm=>`<div class="lu-subrow lu-t${tm.no}" data-lu-team="${tm.no}" data-lu-subs="1"${canEdit?` data-on-click="lineupTapSubs" data-args="${rcArgs(tm.no)}"`:""}>`+
     `<span class="lu-sublbl"><span class="lu-dot lu-t${tm.no}"></span>Subs ${esc(tm.label)}</span>`+
     (tm.subs.length?tm.subs.map(p=>`<button type="button" class="lu-chip${drag}${_luSel&&_luSel.key===p.key?" lu-sel":""}" data-lu-key="${esc(p.key)}" data-lu-team="${tm.no}"`+
-      (canEdit?` data-on-click="lineupTapChip" data-args="${rcArgs(p.key,tm.no,RC_EVENT)}"`:"")+`>${esc(p.name)}</button>`).join("")
+      (canEdit?` data-on-click="lineupTapChip" data-args="${rcArgs(p.key,tm.no,RC_EVENT)}"`:"")+`>${esc(_luDisp(tm,p.key,p.name))}</button>`).join("")
       :`<span class="teams-sub">none</span>`)+`</div>`;
   if(board){
     // 3–4 teams: each team's formation on its own half-pitch, attacking up.
@@ -1517,7 +1544,7 @@ function _lineupHtml(lu,canEdit){
       `<div class="lu-board lu-t${tm.no}"><div class="lu-bhead"><span class="lu-btag">Team ${esc(tm.label)} · ${tm.slots.filter(sl=>sl.key).length+tm.subs.length}</span>`+
       `<span class="teams-sub">${esc(tm.formation)}</span></div>`+
       `<div class="lu-pitch lu-half" role="group" aria-label="Team ${esc(tm.label)} pitch">${_LU_HALF}`+
-      tm.slots.map(sl=>slotHtml(tm,ti,sl)).join("")+`</div>${subsHtml(tm)}</div>`).join("")+`</div>`;
+      tm.slots.map(sl=>slotHtml(tm,ti,sl)).join("")+`</div>${subsHtml(tm)}${_captainsHtml(tm,canEdit)}</div>`).join("")+`</div>`;
     return h;
   }
   h+=`<div class="lu-pitch" role="group" aria-label="Pitch">${_LU_LINES}`;
@@ -1526,6 +1553,7 @@ function _lineupHtml(lu,canEdit){
     tm.slots.forEach(sl=>{h+=slotHtml(tm,ti,sl);});
   });
   h+=`</div><div class="lu-subs">`+lu.teams.map(subsHtml).join("")+`</div>`;
+  h+=`<div class="lu-caps">`+lu.teams.map(tm=>{const c=_captainsHtml(tm,canEdit);return c?`<div class="lu-cap lu-t${tm.no}"><span class="lu-dot lu-t${tm.no}"></span>${esc(tm.label)} ${c}</div>`:"";}).join("")+`</div>`;
   return h;
 }
 
@@ -3956,10 +3984,11 @@ window.setActivity=async function(value){
     if(groupData){
       groupData.activity=value;
       groupData.teams_enabled=value!=="event";
-      if(value!=="event")groupData.sport=(value==="football"||value==="cricket")?value:null;
+      if(value!=="event")groupData.sport=["football","hockey","futsal","cricket"].includes(value)?value:null;
     }
     toast({event:"🎉 Event — no teams",game:"🔢 Game — teams are numbered lists",
-      football:"⚽ Football — teams go on a pitch",cricket:"🏏 Cricket — give each player a role"}[value]||"Saved",2400);
+      football:"⚽ Football — teams go on a pitch",hockey:"🏑 Hockey — teams go on a pitch",
+      futsal:"🥅 Futsal — teams go on a court",cricket:"🏏 Cricket — give each player a role"}[value]||"Saved",2400);
     loadGroup().catch(()=>{});
   }
 };

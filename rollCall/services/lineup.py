@@ -52,8 +52,12 @@ import db
 from exceptions import incorrectParameter
 from services.common import rc_db_id
 
+# kind "pitch": formations on a pitch (keeper + lines), players per side in
+# `sides`. Hockey and futsal reuse the football pitch as-is (2026-12-02).
 SPORTS = {
-    "football": {"label": "Football", "emoji": "⚽", "kind": "pitch"},
+    "football": {"label": "Football", "emoji": "⚽", "kind": "pitch", "sides": (4, 11)},
+    "hockey": {"label": "Hockey", "emoji": "🏑", "kind": "pitch", "sides": (6, 11)},
+    "futsal": {"label": "Futsal", "emoji": "🥅", "kind": "pitch", "sides": (4, 6)},
     "cricket": {"label": "Cricket", "emoji": "🏏", "kind": "roles"},
 }
 
@@ -67,16 +71,24 @@ def kind(sport_key: Optional[str]) -> Optional[str]:
     return SPORTS.get(sport_key or "", {}).get("kind")
 
 
+def side_range(sport_key: Optional[str]) -> tuple[int, int]:
+    """(fewest, most) players per side on this sport's pitch."""
+    return SPORTS.get(sport_key or "", {}).get("sides") or (MIN_SIDE, MAX_SIDE)
+
+
 # What the group's rollcalls are: no teams for an event, team lists for any
 # game, and the pitch / roles for the sports above.
 ACTIVITIES = {
     "event": {"label": "Event / gathering", "emoji": "🎉", "teams": False, "sport": None},
     "game": {"label": "Game", "emoji": "🔢", "teams": True, "sport": None},
     "football": {"label": "Football", "emoji": "⚽", "teams": True, "sport": "football"},
+    "hockey": {"label": "Hockey", "emoji": "🏑", "teams": True, "sport": "hockey"},
+    "futsal": {"label": "Futsal", "emoji": "🥅", "teams": True, "sport": "futsal"},
     "cricket": {"label": "Cricket", "emoji": "🏏", "teams": True, "sport": "cricket"},
 }
 _ACTIVITY_ALIASES = {"gathering": "event", "meetup": "event", "social": "event", "teams": "game",
-                     "other": "game", "soccer": "football", "futsal": "football"}
+                     "other": "game", "soccer": "football", "fieldhockey": "hockey",
+                     "five-a-side": "futsal", "5-a-side": "futsal"}
 
 
 MIN_SIDE, MAX_SIDE = 4, 11
@@ -130,7 +142,7 @@ def parse_activity(value: Optional[str]) -> str:
     v = (value or "").strip().lower()
     v = _ACTIVITY_ALIASES.get(v, v)
     if v not in ACTIVITIES:
-        raise incorrectParameter("Pick one: event (no teams), game (team lists), football or cricket.")
+        raise incorrectParameter("Pick one: event (no teams), game (team lists), football, hockey, futsal or cricket.")
     return v
 
 
@@ -158,16 +170,21 @@ def activity_note(v: str) -> str:
         "game": "🔢 Game — split the IN list into 2, 3 or 4 teams (/teams); teams are numbered lists.",
         "football": "⚽ Football — make 2, 3 or 4 teams and each one's formation is drawn on a pitch "
                     "(/lineup). How the teams play is up to the admin.",
+        "hockey": "🏑 Hockey — make 2, 3 or 4 teams and each one's formation is drawn on a pitch, "
+                  "6 to 11 a side (/lineup).",
+        "futsal": "🥅 Futsal — make 2, 3 or 4 teams and each one's formation is drawn on a court, "
+                  "4 to 6 a side (/lineup).",
         "cricket": "🏏 Cricket — cricket doesn't need a pitch or formation, so instead each player gets a role: "
-                   "🧤 wicket-keeper, 🏏 batter, ⭐ all-rounder or 🎯 bowler "
+                   "🧤 wicket-keeper, 🏏 batter, ⭐ all-rounder or 🎯 bowler, plus a batting order "
                    "(set them on the group's web page; /lineup shows them).",
     }[v]
 
 
 # ── formations ──────────────────────────────────────────────────────────────
 
-def default_side(players_in: int, teams: int = 2) -> int:
-    return max(MIN_SIDE, min(MAX_SIDE, players_in // max(2, teams)))
+def default_side(players_in: int, teams: int = 2, sport_key: Optional[str] = None) -> int:
+    lo, hi = side_range(sport_key)
+    return max(lo, min(hi, players_in // max(2, teams)))
 
 
 def layout_for(count: int) -> str:
@@ -198,9 +215,11 @@ def _settings(rc, players_in: int, count: int = 2) -> tuple[int, bool, dict]:
     """(side, side_is_auto, {team_no: formation})."""
     st = _stored(rc)
     side = st.get("side")
-    auto = not (isinstance(side, int) and MIN_SIDE <= side <= MAX_SIDE)
+    sp = sport(rc.chat_id)
+    lo, hi = side_range(sp)
+    auto = not (isinstance(side, int) and lo <= side <= hi)
     if auto:
-        side = default_side(players_in, count)
+        side = default_side(players_in, count, sp)
     forms = {}
     saved = st.get("formations") or {}
     presets = FORMATIONS[side]
@@ -210,9 +229,16 @@ def _settings(rc, players_in: int, count: int = 2) -> tuple[int, bool, dict]:
     return side, auto, forms
 
 
-def _save(rc, side: int, forms: dict) -> None:
-    db.update_rollcall(rc_db_id(rc), lineup=json.dumps(
-        {"side": side, "formations": {str(k): v for k, v in forms.items()}}))
+def _save(rc, side: Optional[int] = None, forms: Optional[dict] = None, **extra) -> None:
+    """Update the stored lineup, keeping what isn't passed (captains and
+    batting order live beside the side and formations)."""
+    st = _stored(rc)
+    if side is not None:
+        st["side"] = side
+    if forms is not None:
+        st["formations"] = {str(k): v for k, v in forms.items()}
+    st.update(extra)
+    db.update_rollcall(rc_db_id(rc), lineup=json.dumps(st))
 
 
 def _pin_side(rc, lv: dict) -> None:
@@ -248,9 +274,11 @@ def view(rc, tv: Optional[dict] = None) -> dict:
         return out
     saved = {r["who_key"]: r for r in db.get_team_rows(rc_db_id(rc))}
     if kind(sp) == "roles":
-        return _roles_view(out, tv, saved)
+        return _with_captains(rc, _roles_view(out, tv, saved))
     side, auto, forms = _settings(rc, tv["players_in"], tv["count"])
-    out.update(available=True, kind="pitch", side=side, side_auto=auto, options=FORMATIONS[side])
+    lo, hi = side_range(sp)
+    out.update(available=True, kind="pitch", side=side, side_auto=auto, options=FORMATIONS[side],
+               side_min=lo, side_max=hi)
     for team in tv["teams"]:
         layout = slots(forms[team["no"]])
         valid = {p for p, _r in layout}
@@ -274,6 +302,33 @@ def view(rc, tv: Optional[dict] = None) -> dict:
                       for pos, role in layout],
             "subs": subs,
         })
+    return _with_captains(rc, out)
+
+
+def _members(team: dict) -> list[dict]:
+    """Everyone on a team in the view: placed (spot order), then subs."""
+    return [{"key": s["key"], "name": s["name"]} for s in team["slots"] if s["key"]] + list(team["subs"])
+
+
+def _with_captains(rc, out: dict) -> dict:
+    """Add each team's captain / vice-captain (any sport) and, for cricket,
+    the batting order — from the stored lineup, kept only while the player
+    is still on that team. Players not yet ordered bat after the ordered
+    ones, in team order."""
+    st = _stored(rc)
+    caps = st.get("captains") or {}
+    bat = st.get("batting") or {}
+    for t in out["teams"]:
+        members = _members(t)
+        keys = {m["key"] for m in members}
+        c = caps.get(str(t["no"])) or {}
+        t["captain"] = c.get("c") if c.get("c") in keys else None
+        t["vice_captain"] = c.get("vc") if c.get("vc") in keys and c.get("vc") != t["captain"] else None
+        if out.get("kind") == "roles":
+            ordered = [k for k in (bat.get(str(t["no"])) or []) if k in keys]
+            rest = [m["key"] for m in members if m["key"] not in ordered]
+            names = {m["key"]: m["name"] for m in members}
+            t["batting"] = [{"key": k, "name": names[k]} for k in ordered + rest]
     return out
 
 
@@ -339,8 +394,9 @@ def set_side(rc, side, actor: str) -> dict:
         side = int(side)
     except (TypeError, ValueError):
         side = 0
-    if not MIN_SIDE <= side <= MAX_SIDE:
-        raise incorrectParameter(f"Players per side must be {MIN_SIDE}–{MAX_SIDE}.")
+    lo, hi = side_range(sport(rc.chat_id))
+    if not lo <= side <= hi:
+        raise incorrectParameter(f"Players per side must be {lo}–{hi}.")
     _editable(rc)
     lv = view(rc)
     forms = {}
@@ -404,6 +460,56 @@ def place(rc, key: str, team_no, pos: Optional[str], actor: str) -> dict:
             rows.append({"who_key": occupant["key"], "name": occupant["name"],
                          "team_no": old_team, "position": old_pos})
     _write(rc, rows, actor)
+    return view(rc)
+
+
+def _team_of(lv: dict, team_no) -> dict:
+    team = next((t for t in lv["teams"] if str(t["no"]) == str(team_no)), None)
+    if team is None:
+        raise incorrectParameter("Unknown team.")
+    return team
+
+
+def set_captain(rc, team_no, key: Optional[str], role: str, actor: str) -> dict:
+    """role 'C' or 'VC'; key None clears it. Giving someone the other badge
+    moves it (a player is never both)."""
+    if role not in ("C", "VC"):
+        raise incorrectParameter("Pick captain (C) or vice-captain (VC).")
+    _editable(rc)
+    lv = view(rc)
+    team = _team_of(lv, team_no)
+    if key is not None and key not in {m["key"] for m in _members(team)}:
+        raise incorrectParameter("That player isn't on this team.")
+    caps = _stored(rc).get("captains") or {}
+    cur = {"c": team.get("captain"), "vc": team.get("vice_captain")}
+    mine, other = ("c", "vc") if role == "C" else ("vc", "c")
+    cur[mine] = key
+    if key is not None and cur[other] == key:
+        cur[other] = None
+    caps[str(team["no"])] = cur
+    _save(rc, captains=caps)
+    return view(rc)
+
+
+def move_batter(rc, team_no, key: str, direction: str, actor: str) -> dict:
+    """Cricket: move one batter up or down the order by one place."""
+    if direction not in ("up", "down"):
+        raise incorrectParameter("Move up or down.")
+    _editable(rc)
+    lv = view(rc)
+    if lv.get("kind") != "roles":
+        raise incorrectParameter("A batting order is for cricket.")
+    team = _team_of(lv, team_no)
+    order = [b["key"] for b in team["batting"]]
+    if key not in order:
+        raise incorrectParameter("That player isn't on this team.")
+    i = order.index(key)
+    j = i - 1 if direction == "up" else i + 1
+    if 0 <= j < len(order):
+        order[i], order[j] = order[j], order[i]
+    bat = _stored(rc).get("batting") or {}
+    bat[str(team["no"])] = order
+    _save(rc, batting=bat)
     return view(rc)
 
 
@@ -481,14 +587,25 @@ def render_text(rc, lv: dict) -> str:
         lines.append(f"{t['emoji']} Team {t['label']} · {_team_count(t)} ({t['formation']})")
         by_line: dict = {}                       # one row per line, keeper first
         for s in t["slots"]:
-            by_line.setdefault(s["pos"].split(":")[0], (s["role"], []))[1].append(s["name"] or "—")
+            by_line.setdefault(s["pos"].split(":")[0], (s["role"], []))[1].append(disp(t, s["key"], s["name"]) or "—")
         for role, names in by_line.values():
             lines.append(f"{role:<4}{', '.join(names)}")
         if t["subs"]:
-            lines.append(f"SUB {', '.join(s['name'] for s in t['subs'])}")
+            lines.append(f"SUB {', '.join(disp(t, s['key'], s['name']) for s in t['subs'])}")
     if lv.get("locked"):
         lines += ["", "🔒 Locked"]
     return "\n".join(lines)
+
+
+def disp(t: dict, key: Optional[str], name: Optional[str]) -> Optional[str]:
+    """A player's name as sheets show it: 'Ravi (C)', 'Amit (VC)'."""
+    if not name:
+        return name
+    if key and key == t.get("captain"):
+        return f"{name} (C)"
+    if key and key == t.get("vice_captain"):
+        return f"{name} (VC)"
+    return name
 
 
 def _team_count(t: dict) -> str:
@@ -508,11 +625,13 @@ def _roles_text(rc, lv: dict, emoji: str) -> str:
         from services.teams import players
         lines.append(f"{t['emoji']} Team {t['label']} · {players(len(t['slots']) + len(t['subs']))}")
         for c in _ROLE_CODES:
-            names = [s["name"] for s in t["slots"] if s["role"] == c]
+            names = [disp(t, s["key"], s["name"]) for s in t["slots"] if s["role"] == c]
             if names:
                 lines.append(f"{labels[c][0]} {c:<4} {', '.join(names)}")
         if t["subs"]:
-            lines.append(f"·  No role yet: {', '.join(s['name'] for s in t['subs'])}")
+            lines.append(f"·  No role yet: {', '.join(disp(t, s['key'], s['name']) for s in t['subs'])}")
+        if t.get("batting"):
+            lines.append("🏏 Batting: " + ", ".join(f"{i}. {b['name']}" for i, b in enumerate(t["batting"], 1)))
     lines += ["", "🧤 WK wicket-keeper · 🏏 BAT batter · ⭐ AR all-rounder · 🎯 BOWL bowler"]
     if lv.get("locked"):
         lines += ["", "🔒 Locked"]
@@ -528,6 +647,13 @@ def api_payload(rc, lv: dict) -> dict:
             except ValueError:
                 pass
         return {"user_id": None, "name": name, "guest": True}
+    def member(t, key):
+        if not key:
+            return None
+        for m in _members(t):
+            if m["key"] == key:
+                return who(key, m["name"])
+        return None
     return {
         "rollcall_id": rc_db_id(rc),
         "available": lv["available"],
@@ -541,6 +667,9 @@ def api_payload(rc, lv: dict) -> dict:
                            "player": who(s["key"], s["name"]) if s["key"] else None}
                           for s in t["slots"]],
             "subs": [who(s["key"], s["name"]) for s in t["subs"]],
+            "captain": member(t, t.get("captain")),
+            "vice_captain": member(t, t.get("vice_captain")),
+            **({"batting_order": [who(b["key"], b["name"]) for b in t["batting"]]} if "batting" in t else {}),
         } for t in lv["teams"]],
     }
 
@@ -640,9 +769,9 @@ def _render_roles_png(rc, lv: dict) -> BytesIO:
         d.text((x + 16, 136), _sanitize(f"Team {t['label']} · {len(t['slots']) + len(t['subs'])}", bold=True),
                font=f_role, fill=(255, 255, 255))
         y = 190
-        groups = [(c, [s["name"] for s in t["slots"] if s["role"] == c]) for c in _ROLE_CODES]
+        groups = [(c, [disp(t, s["key"], s["name"]) for s in t["slots"] if s["role"] == c]) for c in _ROLE_CODES]
         if t["subs"]:
-            groups.append(("—", [s["name"] for s in t["subs"]]))
+            groups.append(("—", [disp(t, s["key"], s["name"]) for s in t["subs"]]))
         for code, names in groups:
             if not names:
                 continue
@@ -716,7 +845,7 @@ def _render_boards_png(rc, lv: dict) -> BytesIO:
             if sl["key"] and sl["role"] == "GK":
                 _keeper_badge(d, px, py, rr, 13)
             if sl["name"]:
-                label = _sanitize(_ellipsize(sl["name"], 12), bold=True)
+                label = _sanitize(_ellipsize(disp(t, sl["key"], sl["name"]), 15), bold=True)
                 lx = px - _text_w(d, label, f_name) / 2
                 d.text((lx + 1, py + rr + 3), label, font=f_name, fill=(0, 0, 0))
                 d.text((lx, py + rr + 2), label, font=f_name, fill=(255, 255, 255))
@@ -796,7 +925,7 @@ def render_png(rc, lv: dict) -> BytesIO:
                 _keeper_badge(d, px, py, rr, 15)
             if not s["name"]:
                 continue
-            label = _sanitize(_ellipsize(s["name"], 14), bold=True)
+            label = _sanitize(_ellipsize(disp(t, s["key"], s["name"]), 17), bold=True)
             lw_ = _text_w(d, label, f_name)
             d.text((px - lw_ / 2 + 1, py + rr + 5), label, font=f_name, fill=(0, 0, 0))
             d.text((px - lw_ / 2, py + rr + 4), label, font=f_name, fill=(255, 255, 255))

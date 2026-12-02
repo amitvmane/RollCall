@@ -378,14 +378,14 @@ async def post_published(cid: int, rc, v: dict, teams_text: str, actor: str,
 
 @bot.message_handler(func=lambda m: bool(m.text) and m.text.split()[0].split("@")[0].lower() == "/sport")
 async def sport_cmd(message):
-    """/sport — what the group does; /sport event | game | football | cricket (admin)."""
+    """/sport — what the group does; /sport event | game | football | hockey | futsal | cricket (admin)."""
     cid = message.chat.id
     try:
         args = message.text.split()[1:]
         if not args:
             cur = lineup_svc.activity(cid)
             await bot.send_message(cid, "This group: " + lineup_svc.activity_note(cur)
-                                   + "\nAn admin can change it: /sport event · game · football · cricket")
+                                   + "\nAn admin can change it: /sport event · game · football · hockey · futsal · cricket")
             return
         if not await admin_rights(message, manager):
             raise insufficientPermissions("Only an admin can set what the group does.")
@@ -414,8 +414,8 @@ async def lineup_cmd(message):
             return
         if lineup_svc.sport(cid) is None:
             await bot.send_message(cid, "No sport set for this group — an admin can set one with "
-                                        "/sport football (a pitch with positions) or /sport cricket "
-                                        "(roles: WK, BAT, AR, BOWL).")
+                                        "/sport football, hockey or futsal (a pitch with positions) "
+                                        "or /sport cricket (roles: WK, BAT, AR, BOWL).")
             return
         idx, _rest = parse_rc_suffix(args)
         rollcalls = manager.get_rollcalls(cid)

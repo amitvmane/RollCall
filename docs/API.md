@@ -121,6 +121,13 @@ play each other is up to the group's admin — the lineup doesn't say.
   player with `role` `WK` (wicket-keeper), `BAT`, `AR` (all-rounder) or `BOWL`,
   and `position` is `"<role>:<n>"`, listed WK, BAT, AR, BOWL. `subs` are the
   players who don't have a role yet.
+- **Hockey and futsal** use the football pitch exactly as above (`sport` is
+  `hockey` or `futsal`; futsal is 4–6 a side, hockey 6–11).
+- **Captains (any sport):** each team has `captain` and `vice_captain` — a
+  player object, or `null` when not set.
+- **Cricket batting order:** each team has `batting_order`, every player on
+  the team in batting order (players not yet ordered come last, in team
+  order). The field is absent for the pitch sports.
 - Treat `locked: false` as provisional — the group can still move people.
   The `lineup.published` webhook tells you when an admin publishes it.
 

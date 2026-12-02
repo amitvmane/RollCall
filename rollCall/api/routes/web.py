@@ -2020,6 +2020,17 @@ async def web_rollcall_teams(
                 lineup_svc.clear(rc, actor)
                 v = teams_svc.view(rc)
                 message = "Everyone moved to subs."
+            elif body.action == "lineup_captain":
+                if not body.team_no or body.position not in ("C", "VC"):
+                    raise incorrectParameter("Pick a team and captain (C) or vice-captain (VC).")
+                lineup_svc.set_captain(rc, body.team_no, body.who_key or None, body.position, actor)
+                v = teams_svc.view(rc)
+                message = ("Captain" if body.position == "C" else "Vice-captain") + (" set." if body.who_key else " cleared.")
+            elif body.action == "lineup_bat":
+                if not body.who_key or not body.team_no:
+                    raise incorrectParameter("Pick a batter.")
+                lineup_svc.move_batter(rc, body.team_no, body.who_key, body.position or "", actor)
+                v = teams_svc.view(rc)
             else:
                 v, post = teams_svc.publish(rc, is_admin)
                 message = "Posted to the group."

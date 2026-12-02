@@ -275,7 +275,7 @@ class TestLineupRules(_Base):
         self.assertEqual(_lu().view(self._rc())["side"], 5)
 
     def test_activity_of_ignores_an_unknown_sport(self):
-        self.assertEqual(_lu().activity_of({"teams_enabled": 1, "sport": "hockey"}), "game")
+        self.assertEqual(_lu().activity_of({"teams_enabled": 1, "sport": "basketball"}), "game")
         self.assertEqual(_lu().activity_of({"teams_enabled": 0, "sport": "football"}), "event")
         self.assertEqual(_lu().activity_of({"teams_enabled": 1, "sport": "cricket"}), "cricket")
 
@@ -576,3 +576,88 @@ class TestCricketRoles(_Base):
         self.assertEqual(_lu().view(rc)["placed"], 8)
         db.update_chat_settings(CHAT_ID, sport="cricket")
         self.assertEqual(_lu().view(self._rc())["placed"], 0, "a pitch spot isn't read as a role")
+
+
+class TestMoreSports(_Base):
+    """Hockey and futsal on the pitch; captains (any sport); cricket batting
+    order (2026-12-02)."""
+
+    async def test_hockey_and_futsal_keep_their_side_range(self):
+        db.update_chat_settings(CHAT_ID, sport="futsal")
+        rc = await self._game(10)                 # 5 a side
+        lv = _lu().view(rc)
+        self.assertEqual((lv["side"], lv["side_min"], lv["side_max"]), (5, 4, 6))
+        with self.assertRaises(Exception):
+            _lu().set_side(self._rc(), 7, "Admin")
+        db.update_chat_settings(CHAT_ID, sport="hockey")
+        lv = _lu().view(self._rc())
+        self.assertEqual((lv["side"], lv["side_min"], lv["side_max"]), (6, 6, 11), "hockey: at least 6 a side")
+        with self.assertRaises(Exception):
+            _lu().set_side(self._rc(), 5, "Admin")
+        self.assertIn("🏑 Lineup", _lu().render_text(self._rc(), _lu().view(self._rc())))
+        self.assertEqual(_lu().parse_activity("five-a-side"), "futsal")
+
+    async def test_captain_and_vice_any_sport(self):
+        rc = await self._game(8)
+        lv = _lu().view(rc)
+        t1 = lv["teams"][0]
+        a, b = t1["slots"][0]["key"], t1["slots"][1]["key"]
+        _lu().set_captain(rc, 1, a, "C", "Admin")
+        lv = _lu().set_captain(self._rc(), 1, b, "VC", "Admin")
+        t1 = lv["teams"][0]
+        self.assertEqual((t1["captain"], t1["vice_captain"]), (a, b))
+        text = _lu().render_text(self._rc(), lv)
+        self.assertIn("(C)", text)
+        self.assertIn("(VC)", text)
+        lv = _lu().set_captain(self._rc(), 1, b, "C", "Admin")        # the VC made captain moves the badge
+        self.assertEqual((lv["teams"][0]["captain"], lv["teams"][0]["vice_captain"]), (b, None))
+        other = lv["teams"][1]["slots"][0]["key"]
+        with self.assertRaises(Exception):
+            _lu().set_captain(self._rc(), 1, other, "VC", "Admin")    # not on this team
+        api = _lu().api_payload(self._rc(), _lu().view(self._rc()))
+        self.assertEqual(api["teams"][0]["captain"]["name"], next(
+            s["name"] for s in lv["teams"][0]["slots"] if s["key"] == b))
+        # Captaincy survives a formation change (stored beside side/formations).
+        _lu().set_formation(self._rc(), 1, _lu().FORMATIONS[lv["side"]][1], "Admin")
+        self.assertEqual(_lu().view(self._rc())["teams"][0]["captain"], b)
+        _lu().set_side(self._rc(), lv["side"] + 1, "Admin")
+        self.assertEqual(_lu().view(self._rc())["teams"][0]["captain"], b)
+
+    async def test_cricket_batting_order(self):
+        db.update_chat_settings(CHAT_ID, sport="cricket")
+        rc = await self._game(8)
+        lv = _lu().view(rc)
+        order = [b["key"] for b in lv["teams"][0]["batting"]]
+        self.assertEqual(len(order), 4)
+        lv = _lu().move_batter(rc, 1, order[2], "up", "Admin")
+        new = [b["key"] for b in lv["teams"][0]["batting"]]
+        self.assertEqual(new, [order[0], order[2], order[1], order[3]])
+        lv = _lu().move_batter(self._rc(), 1, new[0], "up", "Admin")   # already first: no change
+        self.assertEqual([b["key"] for b in lv["teams"][0]["batting"]], new)
+        self.assertIn("🏏 Batting: 1.", _lu().render_text(self._rc(), lv))
+        api = _lu().api_payload(self._rc(), lv)
+        self.assertEqual(len(api["teams"][0]["batting_order"]), 4)
+        db.update_chat_settings(CHAT_ID, sport="football")
+        with self.assertRaises(Exception):
+            _lu().move_batter(self._rc(), 1, new[0], "down", "Admin")
+
+    async def test_web_actions(self):
+        from api.identity import issue_identity_token
+        from api.main import app
+        from api.rate_limit import reset_buckets_for_tests
+        reset_buckets_for_tests()
+        self.enterContext(patch.dict(os.environ, {"TELEGRAM_TOKEN": BOT_TOKEN}))
+        db.update_chat_settings(CHAT_ID, sport="cricket")
+        rc = await self._game(8)
+        from services.web import get_group_web_token
+        token = db.get_or_create_chat(CHAT_ID).get("group_web_token") or get_group_web_token(CHAT_ID)
+        c = TestClient(app)
+        hdr = {"X-Identity-Token": issue_identity_token(USERS[0]["id"])}
+        key = _lu().view(rc)["teams"][0]["batting"][1]["key"]
+        url = f"/api/v1/web/group/{token}/rollcalls/{rc.id}/teams"
+        r = c.post(url, json={"action": "lineup_captain", "team_no": 1, "who_key": key, "position": "C"}, headers=hdr)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["lineup"]["teams"][0]["captain"], key)
+        r = c.post(url, json={"action": "lineup_bat", "team_no": 1, "who_key": key, "position": "up"}, headers=hdr)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["lineup"]["teams"][0]["batting"][0]["key"], key)

@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from services import proxy as proxy_svc
 
 from api.auth import AuthedToken, require_scope
-from api.rollcall_ref import RcRef, dual, rollcall_ref
+from api.rollcall_ref import RcRef, by_id, rollcall_ref
 from api.schemas.proxy import ProxyVoteRequest, ProxyVoteResponse
 from api.telegram_mirror import mirror_panel_to_telegram, send_vote_notification
 
@@ -21,7 +21,7 @@ from api.telegram_mirror import mirror_panel_to_telegram, send_vote_notification
 router = APIRouter()
 
 
-@dual(router.post, "/chats/{chat_id}/rollcalls/{rc_number}/proxy-votes",
+@by_id(router.post, "/chats/{chat_id}/rollcalls/by-id/{rollcall_id}/proxy-votes",
       response_model=ProxyVoteResponse, status_code=status.HTTP_201_CREATED,
       summary="Cast a proxy vote (in/out/maybe) on behalf of a non-Telegram member")
 async def cast_proxy_vote(

@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi.testclient import TestClient
 
 from mock_helpers import reset_db
+from helpers import rcid
 
 
 def _import():
@@ -189,7 +190,7 @@ class TestScopes(AuthBase):
         # DELETE requires 'admin'
         r = self.client.request(
             "DELETE",
-            f"/api/v1/chats/{CHAT_ID}/rollcalls/1",
+            f"/api/v1/chats/{CHAT_ID}/rollcalls/by-id/{rcid(1, CHAT_ID)}",
             json={"ended_by_user_id": ALICE["id"], "ended_by_name": ALICE["name"]},
             headers=h,
         )

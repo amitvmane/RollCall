@@ -6,6 +6,7 @@ import unittest
 from fastapi.testclient import TestClient
 
 from mock_helpers import reset_db
+from helpers import rcid
 
 
 def _import():
@@ -155,7 +156,7 @@ class TestSettingsRoutes(APIBase):
     def test_set_limit(self):
         self._start_rollcall()
         r = self.client.put(
-            f"/api/v1/chats/{CHAT_ID}/rollcalls/1/settings/limit",
+            f"/api/v1/chats/{CHAT_ID}/rollcalls/by-id/{rcid(1, CHAT_ID)}/settings/limit",
             json={"limit": 5, "admin_user_id": ADMIN["id"], "admin_name": ADMIN["name"]}
         )
         self.assertEqual(r.status_code, 200)
@@ -164,7 +165,7 @@ class TestSettingsRoutes(APIBase):
     def test_set_location(self):
         self._start_rollcall()
         r = self.client.put(
-            f"/api/v1/chats/{CHAT_ID}/rollcalls/1/settings/location",
+            f"/api/v1/chats/{CHAT_ID}/rollcalls/by-id/{rcid(1, CHAT_ID)}/settings/location",
             json={"location": "Field A",
                   "admin_user_id": ADMIN["id"], "admin_name": ADMIN["name"]}
         )
@@ -174,7 +175,7 @@ class TestSettingsRoutes(APIBase):
     def test_set_fee(self):
         self._start_rollcall()
         r = self.client.put(
-            f"/api/v1/chats/{CHAT_ID}/rollcalls/1/settings/fee",
+            f"/api/v1/chats/{CHAT_ID}/rollcalls/by-id/{rcid(1, CHAT_ID)}/settings/fee",
             json={"fee": "250", "admin_user_id": ADMIN["id"], "admin_name": ADMIN["name"]}
         )
         self.assertEqual(r.status_code, 200)

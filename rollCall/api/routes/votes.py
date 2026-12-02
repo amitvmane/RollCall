@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from services import voting as vote_svc
 
 from api.auth import AuthedToken, require_scope
-from api.rollcall_ref import RcRef, dual, rollcall_ref
+from api.rollcall_ref import RcRef, by_id, rollcall_ref
 from api.schemas.votes import VoteRequest, VoteResponse
 from api.telegram_mirror import mirror_panel_to_telegram, send_vote_notification
 
@@ -20,7 +20,7 @@ from api.telegram_mirror import mirror_panel_to_telegram, send_vote_notification
 router = APIRouter()
 
 
-@dual(router.post, "/chats/{chat_id}/rollcalls/{rc_number}/votes",
+@by_id(router.post, "/chats/{chat_id}/rollcalls/by-id/{rollcall_id}/votes",
       response_model=VoteResponse, status_code=status.HTTP_201_CREATED,
       summary="Cast a vote (in/out/maybe) on a rollcall")
 async def cast_vote(

@@ -30,14 +30,12 @@ Every handler must answer even when it fails: wrap its body in try/except → `r
 
 A rollcall's display number (#1, #2…) shifts when an earlier one ends; its
 `id` never does. Every REST route about one rollcall is registered with
-`api/rollcall_ref.dual(...)` and takes `ref: RcRef = Depends(rollcall_ref)`
-(after the token dependency, so an unauthenticated caller can't probe which
-ids exist): that gives the stable `/rollcalls/by-id/{rollcall_id}/…` path plus
-the deprecated `/rollcalls/{rc_number}/…` one, on ONE handler. Number paths
-are retiring: app keys get 410 on them, everyone else a `Sunset` header
-(`rollcall_ref.SUNSET`); they are deleted on that date (docs/OPEN_ITEMS.md #8). Inside the chat
-lock, use `ref.index_now()` (re-finds by id) — never the number from the URL.
-`tests/test_rest_rollcall_ids.py` fails on a number-only route.
+`api/rollcall_ref.by_id(...)` on `/rollcalls/by-id/{rollcall_id}/…` and takes
+`ref: RcRef = Depends(rollcall_ref)` (after the token dependency, so an
+unauthenticated caller can't probe which ids exist). The number paths were
+removed on 2026-12-02; `number_path_gone` in `api/main.py` answers them with
+410 naming the by-id path. Inside the chat lock, use `ref.index_now()`
+(re-finds by id). `tests/test_rest_rollcall_ids.py` fails on a number route.
 
 ## Partner API keys and gateway
 

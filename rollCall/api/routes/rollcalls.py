@@ -4,8 +4,7 @@ Rollcall lifecycle routes — start, end, list, get.
 Each route is a thin wrapper around a service call. URL path uses
 `/chats/{chat_id}` as parent so a chat's rollcalls have a clear
 RESTful hierarchy. A single rollcall is named by its permanent id
-(`/rollcalls/by-id/{rollcall_id}`); the 1-based display number path still
-works but is deprecated — see api/rollcall_ref.py.
+(`/rollcalls/by-id/{rollcall_id}`) — see api/rollcall_ref.py.
 """
 
 from typing import List
@@ -15,7 +14,7 @@ from fastapi import APIRouter, Depends, Path, status
 from services import rollcalls as rc_svc
 
 from api.auth import AuthedToken, require_scope
-from api.rollcall_ref import BY_ID, RcRef, dual, rollcall_ref, stable_path
+from api.rollcall_ref import BY_ID, RcRef, by_id, rollcall_ref
 from api.telegram_mirror import mirror_panel_to_telegram, send_event_notification
 from api.schemas.rollcalls import (
     EndRollcallRequest,
@@ -69,7 +68,7 @@ async def list_rollcalls(
     return [RollcallResponse(**r) for r in rc_svc.list_rollcalls(chat_id)]
 
 
-@dual(router.get, "/chats/{chat_id}/rollcalls/{rc_number}",
+@by_id(router.get, "/chats/{chat_id}/rollcalls/by-id/{rollcall_id}",
       response_model=RollcallResponse, summary="Get one open rollcall")
 async def get_rollcall(
     _token: AuthedToken = Depends(require_scope("read")),
@@ -79,7 +78,7 @@ async def get_rollcall(
 
 
 # By id only: new routes never get a (retiring) number path.
-@router.get(stable_path("/chats/{chat_id}/rollcalls/{rc_number}/lineup"), dependencies=BY_ID,
+@router.get("/chats/{chat_id}/rollcalls/by-id/{rollcall_id}/lineup", dependencies=BY_ID,
             response_model=LineupResponse,
             summary="The lineup: both teams by position and formation, and their subs")
 async def get_lineup(
@@ -92,7 +91,7 @@ async def get_lineup(
     return LineupResponse(**lineup_svc.api_payload(rc, lineup_svc.view(rc)))
 
 
-@dual(router.delete, "/chats/{chat_id}/rollcalls/{rc_number}",
+@by_id(router.delete, "/chats/{chat_id}/rollcalls/by-id/{rollcall_id}",
       response_model=EndRollcallResponse, summary="End a rollcall")
 async def end_rollcall(
     body: EndRollcallRequest,

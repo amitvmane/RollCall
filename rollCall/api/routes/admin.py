@@ -7,8 +7,7 @@ DELETE /chats/{chat_id}/rollcalls/by-id/{rollcall_id}/users/{name}
 PATCH  /chats/{chat_id}/rollcalls/by-id/{rollcall_id}/users/{name}/status
   Move a user to a different status list (in/out/maybe).
 
-Both require the `admin` scope. The older /rollcalls/{rc_number}/... paths
-(1-based display number) still work but are deprecated — api/rollcall_ref.py.
+Both require the `admin` scope. Rollcalls are named by id (api/rollcall_ref.py).
 """
 
 import logging
@@ -25,14 +24,14 @@ from api.schemas.admin import (
     SetStatusRequest,
     SetStatusResponse,
 )
-from api.rollcall_ref import RcRef, dual, rollcall_ref
+from api.rollcall_ref import RcRef, by_id, rollcall_ref
 from api.telegram_mirror import mirror_panel_to_telegram, send_promotion_notification
 
 
 router = APIRouter()
 
 
-@dual(router.delete, "/chats/{chat_id}/rollcalls/{rc_number}/users/{name}",
+@by_id(router.delete, "/chats/{chat_id}/rollcalls/by-id/{rollcall_id}/users/{name}",
       response_model=DeleteUserResponse, summary="Remove a user from a rollcall")
 async def delete_user(
     body: DeleteUserRequest,
@@ -56,7 +55,7 @@ async def delete_user(
     return DeleteUserResponse(**result)
 
 
-@dual(router.patch, "/chats/{chat_id}/rollcalls/{rc_number}/users/{name}/status",
+@by_id(router.patch, "/chats/{chat_id}/rollcalls/by-id/{rollcall_id}/users/{name}/status",
       response_model=SetStatusResponse, summary="Move a user to a different status list")
 async def set_user_status(
     body: SetStatusRequest,

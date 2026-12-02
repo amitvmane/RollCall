@@ -65,13 +65,12 @@ Every rollcall has a permanent `id` (in every rollcall response). Use the
 | PUT | `/chats/{chat_id}/rollcalls/by-id/{rollcall_id}/settings/{limit,location,fee,title,when,reminder}` | admin |
 | GET | `/chats/{chat_id}/rollcalls/by-id/{rollcall_id}/lineup` | read — the teams by position (see below) |
 
-**Only the `by-id` paths exist for app keys.** The old `/rollcalls/{rc_number}/…`
-paths (a 1-based display number, which shifts when an earlier rollcall ends —
-so a call could reach a different rollcall than the one you read) answer an
-app key with **410 Gone** and a `Link` to the list. They remain for older
-personal tokens only, with `Deprecation: true`, `Sunset: Mon, 01 Mar 2027` and
-a `Link` to the `by-id` path, and are **removed on 1 March 2027**. Every
-rollcall response carries `X-Rollcall-Id`.
+**Rollcalls are named only by id.** The old `/rollcalls/{rc_number}/…` paths
+(a 1-based display number, which shifts when an earlier rollcall ends — so a
+call could reach a different rollcall than the one you read) were **removed on
+2 December 2026**, ahead of the announced 1 March 2027 sunset, by the
+operator's decision. Any call to one now answers **410 Gone** with the `by-id`
+path in `detail`. Every rollcall response carries `X-Rollcall-Id`.
 
 ### Vote
 

@@ -350,3 +350,14 @@ def _make_sent_msg():
     m = MagicMock()
     m.message_id = _next_msg_id()
     return m
+
+
+def rcid(n: int, chat_id: int = None) -> int:
+    """Permanent id of the n-th (1-based) open rollcall, for REST by-id paths
+    (number paths were removed 2026-12-02). 0 stays 0 (invalid → 422); a
+    number past the open ones gives an id no rollcall has (→ 404)."""
+    if n < 1:
+        return 0
+    from rollcall_manager import manager
+    rcs = manager.get_rollcalls(chat_id if chat_id is not None else CHAT_ID)
+    return int(rcs[n - 1].id) if n <= len(rcs) else 10 ** 9

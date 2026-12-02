@@ -7,6 +7,7 @@ import unittest
 from fastapi.testclient import TestClient
 
 from mock_helpers import reset_db
+from helpers import rcid
 
 
 def _import():
@@ -63,7 +64,7 @@ class VotesAPIBase(unittest.TestCase):
 
     def _vote(self, choice, user, comment=None, rc_number=1):
         return self.client.post(
-            f"/api/v1/chats/{CHAT_ID}/rollcalls/{rc_number}/votes",
+            f"/api/v1/chats/{CHAT_ID}/rollcalls/by-id/{rcid(rc_number, CHAT_ID)}/votes",
             json={
                 "vote": choice,
                 "user_id": user["id"],
@@ -148,7 +149,7 @@ class TestVoteValidation(VotesAPIBase):
 
     def test_invalid_vote_choice_returns_422(self):
         r = self.client.post(
-            f"/api/v1/chats/{CHAT_ID}/rollcalls/1/votes",
+            f"/api/v1/chats/{CHAT_ID}/rollcalls/by-id/{rcid(1, CHAT_ID)}/votes",
             json={
                 "vote": "invalid_choice",
                 "user_id": BOB["id"],
@@ -159,27 +160,27 @@ class TestVoteValidation(VotesAPIBase):
 
     def test_missing_user_id_returns_422(self):
         r = self.client.post(
-            f"/api/v1/chats/{CHAT_ID}/rollcalls/1/votes",
+            f"/api/v1/chats/{CHAT_ID}/rollcalls/by-id/{rcid(1, CHAT_ID)}/votes",
             json={"vote": "in", "first_name": BOB["name"]},
         )
         self.assertEqual(r.status_code, 422)
 
-    def test_vote_on_nonexistent_rollcall_returns_422(self):
+    def test_vote_on_nonexistent_rollcall_returns_404(self):
         r = self.client.post(
-            f"/api/v1/chats/{CHAT_ID}/rollcalls/9/votes",
+            f"/api/v1/chats/{CHAT_ID}/rollcalls/by-id/{rcid(9, CHAT_ID)}/votes",
             json={
                 "vote": "in",
                 "user_id": BOB["id"],
                 "first_name": BOB["name"],
             },
         )
-        self.assertEqual(r.status_code, 422)
+        self.assertEqual(r.status_code, 404)
 
     def test_vote_with_no_active_rollcall_returns_404(self):
         # End the rollcall set up by setUp first
         self.client.request(
             "DELETE",
-            f"/api/v1/chats/{CHAT_ID}/rollcalls/1",
+            f"/api/v1/chats/{CHAT_ID}/rollcalls/by-id/{rcid(1, CHAT_ID)}",
             json={"ended_by_user_id": ALICE["id"], "ended_by_name": ALICE["name"]},
         )
         r = self._vote("in", BOB)
@@ -217,7 +218,7 @@ class TestCrossStateConsistency(VotesAPIBase):
         asyncio.run(_run())
 
         # Read via API
-        r = self.client.get(f"/api/v1/chats/{CHAT_ID}/rollcalls/1")
+        r = self.client.get(f"/api/v1/chats/{CHAT_ID}/rollcalls/by-id/{rcid(1, CHAT_ID)}")
         body = r.json()
         in_names = [u["name"] for u in body["in_list"]]
         self.assertIn("Carol", in_names)
@@ -262,21 +263,21 @@ class TestVoteScopeAuthorization(unittest.TestCase):
 
     def test_self_vote_still_allowed(self):
         r = self.client.post(
-            f"/api/v1/chats/{CHAT_ID}/rollcalls/1/votes",
+            f"/api/v1/chats/{CHAT_ID}/rollcalls/by-id/{rcid(1, CHAT_ID)}/votes",
             json={"vote": "in", "user_id": ALICE["id"], "first_name": ALICE["name"]},
         )
         self.assertEqual(r.status_code, 201)
 
     def test_voting_as_another_real_user_is_blocked(self):
         r = self.client.post(
-            f"/api/v1/chats/{CHAT_ID}/rollcalls/1/votes",
+            f"/api/v1/chats/{CHAT_ID}/rollcalls/by-id/{rcid(1, CHAT_ID)}/votes",
             json={"vote": "in", "user_id": BOB["id"], "first_name": BOB["name"]},
         )
         self.assertEqual(r.status_code, 403)
 
     def test_injecting_a_fabricated_proxy_name_is_blocked(self):
         r = self.client.post(
-            f"/api/v1/chats/{CHAT_ID}/rollcalls/1/votes",
+            f"/api/v1/chats/{CHAT_ID}/rollcalls/by-id/{rcid(1, CHAT_ID)}/votes",
             json={"vote": "in", "user_id": "Fake Guest", "first_name": "Fake Guest"},
         )
         self.assertEqual(r.status_code, 403)

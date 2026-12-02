@@ -9,6 +9,7 @@ import unittest
 from fastapi.testclient import TestClient
 
 from mock_helpers import reset_db
+from helpers import rcid
 
 
 def _import():
@@ -54,7 +55,7 @@ class ProxyVotesAPIBase(unittest.TestCase):
 
     def _proxy_vote(self, choice, name, comment=None, rc_number=1):
         return self.client.post(
-            f"/api/v1/chats/{CHAT_ID}/rollcalls/{rc_number}/proxy-votes",
+            f"/api/v1/chats/{CHAT_ID}/rollcalls/by-id/{rcid(rc_number, CHAT_ID)}/proxy-votes",
             json={
                 "vote": choice,
                 "proxy_name": name,
@@ -131,7 +132,7 @@ class TestProxyAuth(ProxyVotesAPIBase):
         insert_api_token(_hash_token(ro), CHAT_ID, "read",
                          label="readonly", issued_by_user_id=ALICE["id"])
         r = self.client.post(
-            f"/api/v1/chats/{CHAT_ID}/rollcalls/1/proxy-votes",
+            f"/api/v1/chats/{CHAT_ID}/rollcalls/by-id/{rcid(1, CHAT_ID)}/proxy-votes",
             json={
                 "vote": "in",
                 "proxy_name": "Alex",

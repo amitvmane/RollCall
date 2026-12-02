@@ -522,8 +522,8 @@ class TestLineupSurfaces(_Base):
         self.assertEqual((gk["position"], gk["role"]), ("0:0", "GK"))
         self.assertIsInstance(gk["player"]["user_id"], int)
         self.assertEqual(self.client.get(f"/api/v1/chats/{CHAT_ID}/rollcalls/1/lineup",
-                                         headers={"Authorization": f"Bearer {tok}"}).status_code, 404,
-                         "no number path for a new route")
+                                         headers={"Authorization": f"Bearer {tok}"}).status_code, 410,
+                         "number paths are gone")
 
         from services import webhooks
         with patch("services.webhooks._kick"):

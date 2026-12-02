@@ -9,7 +9,7 @@ from services import settings as settings_svc
 from services import stats as stats_svc
 
 from api.auth import AuthedToken, require_scope
-from api.rollcall_ref import RcRef, dual, rollcall_ref
+from api.rollcall_ref import RcRef, by_id, rollcall_ref
 from api.schemas.rollcalls import RollcallResponse
 from services import rollcalls as rc_svc
 
@@ -230,7 +230,7 @@ async def set_shh(
     return ChatSettingsResponse(**settings_svc.get_chat_settings(chat_id))
 
 
-@dual(router.put, "/chats/{chat_id}/rollcalls/{rc_number}/settings/limit",
+@by_id(router.put, "/chats/{chat_id}/rollcalls/by-id/{rollcall_id}/settings/limit",
       response_model=RollcallResponse, summary="Set IN-list cap on a rollcall (0 = no cap)")
 async def set_limit(
     body: SetLimitRequest,
@@ -268,7 +268,7 @@ async def set_limit(
     return RollcallResponse(**changed["rollcall"])
 
 
-@dual(router.put, "/chats/{chat_id}/rollcalls/{rc_number}/settings/location",
+@by_id(router.put, "/chats/{chat_id}/rollcalls/by-id/{rollcall_id}/settings/location",
       response_model=RollcallResponse, summary="Set location on a rollcall")
 async def set_location(
     body: SetLocationRequest,
@@ -285,7 +285,7 @@ async def set_location(
         )
 
 
-@dual(router.put, "/chats/{chat_id}/rollcalls/{rc_number}/settings/fee",
+@by_id(router.put, "/chats/{chat_id}/rollcalls/by-id/{rollcall_id}/settings/fee",
       response_model=RollcallResponse, summary="Set event fee on a rollcall")
 async def set_fee(
     body: SetFeeRequest,
@@ -302,7 +302,7 @@ async def set_fee(
         )
 
 
-@dual(router.put, "/chats/{chat_id}/rollcalls/{rc_number}/settings/title",
+@by_id(router.put, "/chats/{chat_id}/rollcalls/by-id/{rollcall_id}/settings/title",
       response_model=RollcallResponse, summary="Set title on a rollcall")
 async def set_title(
     body: SetTitleRequest,
@@ -319,7 +319,7 @@ async def set_title(
         )
 
 
-@dual(router.put, "/chats/{chat_id}/rollcalls/{rc_number}/settings/when",
+@by_id(router.put, "/chats/{chat_id}/rollcalls/by-id/{rollcall_id}/settings/when",
       response_model=RollcallResponse, summary="Set or cancel the finalize date/time for a rollcall")
 async def set_when(
     body: SetWhenRequest,
@@ -336,7 +336,7 @@ async def set_when(
     return RollcallResponse(**result["rollcall"])
 
 
-@dual(router.put, "/chats/{chat_id}/rollcalls/{rc_number}/settings/reminder",
+@by_id(router.put, "/chats/{chat_id}/rollcalls/by-id/{rollcall_id}/settings/reminder",
       response_model=RollcallResponse, summary="Set or cancel the pre-event reminder for a rollcall")
 async def set_reminder(
     body: SetReminderRequest,

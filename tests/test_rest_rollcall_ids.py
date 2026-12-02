@@ -1,7 +1,6 @@
-"""Ratchet: every REST path that names a rollcall by its display number has a
-stable by-id twin, and the number path is marked deprecated (CLAUDE.md,
-"REST: name rollcalls by id"). A new route registered on {rc_number} alone
-would bring back the renumbering bug for every API client."""
+"""Ratchet: REST routes name a rollcall only by its permanent id (CLAUDE.md,
+"REST: name rollcalls by id"). The number paths were removed on 2026-12-02;
+a route registered on {rc_number} would bring back the renumbering bug."""
 import os
 import sys
 import unittest
@@ -35,16 +34,24 @@ def _api_routes(app):
 
 class TestRestRollcallIds(unittest.TestCase):
 
-    def test_number_paths_have_id_twins_and_are_deprecated(self):
+    def test_no_route_names_a_rollcall_by_number(self):
         from api.main import create_app
         routes = _api_routes(create_app())
-        paths = {(p, m) for p, r in routes for m in r.methods}
-        by_number = [(p, m, r) for p, r in routes for m in r.methods if "{rc_number}" in p]
-        self.assertTrue(by_number, "expected the deprecated number-based paths to still exist")
-        for path, method, route in by_number:
-            twin = path.replace("/rollcalls/{rc_number}", "/rollcalls/by-id/{rollcall_id}")
-            self.assertIn((twin, method), paths, f"{method} {path} has no by-id twin")
-            self.assertTrue(route.deprecated, f"{method} {path} isn't marked deprecated")
+        schema_routes = [(p, r) for p, r in routes if getattr(r, "include_in_schema", True)]
+        self.assertTrue(any("/rollcalls/by-id/{rollcall_id}" in p for p, _ in schema_routes))
+        offenders = [p for p, _ in schema_routes if "{rc_number" in p]
+        self.assertEqual(offenders, [])
+
+    def test_old_number_paths_answer_410_with_the_new_path(self):
+        from fastapi.testclient import TestClient
+        from api.main import create_app
+        c = TestClient(create_app())
+        for method, path in [("post", "/api/v1/chats/100/rollcalls/1/votes"),
+                             ("get", "/api/v1/chats/100/rollcalls/2"),
+                             ("put", "/api/v1/chats/100/rollcalls/1/settings/limit")]:
+            r = getattr(c, method)(path, headers={"Authorization": "Bearer x"})
+            self.assertEqual(r.status_code, 410, (path, r.text))
+            self.assertIn("/rollcalls/by-id/", r.json()["detail"])
 
 
 if __name__ == "__main__":

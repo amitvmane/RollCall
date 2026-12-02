@@ -191,7 +191,7 @@ class TestRollcallRoutes(unittest.TestCase):
         with auth_a, auth_b, \
              patch("services.rollcalls.get_rollcall", return_value=_RC_DICT):
             client = TestClient(self._app(), raise_server_exceptions=False)
-            resp = client.get("/api/v1/chats/100/rollcalls/1", headers=self._headers())
+            resp = client.get("/api/v1/chats/100/rollcalls/by-id/1", headers=self._headers())
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json()["title"], "Weekly Game")
 
@@ -201,7 +201,7 @@ class TestRollcallRoutes(unittest.TestCase):
         with auth_a, auth_b, \
              patch("services.rollcalls.get_rollcall", side_effect=rollCallNotStarted("not active")):
             client = TestClient(self._app(), raise_server_exceptions=False)
-            resp = client.get("/api/v1/chats/100/rollcalls/1", headers=self._headers())
+            resp = client.get("/api/v1/chats/100/rollcalls/by-id/1", headers=self._headers())
         self.assertEqual(resp.status_code, 404)
         self.assertIn("rollCallNotStarted", resp.json()["error"])
 
@@ -255,7 +255,7 @@ class TestRollcallRoutes(unittest.TestCase):
             # DELETE with JSON body via content= parameter
             resp = client.request(
                 "DELETE",
-                "/api/v1/chats/100/rollcalls/1",
+                "/api/v1/chats/100/rollcalls/by-id/1",
                 headers={**self._headers(), "Content-Type": "application/json"},
                 content=_json.dumps({"ended_by_user_id": 1, "ended_by_name": "Admin"}),
             )
@@ -281,7 +281,7 @@ class TestRollcallRoutes(unittest.TestCase):
             client = TestClient(self._app(), raise_server_exceptions=False)
             resp = client.request(
                 "DELETE",
-                "/api/v1/chats/100/rollcalls/1",
+                "/api/v1/chats/100/rollcalls/by-id/1",
                 headers={**self._headers(), "Content-Type": "application/json"},
                 content=_json.dumps({"ended_by_user_id": 1, "ended_by_name": "Admin"}),
             )
@@ -315,7 +315,7 @@ class TestRollcallRoutes(unittest.TestCase):
         auth_a, auth_b = _auth_patches(_READ_ROW)
         with auth_a, auth_b:
             client = TestClient(self._app(), raise_server_exceptions=False)
-            resp = client.get("/api/v1/chats/100/rollcalls/0", headers=self._headers())
+            resp = client.get("/api/v1/chats/100/rollcalls/by-id/0", headers=self._headers())
         self.assertEqual(resp.status_code, 422)
 
 
@@ -335,7 +335,7 @@ class TestVoteRoutes(unittest.TestCase):
              patch("services.voting.vote_in", new_callable=AsyncMock, return_value=_VOTE_RESULT):
             client = TestClient(self._app(), raise_server_exceptions=False)
             resp = client.post(
-                "/api/v1/chats/100/rollcalls/1/votes",
+                "/api/v1/chats/100/rollcalls/by-id/1/votes",
                 headers=self._headers(),
                 json={"vote": "in", "user_id": 1, "first_name": "Alice"},
             )
@@ -349,7 +349,7 @@ class TestVoteRoutes(unittest.TestCase):
              patch("services.voting.vote_out", new_callable=AsyncMock, return_value=out_resp):
             client = TestClient(self._app(), raise_server_exceptions=False)
             resp = client.post(
-                "/api/v1/chats/100/rollcalls/1/votes",
+                "/api/v1/chats/100/rollcalls/by-id/1/votes",
                 headers=self._headers(),
                 json={"vote": "out", "user_id": 1, "first_name": "Alice"},
             )
@@ -363,7 +363,7 @@ class TestVoteRoutes(unittest.TestCase):
              patch("services.voting.vote_maybe", new_callable=AsyncMock, return_value=maybe_resp):
             client = TestClient(self._app(), raise_server_exceptions=False)
             resp = client.post(
-                "/api/v1/chats/100/rollcalls/1/votes",
+                "/api/v1/chats/100/rollcalls/by-id/1/votes",
                 headers=self._headers(),
                 json={"vote": "maybe", "user_id": 1, "first_name": "Alice"},
             )
@@ -378,7 +378,7 @@ class TestVoteRoutes(unittest.TestCase):
                    side_effect=alreadyInList("already in")):
             client = TestClient(self._app(), raise_server_exceptions=False)
             resp = client.post(
-                "/api/v1/chats/100/rollcalls/1/votes",
+                "/api/v1/chats/100/rollcalls/by-id/1/votes",
                 headers=self._headers(),
                 json={"vote": "in", "user_id": 1, "first_name": "Alice"},
             )
@@ -393,7 +393,7 @@ class TestVoteRoutes(unittest.TestCase):
                    side_effect=rollCallNotStarted("not active")):
             client = TestClient(self._app(), raise_server_exceptions=False)
             resp = client.post(
-                "/api/v1/chats/100/rollcalls/1/votes",
+                "/api/v1/chats/100/rollcalls/by-id/1/votes",
                 headers=self._headers(),
                 json={"vote": "in", "user_id": 1, "first_name": "Alice"},
             )
@@ -404,7 +404,7 @@ class TestVoteRoutes(unittest.TestCase):
         with auth_a, auth_b:
             client = TestClient(self._app(), raise_server_exceptions=False)
             resp = client.post(
-                "/api/v1/chats/100/rollcalls/1/votes",
+                "/api/v1/chats/100/rollcalls/by-id/1/votes",
                 headers=self._headers(),
                 json={"vote": "flying", "user_id": 1, "first_name": "Alice"},
             )
@@ -415,7 +415,7 @@ class TestVoteRoutes(unittest.TestCase):
         with auth_a, auth_b:
             client = TestClient(self._app(), raise_server_exceptions=False)
             resp = client.post(
-                "/api/v1/chats/100/rollcalls/0/votes",
+                "/api/v1/chats/100/rollcalls/by-id/0/votes",
                 headers=self._headers(),
                 json={"vote": "in", "user_id": 1, "first_name": "Alice"},
             )
@@ -429,7 +429,7 @@ class TestVoteRoutes(unittest.TestCase):
         with auth_a, auth_b:
             client = TestClient(self._app(), raise_server_exceptions=False)
             resp = client.post(
-                "/api/v1/chats/100/rollcalls/1/votes",
+                "/api/v1/chats/100/rollcalls/by-id/1/votes",
                 headers=self._headers(),
                 json={"vote": "in", "user_id": 1, "first_name": "A" * 65},
             )
@@ -440,7 +440,7 @@ class TestVoteRoutes(unittest.TestCase):
         with auth_a, auth_b:
             client = TestClient(self._app(), raise_server_exceptions=False)
             resp = client.post(
-                "/api/v1/chats/100/rollcalls/1/votes",
+                "/api/v1/chats/100/rollcalls/by-id/1/votes",
                 headers=self._headers(),
                 json={"vote": "in", "user_id": 1, "first_name": "Alice", "comment": "x" * 101},
             )
@@ -455,7 +455,7 @@ class TestVoteRoutes(unittest.TestCase):
              patch("services.voting.vote_in", new_callable=AsyncMock, return_value=_VOTE_RESULT):
             client = TestClient(self._app(), raise_server_exceptions=False)
             resp = client.post(
-                "/api/v1/chats/100/rollcalls/1/votes",
+                "/api/v1/chats/100/rollcalls/by-id/1/votes",
                 headers=self._headers(),
                 json={"vote": "in", "user_id": 999, "first_name": "Mallory"},
             )
@@ -469,7 +469,7 @@ class TestVoteRoutes(unittest.TestCase):
              patch("services.voting.vote_in", new_callable=AsyncMock, return_value=_VOTE_RESULT):
             client = TestClient(self._app(), raise_server_exceptions=False)
             resp = client.post(
-                "/api/v1/chats/100/rollcalls/1/votes",
+                "/api/v1/chats/100/rollcalls/by-id/1/votes",
                 headers=self._headers(),
                 json={"vote": "in", "user_id": 999, "first_name": "Bob"},
             )
@@ -483,7 +483,7 @@ class TestVoteRoutes(unittest.TestCase):
              patch("services.voting.vote_in", new_callable=AsyncMock, return_value=with_comment):
             client = TestClient(self._app(), raise_server_exceptions=False)
             resp = client.post(
-                "/api/v1/chats/100/rollcalls/1/votes",
+                "/api/v1/chats/100/rollcalls/by-id/1/votes",
                 headers=self._headers(),
                 json={"vote": "in", "user_id": 1, "first_name": "Alice", "comment": "bringing snacks"},
             )
@@ -515,7 +515,7 @@ class TestProxyVoteRoutes(unittest.TestCase):
              patch("services.proxy.set_in_for", new_callable=AsyncMock, return_value=prx_resp):
             client = TestClient(self._app(), raise_server_exceptions=False)
             resp = client.post(
-                "/api/v1/chats/100/rollcalls/1/proxy-votes",
+                "/api/v1/chats/100/rollcalls/by-id/1/proxy-votes",
                 headers=self._headers(),
                 json={"vote": "in", "admin_user_id": 1, "admin_name": "Admin", "proxy_name": "ProxyBob"},
             )
@@ -537,7 +537,7 @@ class TestProxyVoteRoutes(unittest.TestCase):
              patch("services.proxy.set_out_for", new_callable=AsyncMock, return_value=prx_resp):
             client = TestClient(self._app(), raise_server_exceptions=False)
             resp = client.post(
-                "/api/v1/chats/100/rollcalls/1/proxy-votes",
+                "/api/v1/chats/100/rollcalls/by-id/1/proxy-votes",
                 headers=self._headers(),
                 json={"vote": "out", "admin_user_id": 1, "admin_name": "Admin", "proxy_name": "ProxyBob"},
             )
@@ -552,7 +552,7 @@ class TestProxyVoteRoutes(unittest.TestCase):
                    side_effect=duplicateProxy("already there")):
             client = TestClient(self._app(), raise_server_exceptions=False)
             resp = client.post(
-                "/api/v1/chats/100/rollcalls/1/proxy-votes",
+                "/api/v1/chats/100/rollcalls/by-id/1/proxy-votes",
                 headers=self._headers(),
                 json={"vote": "in", "admin_user_id": 1, "admin_name": "Admin", "proxy_name": "ProxyBob"},
             )
@@ -567,7 +567,7 @@ class TestProxyVoteRoutes(unittest.TestCase):
                    side_effect=repeatlyName("name conflict")):
             client = TestClient(self._app(), raise_server_exceptions=False)
             resp = client.post(
-                "/api/v1/chats/100/rollcalls/1/proxy-votes",
+                "/api/v1/chats/100/rollcalls/by-id/1/proxy-votes",
                 headers=self._headers(),
                 json={"vote": "in", "admin_user_id": 1, "admin_name": "Admin", "proxy_name": "ProxyBob"},
             )
@@ -582,7 +582,7 @@ class TestProxyVoteRoutes(unittest.TestCase):
              patch("services.proxy.set_in_for", new_callable=AsyncMock):
             client = TestClient(self._app(), raise_server_exceptions=False)
             resp = client.post(
-                "/api/v1/chats/100/rollcalls/1/proxy-votes",
+                "/api/v1/chats/100/rollcalls/by-id/1/proxy-votes",
                 headers=self._headers(),
                 json={"vote": "in", "admin_user_id": 1, "admin_name": "Admin", "proxy_name": "ProxyBob"},
             )
@@ -595,7 +595,7 @@ class TestProxyVoteRoutes(unittest.TestCase):
         with auth_a, auth_b:
             client = TestClient(self._app(), raise_server_exceptions=False)
             resp = client.post(
-                "/api/v1/chats/100/rollcalls/1/proxy-votes",
+                "/api/v1/chats/100/rollcalls/by-id/1/proxy-votes",
                 headers=self._headers(),
                 json={"vote": "in", "admin_user_id": 1, "admin_name": "A" * 65, "proxy_name": "ProxyBob"},
             )
@@ -606,7 +606,7 @@ class TestProxyVoteRoutes(unittest.TestCase):
         with auth_a, auth_b:
             client = TestClient(self._app(), raise_server_exceptions=False)
             resp = client.post(
-                "/api/v1/chats/100/rollcalls/1/proxy-votes",
+                "/api/v1/chats/100/rollcalls/by-id/1/proxy-votes",
                 headers=self._headers(),
                 json={
                     "vote": "in", "admin_user_id": 1, "admin_name": "Admin",
@@ -722,7 +722,7 @@ class TestStatsRoutes(unittest.TestCase):
         with auth_a, auth_b:
             client = TestClient(self._app(), raise_server_exceptions=False)
             resp = client.put(
-                "/api/v1/chats/100/rollcalls/1/settings/limit",
+                "/api/v1/chats/100/rollcalls/by-id/1/settings/limit",
                 headers=self._headers(),
                 json={"limit": 5, "admin_user_id": 1, "admin_name": "A"},
             )

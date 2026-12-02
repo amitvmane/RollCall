@@ -20,7 +20,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from helpers import IntegrationBase, USERS, ADMIN_USER, CHAT_ID
+from helpers import IntegrationBase, USERS, ADMIN_USER, CHAT_ID, rcid
 from mock_helpers import mock_bot, reset_db
 
 
@@ -189,7 +189,7 @@ class TestDeletePromotesWaitlistApi(unittest.TestCase):
         headers = {"Authorization": f"Bearer {api_token}"}
         r = self.client.request(
             "DELETE",
-            f"/api/v1/chats/{API_CHAT_ID}/rollcalls/1/users/Ann",
+            f"/api/v1/chats/{API_CHAT_ID}/rollcalls/by-id/{rcid(1, API_CHAT_ID)}/users/Ann",
             json={"admin_user_id": ADMIN_ID, "admin_name": "Admin"},
             headers=headers,
         )

@@ -14,6 +14,7 @@ import unittest
 from fastapi.testclient import TestClient
 
 from mock_helpers import reset_db
+from helpers import rcid
 
 
 def _import():
@@ -144,26 +145,26 @@ class TestRollcallLifecycle(APIBase):
             f"/api/v1/chats/{CHAT_ID}/rollcalls",
             json=self._start_body("OnlyOne"),
         )
-        r = self.client.get(f"/api/v1/chats/{CHAT_ID}/rollcalls/1")
+        r = self.client.get(f"/api/v1/chats/{CHAT_ID}/rollcalls/by-id/{rcid(1, CHAT_ID)}")
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json()["title"], "OnlyOne")
 
     def test_get_rollcall_not_found_returns_404(self):
-        r = self.client.get(f"/api/v1/chats/{CHAT_ID}/rollcalls/1")
+        r = self.client.get(f"/api/v1/chats/{CHAT_ID}/rollcalls/by-id/{rcid(1, CHAT_ID)}")
         self.assertEqual(r.status_code, 404)
         self.assertEqual(r.json()["error"], "rollCallNotStarted")
 
-    def test_get_rollcall_out_of_range_returns_422(self):
+    def test_get_rollcall_unknown_id_returns_404(self):
         self.client.post(
             f"/api/v1/chats/{CHAT_ID}/rollcalls",
             json=self._start_body("Solo"),
         )
-        r = self.client.get(f"/api/v1/chats/{CHAT_ID}/rollcalls/9")
-        self.assertEqual(r.status_code, 422)
+        r = self.client.get(f"/api/v1/chats/{CHAT_ID}/rollcalls/by-id/{rcid(9, CHAT_ID)}")
+        self.assertEqual(r.status_code, 404)
 
     def test_get_rollcall_invalid_number_returns_pydantic_422(self):
         # rc_number is ge=1 — 0 should fail validation
-        r = self.client.get(f"/api/v1/chats/{CHAT_ID}/rollcalls/0")
+        r = self.client.get(f"/api/v1/chats/{CHAT_ID}/rollcalls/by-id/{rcid(0, CHAT_ID)}")
         self.assertEqual(r.status_code, 422)
 
     def test_delete_rollcall_ends_it(self):
@@ -173,7 +174,7 @@ class TestRollcallLifecycle(APIBase):
         )
         r = self.client.request(
             "DELETE",
-            f"/api/v1/chats/{CHAT_ID}/rollcalls/1",
+            f"/api/v1/chats/{CHAT_ID}/rollcalls/by-id/{rcid(1, CHAT_ID)}",
             json={
                 "ended_by_user_id": ALICE["id"],
                 "ended_by_name": ALICE["name"],
@@ -200,7 +201,7 @@ class TestRollcallLifecycle(APIBase):
         )
         r = self.client.request(
             "DELETE",
-            f"/api/v1/chats/{CHAT_ID}/rollcalls/1",
+            f"/api/v1/chats/{CHAT_ID}/rollcalls/by-id/{rcid(1, CHAT_ID)}",
             json={
                 "ended_by_user_id": ALICE["id"],
                 "ended_by_name": ALICE["name"],
@@ -216,7 +217,7 @@ class TestRollcallLifecycle(APIBase):
     def test_delete_with_no_active_returns_404(self):
         r = self.client.request(
             "DELETE",
-            f"/api/v1/chats/{CHAT_ID}/rollcalls/1",
+            f"/api/v1/chats/{CHAT_ID}/rollcalls/by-id/{rcid(1, CHAT_ID)}",
             json={
                 "ended_by_user_id": ALICE["id"],
                 "ended_by_name": ALICE["name"],

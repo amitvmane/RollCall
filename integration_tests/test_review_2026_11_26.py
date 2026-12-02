@@ -307,13 +307,13 @@ class TestUsage(_Base):
 
 class TestNumberPathRetirement(_Base):
 
-    def test_app_keys_get_410_others_get_a_sunset_date(self):
+    def test_number_paths_are_gone_for_every_caller(self):
+        # Removed 2026-12-02 (was: 410 for app keys, Sunset date for others).
         k = self.key()
         self.start()
         r = self.client.get(f"/api/v1/chats/{CHAT}/rollcalls/1", headers=self.bearer(k))
         self.assertEqual(r.status_code, 410)
         self.assertIn("by-id", r.json()["detail"])
-        self.assertIn("Sunset", r.headers)
         import db
         tok = db.generate_api_token()
         db.insert_api_token(db._hash_token(tok), CHAT, "admin,read,vote", label="x — /gentoken by Olga",
@@ -321,9 +321,7 @@ class TestNumberPathRetirement(_Base):
                             expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1))
         with patch("api.auth._issuer_still_admin", new=AsyncMock(return_value=True)):
             r = self.client.get(f"/api/v1/chats/{CHAT}/rollcalls/1", headers={"Authorization": f"Bearer {tok}"})
-        self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual(r.headers["Deprecation"], "true")
-        self.assertEqual(r.headers["Sunset"], "Mon, 01 Mar 2027 00:00:00 GMT")
+        self.assertEqual(r.status_code, 410, r.text)
 
     def test_partner_spec_has_no_number_paths(self):
         spec = self.client.get("/api/v1/partner/openapi.json").json()

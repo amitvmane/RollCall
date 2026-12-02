@@ -248,6 +248,24 @@ def create_app() -> FastAPI:
     app.include_router(dues_routes.router, prefix=API_PREFIX, tags=["dues"])
     app.include_router(portal.router, prefix=API_PREFIX, tags=["portal"])
 
+    # The number-based rollcall paths were removed on 2026-12-02
+    # (api/rollcall_ref.py). An old client gets a clear 410 naming the
+    # replacement, not a bare 404 it might retry forever. Registered after
+    # every router, and the number must be an int, so /rollcalls/by-id/...
+    # and the list route never match here.
+    @app.api_route(API_PREFIX + "/chats/{chat_id}/rollcalls/{rc_number:int}",
+                   methods=["GET", "POST", "PUT", "PATCH", "DELETE"], include_in_schema=False)
+    @app.api_route(API_PREFIX + "/chats/{chat_id}/rollcalls/{rc_number:int}/{rest:path}",
+                   methods=["GET", "POST", "PUT", "PATCH", "DELETE"], include_in_schema=False)
+    async def number_path_gone(chat_id: str, rc_number: int, rest: str = ""):
+        tail = f"/{rest}" if rest else ""
+        raise _StarletteHTTPException(
+            status_code=410,
+            detail=(f"Rollcalls are named by id: use /api/v1/chats/{chat_id}/rollcalls/by-id/"
+                    f"{{rollcall_id}}{tail} (the `id` of every rollcall response). The number "
+                    "paths were removed on 2026-12-02."),
+        )
+
     # Map proxy-specific exceptions to HTTP status codes
     from exceptions import duplicateProxy, repeatlyName
     from fastapi import status as _status

@@ -106,25 +106,23 @@ class TestStableIds(_Base):
         self.assertEqual(self.end(base).status_code, 200)
         self.assertEqual(self.client.get(base, headers=self.auth).status_code, 404)
 
-    def test_responses_carry_the_id_and_old_paths_say_deprecated(self):
+    def test_responses_carry_the_id_and_old_paths_are_gone(self):
         rc_id = self.start("Game")
         new = self.client.get(f"/api/v1/chats/{CHAT_ID}/rollcalls/by-id/{rc_id}", headers=self.auth)
-        old = self.client.get(f"/api/v1/chats/{CHAT_ID}/rollcalls/1", headers=self.auth)
-        self.assertEqual((new.headers["X-Rollcall-Id"], old.headers["X-Rollcall-Id"]), (str(rc_id), str(rc_id)))
-        self.assertNotIn("Deprecation", new.headers)
-        self.assertEqual(old.headers["Deprecation"], "true")
-        self.assertIn(f"/rollcalls/by-id/{rc_id}", old.headers["Link"])
+        self.assertEqual(new.headers["X-Rollcall-Id"], str(rc_id))
         spec = self.client.app.openapi()["paths"]
-        self.assertTrue(spec["/api/v1/chats/{chat_id}/rollcalls/{rc_number}/votes"]["post"].get("deprecated"))
-        self.assertFalse(spec["/api/v1/chats/{chat_id}/rollcalls/by-id/{rollcall_id}/votes"]["post"].get("deprecated"))
+        self.assertFalse([p for p in spec if "{rc_number}" in p])
+        self.assertIn("/api/v1/chats/{chat_id}/rollcalls/by-id/{rollcall_id}/votes", spec)
 
-    def test_old_number_paths_behave_exactly_as_before(self):
-        self.assertEqual(self.client.get(f"/api/v1/chats/{CHAT_ID}/rollcalls/1", headers=self.auth)
-                         .json()["error"], "rollCallNotStarted")
+    def test_old_number_paths_answer_410_naming_the_new_path(self):
         self.start("Only")
-        self.assertEqual(self.client.get(f"/api/v1/chats/{CHAT_ID}/rollcalls/9", headers=self.auth).status_code, 422)
-        self.assertEqual(self.client.get(f"/api/v1/chats/{CHAT_ID}/rollcalls/0", headers=self.auth).status_code, 422)
-        self.assertEqual(self.vote(f"/api/v1/chats/{CHAT_ID}/rollcalls/1/votes").status_code, 201)
+        for path in (f"/api/v1/chats/{CHAT_ID}/rollcalls/1", f"/api/v1/chats/{CHAT_ID}/rollcalls/9"):
+            r = self.client.get(path, headers=self.auth)
+            self.assertEqual(r.status_code, 410, path)
+            self.assertIn("/rollcalls/by-id/", r.json()["detail"])
+        self.assertEqual(self.vote(f"/api/v1/chats/{CHAT_ID}/rollcalls/1/votes").status_code, 410)
+        self.assertEqual(self.client.get(f"/api/v1/chats/{CHAT_ID}/rollcalls/by-id/0",
+                                         headers=self.auth).status_code, 422)
 
 
 class TestIdsAreScopedToTheChat(_Base):

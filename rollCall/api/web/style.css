@@ -490,6 +490,8 @@ body.tg-mode .comment-input{background:var(--card);color:var(--text);border-colo
 .au-bar{grid-area:bar;height:8px;border-radius:4px;background:var(--border);overflow:hidden}
 .au-bar span{display:block;height:100%;border-radius:4px;background:var(--accent)}
 .au-num{grid-area:num;color:var(--sub);font-size:.76rem}
+.au-owner-row{grid-template-areas:"name bar" "num num" "sub sub"}
+.au-sub{grid-area:sub;color:var(--sub);font-size:.72rem}
 .guest-tag{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;border:1px solid var(--border);color:var(--sub);font-size:.66rem;font-weight:600;line-height:1.5;vertical-align:middle;flex-shrink:0}
 .add-guest{margin-top:10px;padding-top:10px;border-top:1px solid var(--border)}
 .add-guest-open{width:100%;min-height:44px;padding:9px;border-radius:8px;border:1.5px dashed var(--border);background:transparent;color:var(--accent);font-weight:600;font-size:.88rem;cursor:pointer;font-family:var(--font-body)}

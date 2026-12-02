@@ -3120,6 +3120,40 @@ async function _loadHomeGroups(){
   }catch(_){/* recents still render — this is an enrichment, not the list */}
   _homeGroupsLoading=false;
   renderHomeScreen();
+  _loadOwnerUsage();
+}
+
+// App owner only (services/app_usage.can_see): every group's use of the app
+// side by side. Anyone else gets 403 and the section stays hidden.
+async function _loadOwnerUsage(){
+  const box=document.getElementById("home-owner-usage");
+  if(!box||!_idToken)return;
+  try{
+    const res=await fetch("/api/v1/web/owner/app-usage",
+      {headers:{"X-Identity-Token":_idToken},signal:AbortSignal.timeout(8000)});
+    if(!res.ok){box.classList.add("hidden");return;}
+    box.innerHTML=_ownerUsageHtml(await res.json());
+    box.classList.remove("hidden");
+  }catch(_){box.classList.add("hidden");}
+}
+
+function _ownerUsageHtml(d){
+  const n=v=>Number(v||0).toLocaleString();
+  const t=d.total||{};
+  const groups=d.groups||[];
+  const most=Math.max(1,...groups.map(g=>g.opens||0));
+  const surf=g=>(g.surfaces||[]).filter(s=>s.opens).map(s=>`${esc(s.label)} ${n(s.opens)}`).join(" · ");
+  const rows=groups.map(g=>`<div class="au-row au-owner-row">
+      <span class="au-name">${esc(g.name)}</span>
+      <span class="au-bar"><span style="width:${Math.max(4,Math.round(100*(g.opens||0)/most))}%"></span></span>
+      <span class="au-num">${n(g.opens)} opens · ${n(g.signed_in_people)} signed in${g.all_votes?` · ${n(g.web_vote_share)}% web votes`:""}</span>
+      ${surf(g)?`<span class="au-sub">${surf(g)}</span>`:""}
+    </div>`).join("");
+  return `<h2 style="font-size:1.1rem;font-weight:700;margin-bottom:4px">📱 App usage — all groups</h2>
+    <div class="rt-note">🔒 Only you see this, as the app owner. Last ${n(d.days)} days.</div>
+    <div class="vp-summary">${n(d.groups_using)} group${d.groups_using===1?"":"s"} used the app · ${n(t.opens)} opens · 👤 ${n(t.signed_in_people)} unique people signed in${t.guest_visits?` · ${n(t.guest_visits)} visits not signed in`:""}</div>
+    ${t.all_votes?`<div class="vp-summary">🗳 ${n(t.web_votes)} of ${n(t.all_votes)} votes cast on the web (${n(t.web_vote_share)}%)</div>`:""}
+    ${rows?`<div class="au-list">${rows}</div>`:'<div class="vp-summary">No group has opened the app yet.</div>'}`;
 }
 
 // The home screen is the Mini App's landing page: Telegram's menu button

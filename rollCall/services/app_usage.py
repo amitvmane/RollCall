@@ -330,6 +330,20 @@ def all_groups(days: int = WINDOW_DAYS, top: int = 5) -> dict:
     return {"days": days, "groups_using": len(groups), "total": total, "top": groups[:top]}
 
 
+def owner_report(days: int = WINDOW_DAYS) -> dict:
+    """Every group side by side, for the owner's web page — all groups that
+    used the app in the window (not just the top few), each named."""
+    a = all_groups(days, top=10 ** 6)
+    for g in a["top"]:
+        name = ""
+        try:
+            name = (db.get_or_create_chat(g["chat_id"]) or {}).get("group_name") or ""
+        except Exception:
+            logging.exception("app_usage.owner_report name chat=%s", g["chat_id"])
+        g["name"] = name or f"Group {g['chat_id']}"
+    return {"days": a["days"], "groups_using": a["groups_using"], "total": a["total"], "groups": a["top"]}
+
+
 def owner_lines(days: int = WINDOW_DAYS) -> list:
     """Short block for /health."""
     a = all_groups(days)

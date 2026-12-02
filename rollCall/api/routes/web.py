@@ -354,6 +354,21 @@ async def get_web_group_stats(
 
 
 @router.get(
+    "/web/owner/app-usage",
+    summary="App owner only: how every group uses the app outside the chat",
+    include_in_schema=False,
+)
+async def owner_app_usage(id_token: Optional[str] = Depends(identity_from_header)) -> dict:
+    # A global sign-in only (no chat-bound /weblogin token), and only the
+    # app owner (config.ADMINS) — services/app_usage.can_see.
+    from services import app_usage
+    uid = require_identity(id_token)
+    if not app_usage.can_see(uid):
+        raise HTTPException(status_code=403, detail="Only the app owner can see this.")
+    return app_usage.owner_report()
+
+
+@router.get(
     "/web/group/{group_token}",
     response_model=WebGroupResponse,
     summary="Get all active rollcalls for a group via permanent token",

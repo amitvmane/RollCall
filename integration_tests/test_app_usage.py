@@ -169,3 +169,26 @@ class TestMapsLinkDepth(IntegrationBase):
         for _ in range(400):    # deeper than Python's recursion limit allows unbounded
             url = "https://consent.google.com/m?continue=" + quote(url, safe="")
         self.assertEqual(_from_maps_url(url), (None, None))
+
+
+class TestOwnerAllGroups(TestRoutes):
+    """Owner-only web page of every group's usage (2026-12-02)."""
+
+    def test_owner_sees_every_group_others_get_403(self):
+        from api.identity import issue_identity_token
+        from services import app_usage as au
+        au.record_open(CHAT_ID, "miniapp", "u1", "s1")
+        au.record_open(-100777, "browser", "u2", "s2")
+        au.flush()
+        url = "/api/v1/web/owner/app-usage"
+        self.assertEqual(self.client.get(url).status_code, 401)
+        member = {"X-Identity-Token": issue_identity_token(USERS[0]["id"])}
+        self.assertEqual(self.client.get(url, headers=member).status_code, 403)
+        owner = {"X-Identity-Token": issue_identity_token(ADMIN_USER["id"])}
+        r = self.client.get(url, headers=owner)
+        self.assertEqual(r.status_code, 200, r.text)
+        d = r.json()
+        self.assertEqual(d["groups_using"], 2)
+        self.assertEqual({g["chat_id"] for g in d["groups"]}, {CHAT_ID, -100777})
+        self.assertTrue(all(g["name"] for g in d["groups"]))
+        self.assertEqual(d["total"]["opens"], 2)

@@ -1437,13 +1437,14 @@ function renderTeams(rc){
   const card=$("teams-card");
   if(!card)return;
   const t=rc&&rc.teams;
-  if(!IS_GROUP||!t){card.classList.add("hidden");return;}
+  if(!IS_GROUP||!t){_tgSwipes(true);card.classList.add("hidden");return;}
   card.classList.remove("hidden");
   const canEdit=!!_idToken&&!t.locked;
   const formBtn=(label,n)=>`<button class="btn btn-secondary teams-btn" data-on-click="teamsForm" data-args="${rcArgs(n)}">${label}</button>`;
   const sportEmoji={football:"⚽",hockey:"🏑",futsal:"🥅",basketball:"🏀",cricket:"🏏"}[(groupData&&groupData.sport)||""]||"👥";
   let h=`<div class="teams-hdr"><span class="teams-title">${sportEmoji} Teams</span>${t.locked?`<span class="teams-lock">🔒 Locked${t.locked_by==="game"?" · game time":""}</span>`:""}</div>`;
   if(!t.formed){
+    _tgSwipes(true);
     h+=`<p class="teams-sub">No teams yet · ${t.players_in} IN. Players are split at random.</p>`;
     if(_idToken){
       h+=`<div class="teams-actions">${formBtn("Make 2 teams",2)}${formBtn("3 teams",3)}${formBtn("4 teams",4)}</div>`;
@@ -1451,6 +1452,7 @@ function renderTeams(rc){
     card.innerHTML=h;return;
   }
   const lu=t.lineup&&t.lineup.available?t.lineup:null;
+  _tgSwipes(!(lu&&canEdit&&lu.kind==="pitch"));
   if(lu)h+=_lineupHtml(lu,canEdit);
   else h+=`<div class="teams-grid">`+t.teams.map(team=>`<div class="team-col"><div class="team-name">${team.emoji} Team ${esc(team.label)} <span class="team-n">${team.players.length}</span></div>`+
     (team.players.length?team.players.map((p,i)=>`<div class="team-player"><span class="team-pname"><span class="team-pnum">${i+1}.</span> ${esc(p.name)}</span>`+
@@ -1621,6 +1623,19 @@ function _lineupHtml(lu,canEdit){
 }
 
 function _luRedraw(){if(activeRcData)renderTeams(activeRcData);}
+// Inside Telegram, dragging a player down the pitch was read as Telegram's
+// swipe-down-to-minimise; coming back then reloaded the page mid-lineup.
+// Off only while a draggable pitch is on screen (Bot API 7.7+).
+let _tgSwipesOn=true;
+function _tgSwipes(on){
+  if(on===_tgSwipesOn||!tg||!_inTelegramApp())return;
+  try{
+    if(tg.isVersionAtLeast&&!tg.isVersionAtLeast("7.7"))return;
+    if(on)tg.enableVerticalSwipes&&tg.enableVerticalSwipes();
+    else tg.disableVerticalSwipes&&tg.disableVerticalSwipes();
+    _tgSwipesOn=on;
+  }catch(e){}
+}
 function _luPlace(key,team,pos){
   _luSel=null;
   _teamsAction({action:"lineup_place",who_key:key,team_no:Number(team),position:pos||""});
@@ -1962,7 +1977,7 @@ function renderGroup(){
     $("rc-card")?.classList.add("hidden");
     $("no-rollcalls").classList.remove("hidden");
     ["identity-card","vote-card","lists-card","teams-card"].forEach(id=>$(id)?.classList.add("hidden"));
-    activeRcData=null;
+    activeRcData=null;_tgSwipes(true);
     // Nothing is counting down, so the refresh bar is a progress indicator
     // for no progress — and the identity strip asks "who's voting?" about a
     // vote that doesn't exist. The empty state carries the column alone.
@@ -2096,6 +2111,8 @@ function showRefreshLabel(text){
 }
 
 async function silentRefresh(){
+  // Never redraw under someone mid-edit (teams, a typed field) — try again next tick.
+  if(_busyOnPage()){scheduleRefresh();return;}
   showRefreshLabel("• syncing");
   try{
     if(IS_GROUP){
@@ -2643,9 +2660,18 @@ document.addEventListener("visibilitychange",()=>{
 // elsewhere meanwhile. Never mid-interaction — a drag, a player picked to
 // place, or a field being typed in — and not for a glance under 5 seconds.
 let _hiddenAt=0, _returnBusy=false;
+// Someone working on the teams card (a tap, a drag, a menu) holds off every
+// background redraw for a while — the 30s sync re-draws the lists right
+// above the card, and a vote landing mid-edit moved the card under a finger.
+const TEAMS_EDIT_QUIET_MS=90000;
+let _teamsTouchedAt=0;
+["pointerdown","focusin","change"].forEach(ev=>document.addEventListener(ev,e=>{
+  if(e.target&&e.target.closest&&e.target.closest("#teams-card"))_teamsTouchedAt=Date.now();
+},true));
 function _busyOnPage(){
   const a=document.activeElement;
-  return !!(_luDrag||_luSel||(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)));
+  return !!(_luDrag||_luSel||(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))
+    ||(_teamsTouchedAt&&Date.now()-_teamsTouchedAt<TEAMS_EDIT_QUIET_MS));
 }
 async function _refreshOnReturn(){
   if(!IS_GROUP||!groupData||_returnBusy||_busyOnPage())return;

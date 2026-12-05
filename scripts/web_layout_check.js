@@ -1583,6 +1583,50 @@ const WIDTHS = [
     await page.evaluate(() => localStorage.clear());
     console.log(`  lineup: 14 spots inside a ${Math.round(g.w || 0)}px pitch, no overlaps, drag + tap place, 320px`);
     await page.close();
+
+    // The 30s background sync must hold off while someone is working on the
+    // teams — it redrew the lists above the card and moved it under a finger.
+    // The page's 30s timer is shortened to 1s here; nothing else changes.
+    const p2 = await browser.newPage();
+    await p2.setViewport({ width: 320, height: 1000 });
+    await p2.evaluateOnNewDocument(() => {
+      const st = window.setTimeout;
+      window.setTimeout = (fn, ms, ...a) => st(fn, ms === 30000 ? 1000 : ms, ...a);
+    });
+    await p2.setRequestInterception(true);
+    let groupGets = 0;
+    p2.on("request", req => {
+      const u = req.url();
+      if (/\/api\/v1\/web\/group\/testtoken123$/.test(u.split("?")[0])) {
+        groupGets++;
+        return req.respond({ status: 200, contentType: "application/json", body: JSON.stringify(group) });
+      }
+      if (/\/admin-status/.test(u)) return req.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ is_admin: false }) });
+      return u.startsWith(BASE) ? req.continue() : req.respond({ status: 200, contentType: "text/plain", body: "" });
+    });
+    const errs2 = [];
+    p2.on("pageerror", e => errs2.push(String(e.message)));
+    await p2.goto(`${BASE}/web/group/testtoken123`, { waitUntil: "load" });
+    await p2.evaluate(u => {
+      localStorage.clear();
+      localStorage.setItem("rc_verified_tg_user_id", String(u.user_id));
+      localStorage.setItem("rc_verified_tg_name", u.name);
+      localStorage.setItem("rc_identity_token", u.id_token);
+    }, EMAIL_USER);
+    await p2.reload({ waitUntil: "load" });
+    await new Promise(r => setTimeout(r, 2600));
+    const idleGets = groupGets;
+    if (idleGets < 2) failures.push(`teams quiet: the background sync never ran on an idle page (${idleGets} loads)`);
+    const pt = await p2.evaluate(() => { const el = document.querySelector("#teams-card .lu-pitch"); el.scrollIntoView({ block: "center" }); const r = el.getBoundingClientRect();
+      return { x: r.left + 4, y: r.top + 4 }; });
+    await p2.mouse.click(pt.x, pt.y);   // a tap on the teams card, nothing more
+    const before = groupGets;
+    await new Promise(r => setTimeout(r, 3000));
+    if (groupGets !== before) failures.push(`teams quiet: the page re-synced ${groupGets - before}× while the teams were being edited`);
+    if (errs2.length) failures.push(`teams quiet: JS error — ${errs2[0]}`);
+    await p2.evaluate(() => localStorage.clear());
+    console.log(`  teams quiet: background sync runs when idle (${idleGets}), holds off after a tap on the teams card`);
+    await p2.close();
   }
 
   // Lineup, 3 teams (services/lineup.py layout "boards"): a half-pitch per

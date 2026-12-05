@@ -414,6 +414,16 @@ class TestWebTeams(_Base):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertIn("Team A", get_mock_bot().send_message.call_args.args[1])
 
+    async def test_web_change_refreshes_the_sheets_in_telegram(self):
+        # Arranging on the web brings the game's sheets in the chat up to
+        # date (handlers.teams.refresh_sheets edits them in place, no ping).
+        from unittest.mock import AsyncMock
+        rc = await self._game_with(4)
+        with patch("handlers.teams.refresh_sheets", new=AsyncMock()) as refresh:
+            r = self._post(rc.id, {"action": "form", "count": 2}, USERS[0]["id"])
+            self.assertEqual(r.status_code, 200, r.text)
+        refresh.assert_called_once_with(CHAT_ID, rc.id)
+
     async def test_web_swap(self):
         rc = await self._game_with(4)
         v = self._post(rc.id, {"action": "form", "count": 2}, USERS[0]["id"]).json()

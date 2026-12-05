@@ -23,12 +23,19 @@ names at a time, three to a row, so an 8v8 stays readable.
 
 All rules live in services.teams (shared with the web page). Changes are
 made under the chat write lock; anything sent to Telegram happens after it.
+
+Live sheets: every message showing a sheet (the panel switched to Teams,
+/teams, /lineup text or picture) is remembered and EDITED in place when the
+teams change anywhere — the web page, another sheet's buttons, a vote. An
+edit sends no notification, so arranging on the web pings nobody. Published
+posts are a record of what was announced and are never edited.
 """
 import logging
 from types import SimpleNamespace
 
-from telebot.types import InlineKeyboardButton, InlineKeyboardMarkup
+from telebot.types import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
 
+import chat_outbox
 from bot_state import bot, best_effort, reply_error, safe_edit_text, send_long
 from exceptions import incorrectParameter, insufficientPermissions, rollCallNotStarted
 from functions import admin_rights
@@ -36,7 +43,7 @@ from rollcall_manager import manager
 from services import lineup as lineup_svc
 from services import teams as teams_svc
 from services.common import find_rollcall_index
-from utils.text import parse_rc_suffix
+from utils.text import parse_rc_suffix, split_for_telegram
 
 _NAME_LABEL = 14
 _PER_ROW = 3
@@ -194,8 +201,9 @@ async def show_teams(call, cid: int, rc) -> None:
     await bot.answer_callback_query(call.id)
     v = teams_svc.view(rc)
     lv = lineup_svc.view(rc, v)
-    await safe_edit_text(cid, call.message.message_id, _sheet_text(rc, v, lv),
-                         reply_markup=teams_keyboard(rc.id, v, lv, _web_url(cid)))
+    text, markup = _content("sheet", rc, v, lv, _web_url(cid))
+    if await safe_edit_text(cid, call.message.message_id, text, reply_markup=markup):
+        track_sheet(cid, rc.id, call.message.message_id, "sheet", _sig(text, markup))
 
 
 @bot.message_handler(func=lambda m: bool(m.text) and m.text.split()[0].split("@")[0].lower() == "/teams")
@@ -227,7 +235,10 @@ async def teams_cmd(message):
         rc = rollcalls[idx]
         v = teams_svc.view(rc)
         lv = lineup_svc.view(rc, v)
-        await send_long(cid, _sheet_text(rc, v, lv), reply_markup=teams_keyboard(rc.id, v, lv, _web_url(cid)))
+        text, markup = _content("sheet", rc, v, lv, _web_url(cid))
+        sent = await send_long(cid, text, reply_markup=markup)
+        if sent is not None and len(split_for_telegram(text)) == 1:
+            track_sheet(cid, rc.id, sent.message_id, "sheet", _sig(text, markup))
     except Exception as e:
         await reply_error(message, e)
 
@@ -347,7 +358,13 @@ async def teams_callback(call):
             lv = lineup_svc.view(rc, v)
             text, markup = _sheet_text(rc, v, lv), teams_keyboard(rc_id, v, lv, _web_url(cid))
         await best_effort(bot.answer_callback_query(call.id, toast or None), "teams tap", cid)
-        await safe_edit_text(cid, call.message.message_id, text, reply_markup=markup)
+        edited = await safe_edit_text(cid, call.message.message_id, text, reply_markup=markup)
+        if screen:
+            # A swap picker mid-use is left alone; its next tap re-checks the teams.
+            forget_message(cid, call.message.message_id)
+        elif edited:
+            track_sheet(cid, rc_id, call.message.message_id, "sheet", _sig(text, markup))
+        await refresh_sheets(cid, rc_id)     # every other sheet of this game
         if post:
             await post_published(cid, rc, v, post, actor, as_picture=(op == "pubpic"))
     except (incorrectParameter, insufficientPermissions) as e:
@@ -429,16 +446,17 @@ async def lineup_cmd(message):
         if not lv["available"]:
             await bot.send_message(cid, "The lineup needs 2–4 teams — make them with /teams.")
             return
-        url = _web_url(cid)
-        markup = None
-        if url and not lv["locked"]:
-            markup = InlineKeyboardMarkup()
-            markup.add(InlineKeyboardButton("🏟 Arrange on web", url=url))
+        kind = "pic" if as_picture else "text"
+        text, markup = _content(kind, rc, v, lv, _web_url(cid))
         if as_picture:   # showing it, not publishing it — no webhook, no publish stamp
             photo, caption = lineup_svc.picture(rc, lv)
-            await bot.send_photo(cid, photo, caption=lineup_svc.fit_caption(caption), reply_markup=markup)
-            return
-        await send_long(cid, lineup_svc.render_text(rc, lv), reply_markup=markup)
+            sent = await bot.send_photo(cid, photo, caption=lineup_svc.fit_caption(caption), reply_markup=markup)
+        else:
+            sent = await send_long(cid, text, reply_markup=markup)
+            if len(split_for_telegram(text)) > 1:
+                sent = None
+        if sent is not None:
+            track_sheet(cid, rc.id, sent.message_id, kind, _sig(text, markup))
     except Exception as e:
         await reply_error(message, e)
 
@@ -446,9 +464,132 @@ async def lineup_cmd(message):
 async def _back_to_panel(call, cid: int, rc_id: int) -> None:
     from handlers.lifecycle import _build_panel_text, get_status_keyboard
     await bot.answer_callback_query(call.id)
+    forget_message(cid, call.message.message_id)
     idx = find_rollcall_index(cid, rc_id, manager)
     if idx is None:
         return
     rc = manager.get_rollcall(cid, idx)
     await safe_edit_text(cid, call.message.message_id, _build_panel_text(rc, idx + 1),
                          reply_markup=await get_status_keyboard(idx + 1, cid))
+
+
+# ── Live sheets ─────────────────────────────────────────────────────────────
+# (chat, rollcall db id) → {message id: {"kind", "sig"}}. kind: "sheet" (the
+# sheet with its buttons), "text" (/lineup), "pic" (/lineup pic). sig is what
+# the message shows now, so a redraw only edits a message whose content
+# changed — a vote that doesn't move the teams costs no Telegram call.
+# In memory: after a restart, older sheets catch up the next time they're used.
+_SHEETS_PER_GAME = 6
+_live: dict[tuple[int, int], dict[int, dict]] = {}
+
+
+def _content(kind: str, rc, v: dict, lv: dict, url: str):
+    """(text, markup) a message of this kind shows for the teams as they are."""
+    if kind == "sheet":
+        return _sheet_text(rc, v, lv), teams_keyboard(rc.id, v, lv, url)
+    markup = None
+    if url and not lv.get("locked"):
+        markup = InlineKeyboardMarkup()
+        markup.add(InlineKeyboardButton("🏟 Arrange on web", url=url))
+    return lineup_svc.render_text(rc, lv), markup
+
+
+def _sig(text: str, markup) -> str:
+    if markup is None:
+        return text
+    try:
+        return text + "\x00" + markup.to_json()
+    except Exception:
+        return text + "\x00" + repr(getattr(markup, "keyboard", markup))
+
+
+def track_sheet(cid: int, rc_id: int, msg_id, kind: str, sig: str) -> None:
+    """Follow this message. Bookkeeping only — it must never fail the
+    command that just sent the sheet."""
+    try:
+        forget_message(cid, msg_id)          # a message shows one game's sheet at a time
+        entries = _live.setdefault((cid, rc_id), {})
+        entries[msg_id] = {"kind": kind, "sig": sig}
+        while len(entries) > _SHEETS_PER_GAME:   # the oldest scroll out of sight first
+            entries.pop(next(iter(entries)))
+    except Exception:
+        logging.exception("could not follow teams sheet (chat=%s msg=%s)", cid, msg_id)
+
+
+def forget_message(cid: int, msg_id) -> None:
+    """The message no longer shows a sheet (the panel took it back)."""
+    for key in [k for k in _live if k[0] == cid]:
+        entries = _live[key]
+        entries.pop(msg_id, None)
+        if not entries:
+            _live.pop(key, None)
+
+
+def forget_rollcall(cid: int, rc_id) -> None:
+    _live.pop((cid, rc_id), None)
+
+
+_GONE = ("message to edit not found", "message can't be edited", "message_id_invalid",
+         "there is no media in the message", "there is no text in the message")
+
+
+async def _edit_sheet(cid: int, msg_id: int, kind: str, rc, lv: dict, text: str, markup) -> str:
+    """Edit one message in place: 'ok', 'gone' (stop tracking) or 'failed'."""
+    try:
+        if kind == "pic":
+            photo, caption = lineup_svc.picture(rc, lv)
+            await bot.edit_message_media(InputMediaPhoto(photo, caption=lineup_svc.fit_caption(caption)),
+                                         cid, msg_id, reply_markup=markup)
+        else:
+            await bot.edit_message_text(text, cid, msg_id, reply_markup=markup)
+        return "ok"
+    except Exception as e:
+        err = str(e).lower()
+        if "message is not modified" in err:
+            return "ok"
+        if any(g in err for g in _GONE):
+            return "gone"
+        logging.warning("Teams sheet not refreshed (chat=%s msg=%s): %s", cid, msg_id, e)
+        return "failed"
+
+
+async def _redraw_sheets(cid: int, rc_id: int) -> None:
+    key = (cid, rc_id)
+    if not _live.get(key):
+        return
+    idx = find_rollcall_index(cid, rc_id, manager)
+    if idx is None:
+        _live.pop(key, None)             # the game ended; its sheets keep their last state
+        return
+    if not teams_svc.enabled(cid):
+        return
+    rc = manager.get_rollcall(cid, idx)
+    v = teams_svc.view(rc)
+    lv = lineup_svc.view(rc, v)
+    url = _web_url(cid)
+    for msg_id, entry in list(_live.get(key, {}).items()):
+        kind = entry["kind"]
+        if kind != "sheet" and not lv.get("available"):
+            continue                     # no lineup any more — leave the last one as it was
+        text, markup = _content(kind, rc, v, lv, url)
+        sig = _sig(text, markup)
+        if sig == entry["sig"] or len(split_for_telegram(text)) > 1:
+            continue
+        result = await _edit_sheet(cid, msg_id, kind, rc, lv, text, markup)
+        if result == "ok":
+            entry["sig"] = sig
+        elif result == "gone":
+            _live.get(key, {}).pop(msg_id, None)
+
+
+async def refresh_sheets(cid: int, rc_id) -> None:
+    """Bring every sheet of this game on Telegram up to date — edits only,
+    never a new message, never a ping. Call it OUTSIDE the chat lock.
+    Overlapping calls (a run of drags on the web) fold into one more redraw."""
+    if not rc_id or not _live.get((cid, rc_id)):
+        return
+    try:
+        await chat_outbox.coalesce(("sheets", cid, rc_id),
+                                   lambda: _redraw_sheets(cid, rc_id), lambda: _redraw_sheets(cid, rc_id))
+    except Exception:
+        logging.exception("teams sheet refresh failed (chat=%s rc=%s)", cid, rc_id)

@@ -109,6 +109,8 @@ def _close_panel_bookkeeping(cid: int, ended_number: int, result: dict, rc_id):
     can wait out a rate limit, and every vote in the chat would wait with it.
     """
     msg_id = _panel_msg_ids.pop((cid, ended_number), None)
+    from handlers.teams import forget_rollcall
+    forget_rollcall(cid, rc_id)
     if msg_id is None and rc_id:
         try:
             msg_id = (db.get_rollcall(rc_id) or {}).get("panel_msg_id")
@@ -395,6 +397,7 @@ async def _update_panel(cid: int, rc_number: int, rc, force_new: bool = False) -
     rc_id = _rc_db_id(rc)
     if force_new or not rc_id:
         await _render_panel(cid, rc_number, rc, force_new=force_new)
+        await _refresh_team_sheets(cid, rc_id)
         return
 
     async def _draw_current():
@@ -404,6 +407,15 @@ async def _update_panel(cid: int, rc_number: int, rc, force_new: bool = False) -
         await _render_panel(cid, idx + 1, manager.get_rollcall(cid, idx))
 
     await chat_outbox.coalesce(("panel", cid, rc_id), _draw_current, _draw_current)
+    await _refresh_team_sheets(cid, rc_id)
+
+
+async def _refresh_team_sheets(cid: int, rc_id) -> None:
+    """Whatever changed the panel (a vote from any surface) may have changed
+    the teams: bring the game's team sheets on Telegram up to date too. Edits
+    only, and only messages whose content changed (handlers.teams)."""
+    from handlers.teams import refresh_sheets
+    await refresh_sheets(cid, rc_id)
 
 
 async def _render_panel(cid: int, rc_number: int, rc, force_new: bool = False) -> None:
@@ -420,6 +432,8 @@ async def _render_panel(cid: int, rc_number: int, rc, force_new: bool = False) -
     if not force_new:
         existing_msg_id = _panel_msg_ids.get(key)
         if existing_msg_id:
+            from handlers.teams import forget_message
+            forget_message(cid, existing_msg_id)   # the panel takes back a ⚽ Teams view
             try:
                 await bot.edit_message_text(text, cid, existing_msg_id, reply_markup=markup)
                 return

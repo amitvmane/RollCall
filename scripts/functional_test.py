@@ -157,13 +157,16 @@ def _check_length(name, args, kwargs):
             _too_long.append((name, n, text.split("\n", 1)[0][:60]))
 
 
+_sent_ids = __import__("itertools").count(10_000_001)   # never overlaps incoming ids (MSG_COUNTER)
+
+
 def _record(name):
     async def _impl(*args, **kwargs):
         _check_length(name, args, kwargs)
         _outbound.append((name, args, kwargs))
         # Return a minimal Message-like object so callers can use .message_id
         m = MagicMock()
-        m.message_id = 10000 + len(_outbound)
+        m.message_id = next(_sent_ids)       # unique per message, like Telegram's
         m.chat = MagicMock(id=args[0] if args else kwargs.get("chat_id", -1))
         return m
     return _impl
@@ -179,6 +182,7 @@ bot.answer_callback_query = AsyncMock(return_value=None)
 # handlers that produce match-day cards, receipts and CSV exports (the pillow
 # and matplotlib paths) can be exercised offline like everything else.
 bot.send_photo = _record("send_photo")
+bot.edit_message_media = _record("edit_message_media")
 bot.send_document = _record("send_document")
 bot.pin_chat_message = _record("pin_chat_message")
 bot.unpin = _record("unpin")
@@ -1743,6 +1747,121 @@ async def phase_teams():
     record("/teams off hides teams again", ok, d)
 
 
+async def phase_teams_live_sheets():
+    """Team sheets already in the chat follow changes made anywhere — the
+    web page, another sheet, a vote — by EDITING in place: no new message,
+    so nobody is pinged. A swap picker mid-use and published posts are left
+    alone; a sheet stops being followed once the panel takes it back."""
+    print("\n=== Phase: Teams — live sheets on Telegram ===\n")
+    from handlers import teams as ht
+    from services import teams as _teams
+    from services import lineup as _lineup
+
+    await feed("/src Live Sheets", ALICE)
+    for u in (BOB, CAROL, DAVE, EVE):
+        bot_state._rate_limits.clear()
+        await feed("/in", u)
+    await feed("/teams on", ALICE)
+    rc = manager.get_rollcalls(CHAT_ID)[0]
+    key = (CHAT_ID, rc.id)
+    await feed_cb(f"tm:form:{rc.id}:2", BOB)
+    ht._live.pop(key, None)                  # start from just the sheet below
+
+    out = await feed("/teams", CAROL)
+    sheet = list(ht._live.get(key, {}))
+    record("/teams: the posted sheet is followed", len(sheet) == 1, str(ht._live)[:200])
+    sheet = sheet[0] if sheet else None
+
+    def edits_of(out, msg_id, method="edit_message_text"):
+        return [a for n, a, _ in out if n == method and msg_id in a]
+
+    # The web page moves a player: same service call the route makes, then its refresh.
+    v = _teams.view(rc)
+    mover = v["teams"][0]["players"][0]
+    async with manager.get_chat_write_lock(CHAT_ID):
+        _teams.move(rc, mover["key"], 2, "Web user")
+    _outbound.clear()
+    await ht.refresh_sheets(CHAT_ID, rc.id)
+    await _settle()
+    out = list(_outbound)
+    e = edits_of(out, sheet)
+    record("a move on the web edits the sheet in the chat in place",
+           len(e) == 1 and mover["name"] in str(e[0][0]) and not has_call(out, "send_message")
+           and not has_call(out, "send_photo"), str(out)[:300])
+
+    _outbound.clear()
+    await ht.refresh_sheets(CHAT_ID, rc.id)
+    await _settle()
+    record("...and nothing is sent when the teams haven't changed", not _outbound, str(_outbound)[:200])
+
+    bot_state._rate_limits.clear()
+    out = await feed("/in", FRANK)
+    await _settle()
+    out += list(_outbound)
+    e = edits_of(out, sheet)
+    record("a vote that changes the teams updates the sheet too",
+           e and "Frank" in str(e[-1][0]), str(out)[:300])
+
+    # Another sheet's buttons: the tapped one redraws itself, the other follows.
+    out = await feed("/teams", DAVE)
+    second = [m for m in ht._live.get(key, {}) if m != sheet]
+    record("a second /teams sheet is followed as well", len(second) == 1, str(ht._live)[:200])
+    v = _teams.view(rc)
+    p = v["teams"][1]["players"][0]
+    upd = make_callback_update(f"tm:mv:{rc.id}:{_teams.button_token(p['key'])}", BOB[0], BOB[1], BOB[2],
+                               src_msg_id=second[0] if second else None)
+    _outbound.clear()
+    await bot.process_new_updates([upd])
+    await _settle()
+    out = list(_outbound)
+    e = edits_of(out, sheet)
+    record("a move from one sheet's buttons updates the other sheet",
+           bool(e) and p["name"] in str(e[-1][0]) and not has_call(out, "send_message"), str(out)[:300])
+
+    # A swap picker open on a sheet is left alone (its next tap re-checks).
+    before = set(ht._live.get(key, {}))
+    await feed_cb(f"tm:sw:{rc.id}:1", CAROL)     # opened on a message not followed yet
+    record("a swap picker is never followed", set(ht._live.get(key, {})) == before, str(ht._live)[:200])
+    record("both sheets are still followed", {sheet, *second} <= before, str(ht._live)[:200])
+    upd = make_callback_update(f"tm:sw:{rc.id}:1", CAROL[0], CAROL[1], CAROL[2], src_msg_id=sheet)
+    _outbound.clear()
+    await bot.process_new_updates([upd])
+    record("...and a sheet turned into a picker stops being followed", sheet not in ht._live.get(key, {}),
+           str(ht._live)[:200])
+
+    # The panel's ⚽ Teams view follows until 🔙 Back hands it back.
+    panel_view = 4242
+    upd = make_callback_update(f"btn_teams_1_{rc.id}", BOB[0], BOB[1], BOB[2], src_msg_id=panel_view)
+    await bot.process_new_updates([upd])
+    record("⚽ Teams on the panel is followed", panel_view in ht._live.get(key, {}), str(ht._live)[:200])
+    upd = make_callback_update(f"tm:back:{rc.id}", BOB[0], BOB[1], BOB[2], src_msg_id=panel_view)
+    await bot.process_new_updates([upd])
+    record("...and 🔙 Back stops following it", panel_view not in ht._live.get(key, {}), str(ht._live)[:200])
+
+    # Lineup picture: edited as a picture.
+    await feed("/sport football", ALICE)
+    out = await feed("/lineup pic", CAROL)
+    pics = [m for m, e in ht._live.get(key, {}).items() if e["kind"] == "pic"]
+    record("/lineup pic is followed", len(pics) == 1, str(ht._live)[:200])
+    lv = _lineup.view(rc)
+    t0 = lv["teams"][0]
+    filled = [sl for sl in t0["slots"] if sl["key"]]
+    async with manager.get_chat_write_lock(CHAT_ID):
+        _lineup.place(rc, filled[0]["key"], t0["no"], None, "Web user")    # to the subs
+    _outbound.clear()
+    await ht.refresh_sheets(CHAT_ID, rc.id)
+    await _settle()
+    out = list(_outbound)
+    record("a lineup change on the web swaps the picture in place (no new photo)",
+           pics and edits_of(out, pics[0], "edit_message_media") and not has_call(out, "send_photo")
+           and not has_call(out, "send_message") and not _errors, error_msgs()[:2] or str(out)[:300])
+
+    await feed("/sport game", ALICE)
+    await feed("/erc", ALICE)
+    record("ending the game stops following its sheets", key not in ht._live, str(ht._live)[:200])
+    await feed("/teams off", ALICE)
+
+
 async def phase_close_races():
     """Regressions from the 2026-10-30 review of the burst changes.
 
@@ -3033,6 +3152,7 @@ async def run_all():
     await phase_stats_season()
     await phase_insights()
     await phase_teams()
+    await phase_teams_live_sheets()
     await phase_buzz_mute()
     await phase_web_only_group()
 

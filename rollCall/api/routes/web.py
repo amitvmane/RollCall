@@ -2074,6 +2074,14 @@ async def web_rollcall_teams(
         else:
             await post_published(chat_id, rc, v, post, actor,
                                  as_picture=(body.post_as == "picture"), via=" (via web)")
+    from identity_space import is_local_chat
+    if not is_local_chat(chat_id):
+        # Bring the game's sheets in Telegram up to date — edited in place,
+        # no new message, no ping. In the background: a paced edit must not
+        # hold up the page.
+        from handlers.teams import refresh_sheets
+        from utils.tasks import spawn
+        spawn(refresh_sheets(chat_id, rollcall_id))
     v.pop("moved", None)
     return WebTeamsResponse(**with_lineup(rc, v), message=message)
 

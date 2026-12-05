@@ -75,6 +75,11 @@ made (`autofill_new_teams`) or when the sport is set. `pitch_xy` and app.js
 a Pillow picture (`publish_content`, outside the lock) and emits the
 `lineup.published` webhook; partners read `GET …/by-id/{id}/lineup` (by id
 only — new routes never get a number path).
+Sheets already in the chat (panel's ⚽ Teams view, `/teams`, `/lineup [pic]`)
+are followed in `handlers/teams._live` and EDITED in place by `refresh_sheets`
+after any change — web route, a sheet's buttons, `_update_panel` (votes) —
+never re-sent, so nobody is pinged. Published posts and open swap pickers are
+never edited. Call it outside the chat lock.
 
 ## Partner webhooks
 

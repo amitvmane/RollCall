@@ -75,7 +75,7 @@ BACKUP_DIR  := $(DATA_DIR)/backups
 # it complains.
 BACKUP_MAX_AGE_HOURS ?= 48
 
-.PHONY: help up down start stop restart build rebuild logs logs-cf status url notify token group-token chats \
+.PHONY: help up down start stop restart build rebuild logs logs-cf status version url notify token group-token chats \
         backup-now backup-check backup-list backup-remote backup-remote-logs backup-remote-ls \
         migrate-data check-data-dir restore backup-remote-get backup-remote-latest restore-remote \
         up-postgres db-shell db-counts backup-remote-prune backup-remote-size \
@@ -96,6 +96,7 @@ help: ## Show this help
 	@printf "  \033[36m%-20s\033[0m %s\n" "make logs"    "Tail bot logs (Ctrl+C to stop)"
 	@printf "  \033[36m%-20s\033[0m %s\n" "make logs-cf" "Tail Cloudflare tunnel logs (blobsystems-cloudflared container)"
 	@printf "  \033[36m%-20s\033[0m %s\n" "make status"  "Container status + external service reachability"
+	@printf "  \033[36m%-20s\033[0m %s\n" "make version" "What is running vs. this checkout (version, commit, build time)"
 	@printf "  \033[36m%-20s\033[0m %s\n" "make url"     "Public URL and all group voting links"
 	@printf "  \033[36m%-20s\033[0m %s\n" "make notify"  "Send all voting links to Telegram admin"
 	@printf "  \033[36m%-20s\033[0m %s\n" "make chats"   "List all known groups with their chat IDs"
@@ -360,6 +361,37 @@ status: ## Show container status + external service reachability
 	  echo "✅  last successful copy $$(cat $(DATA_DIR)/sync-state/last-success) → $(call _env,RCLONE_REMOTE)"; \
 	fi
 	@echo ""
+
+# What is actually running, next to what this checkout would build. The bot's
+# own image carries its commit and build time (.build_info.json, see
+# version_info.py), so this answers "did make build pick up the pull?" without
+# reading logs. Exit 1 when the running commit differs from HEAD — scriptable
+# after a deploy, like backup-check.
+version: ## What is running vs. this checkout (version, commit, build time)
+	@HEAD_SHA=$$(git rev-parse --short HEAD 2>/dev/null || echo unknown); \
+	DIRTY=$$(git status --porcelain 2>/dev/null | grep -q . && echo " (uncommitted changes)"); \
+	REPO_VER=$$(python3 -c "import sys; sys.path.insert(0, 'rollCall'); import version_info as v; print(v.deployed_app_version())" 2>/dev/null || echo unknown); \
+	echo ""; \
+	echo "=== This checkout ==="; \
+	echo "  version:  $$REPO_VER"; \
+	echo "  commit:   $$HEAD_SHA$$DIRTY"; \
+	echo ""; \
+	echo "=== Running ($(BOT)) ==="; \
+	RUN=$$(docker exec $(BOT) python -c "import version_info as v; i = v.collect(); print(i['app_version'] + '|' + i['commit'] + '|' + i['built_at'] + '|' + i['python'])" 2>/dev/null); \
+	if [ -z "$$RUN" ]; then \
+	  echo "  ❌  not running (make up)"; echo ""; exit 1; \
+	fi; \
+	RUN_VER=$$(echo "$$RUN" | cut -d'|' -f1); RUN_SHA=$$(echo "$$RUN" | cut -d'|' -f2); \
+	echo "  version:  $$RUN_VER"; \
+	echo "  commit:   $$RUN_SHA"; \
+	echo "  built:    $$(echo "$$RUN" | cut -d'|' -f3)"; \
+	echo "  python:   $$(echo "$$RUN" | cut -d'|' -f4)"; \
+	echo ""; \
+	if [ "$$RUN_SHA" = "$$HEAD_SHA" ]; then \
+	  echo "  ✅  running = checkout"; echo ""; \
+	else \
+	  echo "  ⚠️   running $$RUN_SHA, checkout is $$HEAD_SHA — run: make build"; echo ""; exit 1; \
+	fi
 
 db-shell: ## Open a SQL shell on whichever database this deployment uses
 	@if [ -n "$(IS_POSTGRES)" ]; then \

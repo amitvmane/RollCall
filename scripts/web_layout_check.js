@@ -1619,6 +1619,19 @@ const WIDTHS = [
     if (idleGets < 2) failures.push(`teams quiet: the background sync never ran on an idle page (${idleGets} loads)`);
     const pt = await p2.evaluate(() => { const el = document.querySelector("#teams-card .lu-pitch"); el.scrollIntoView({ block: "center" }); const r = el.getBoundingClientRect();
       return { x: r.left + 4, y: r.top + 4 }; });
+    // A finger scrolling past the card (pointerdown, no click) must not pause it,
+    // nor an empty text field left focused.
+    await p2.evaluate(p => {
+      const el = document.elementFromPoint(p.x, p.y);
+      el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      el.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true }));
+      const f = document.createElement("input"); f.type = "text"; f.id = "quiet-probe";
+      document.body.appendChild(f); f.focus();
+    }, pt);
+    const scrollFrom = groupGets;
+    await new Promise(r => setTimeout(r, 2600));
+    if (groupGets - scrollFrom < 1) failures.push("teams quiet: a scroll over the card or an empty focused field paused the sync");
+    await p2.evaluate(() => { const f = document.getElementById("quiet-probe"); f.blur(); f.remove(); });
     await p2.mouse.click(pt.x, pt.y);   // a tap on the teams card, nothing more
     const before = groupGets;
     await new Promise(r => setTimeout(r, 3000));

@@ -414,6 +414,7 @@ async def sport_cmd(message):
         await bot.send_message(cid, lineup_svc.activity_note(res["activity"]))
         if res["teams_changed"]:
             await _redraw_open_panels(cid)      # show or hide the ⚽ Teams button
+        await refresh_all_sheets(cid)           # a pitch, roles or plain lists now
     except Exception as e:
         await reply_error(message, e)
 
@@ -479,7 +480,13 @@ async def _back_to_panel(call, cid: int, rc_id: int) -> None:
 # the message shows now, so a redraw only edits a message whose content
 # changed — a vote that doesn't move the teams costs no Telegram call.
 # In memory: after a restart, older sheets catch up the next time they're used.
-_SHEETS_PER_GAME = 6
+# At most this many followed per game: every change edits each of them, and
+# a group's edits share Telegram's per-chat limit with its votes' panel
+# redraws — a long arranging session on the web must not slow those down.
+_SHEETS_PER_GAME = 3
+# A /lineup pic is a re-uploaded picture, so it is redrawn once a burst of
+# changes has settled, not on every drag.
+PIC_SETTLE = 4.0
 _live: dict[tuple[int, int], dict[int, dict]] = {}
 
 
@@ -553,7 +560,8 @@ async def _edit_sheet(cid: int, msg_id: int, kind: str, rc, lv: dict, text: str,
         return "failed"
 
 
-async def _redraw_sheets(cid: int, rc_id: int) -> None:
+async def _redraw_sheets(cid: int, rc_id: int, pics: bool = False) -> None:
+    """Redraw the followed text sheets — or, with pics, only the pictures."""
     key = (cid, rc_id)
     if not _live.get(key):
         return
@@ -569,6 +577,8 @@ async def _redraw_sheets(cid: int, rc_id: int) -> None:
     url = _web_url(cid)
     for msg_id, entry in list(_live.get(key, {}).items()):
         kind = entry["kind"]
+        if (kind == "pic") != pics:
+            continue
         if kind != "sheet" and not lv.get("available"):
             continue                     # no lineup any more — leave the last one as it was
         text, markup = _content(kind, rc, v, lv, url)
@@ -586,10 +596,29 @@ async def refresh_sheets(cid: int, rc_id) -> None:
     """Bring every sheet of this game on Telegram up to date — edits only,
     never a new message, never a ping. Call it OUTSIDE the chat lock.
     Overlapping calls (a run of drags on the web) fold into one more redraw."""
-    if not rc_id or not _live.get((cid, rc_id)):
+    entries = _live.get((cid, rc_id)) if rc_id else None
+    if not entries:
         return
+    kinds = {e["kind"] for e in entries.values()}
     try:
-        await chat_outbox.coalesce(("sheets", cid, rc_id),
-                                   lambda: _redraw_sheets(cid, rc_id), lambda: _redraw_sheets(cid, rc_id))
+        if kinds - {"pic"}:
+            await chat_outbox.coalesce(("sheets", cid, rc_id),
+                                       lambda: _redraw_sheets(cid, rc_id), lambda: _redraw_sheets(cid, rc_id))
+        if "pic" in kinds:
+            chat_outbox.debounce(("sheetpics", cid, rc_id), lambda: _redraw_pics(cid, rc_id), PIC_SETTLE)
     except Exception:
         logging.exception("teams sheet refresh failed (chat=%s rc=%s)", cid, rc_id)
+
+
+async def _redraw_pics(cid: int, rc_id: int) -> None:
+    try:
+        await _redraw_sheets(cid, rc_id, pics=True)
+    except Exception:
+        logging.exception("lineup picture refresh failed (chat=%s rc=%s)", cid, rc_id)
+
+
+async def refresh_all_sheets(cid: int) -> None:
+    """Every open game's sheets — after a change to what the group plays
+    (/sport, web settings), which redraws every sheet at once."""
+    for rc in list(manager.get_rollcalls(cid)):
+        await refresh_sheets(cid, getattr(rc, "id", None))

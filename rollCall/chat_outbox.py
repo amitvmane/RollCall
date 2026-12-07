@@ -322,6 +322,33 @@ async def _trail(key, state, trailing) -> None:
         _inflight.pop(key, None)
 
 
+_debounced: set = set()
+
+
+def debounce(key, fn, delay: float) -> None:
+    """Run ``fn()`` once, ``delay`` seconds after the first call for ``key``;
+    calls for the same key until then fold into that one run. ``fn`` is a
+    zero-arg async callable that must read the CURRENT state. For redraws
+    too costly to repeat on every change (a re-uploaded picture): a burst
+    of changes costs one. A call after the run has started schedules
+    another, so the last change is never missed. ``drain()`` waits for it."""
+    if key in _debounced:
+        return
+    _debounced.add(key)
+
+    async def _run():
+        try:
+            await _sleep(delay)
+        finally:
+            _debounced.discard(key)
+        await fn()
+
+    task = asyncio.create_task(_run())
+    task.add_done_callback(_log_task_exc)
+    _trailing_tasks.add(task)
+    task.add_done_callback(_trailing_tasks.discard)
+
+
 def _log_task_exc(task) -> None:
     """Surface a trailing redraw's crash in the logs (no dependency on
     bot_state, which imports this module)."""

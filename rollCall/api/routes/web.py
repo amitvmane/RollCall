@@ -528,6 +528,7 @@ async def update_group_settings(
                       + (" — each player in the teams gets a role (WK, BAT, AR, BOWL)"
                          if lineup_svc.kind(new_sport) == "roles" else "")
                       if new_sport else "Sport off — teams are plain lists") + f" (by {actor_name}, via web)")
+        _refresh_all_sheets_later(chat_id)
 
     if body.activity is not None:
         actor_name = await _actor_display_name(chat_id, actor_user_id)
@@ -542,6 +543,7 @@ async def update_group_settings(
         if res["teams_changed"]:      # show or hide the ⚽ Teams button on open panels
             for number in range(1, len(_mgr.get_rollcalls(chat_id)) + 1):
                 await _mirror_panel_to_telegram(chat_id, number)
+        _refresh_all_sheets_later(chat_id)
 
     if body.teams_enabled is not None:
         actor_name = await _actor_display_name(chat_id, actor_user_id)
@@ -570,6 +572,17 @@ async def update_group_settings(
             ghost_tracking_enabled=body.ghost_tracking_enabled,
             absent_limit=body.absent_limit,
         )
+
+
+def _refresh_all_sheets_later(chat_id: int) -> None:
+    """What the group plays changed: team sheets already in the chat redraw
+    (edited in place) — in the background, so paced edits don't hold the page."""
+    from identity_space import is_local_chat
+    if is_local_chat(chat_id):
+        return
+    from handlers.teams import refresh_all_sheets
+    from utils.tasks import spawn
+    spawn(refresh_all_sheets(chat_id))
 
 
 @router.post(

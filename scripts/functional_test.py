@@ -1838,8 +1838,16 @@ async def phase_teams_live_sheets():
     await bot.process_new_updates([upd])
     record("...and 🔙 Back stops following it", panel_view not in ht._live.get(key, {}), str(ht._live)[:200])
 
+    # Changing what the group plays redraws the sheets already in the chat.
+    _outbound.clear()
+    out = await feed("/sport football", ALICE)
+    await _settle()
+    out += list(_outbound)
+    e = edits_of(out, second[0]) if second else []
+    record("/sport redraws a team sheet already in the chat (as a pitch, in place)",
+           bool(e) and "a-side" in str(e[-1][0]) and not has_call(out, "send_photo"), str(out)[:300])
+
     # Lineup picture: edited as a picture.
-    await feed("/sport football", ALICE)
     out = await feed("/lineup pic", CAROL)
     pics = [m for m, e in ht._live.get(key, {}).items() if e["kind"] == "pic"]
     record("/lineup pic is followed", len(pics) == 1, str(ht._live)[:200])
@@ -1855,6 +1863,30 @@ async def phase_teams_live_sheets():
     record("a lineup change on the web swaps the picture in place (no new photo)",
            pics and edits_of(out, pics[0], "edit_message_media") and not has_call(out, "send_photo")
            and not has_call(out, "send_message") and not _errors, error_msgs()[:2] or str(out)[:300])
+
+    # A run of changes re-uploads the picture once, after it settles.
+    _outbound.clear()
+    for _ in range(3):
+        lv = _lineup.view(rc)
+        t0 = lv["teams"][0]
+        filled = [sl for sl in t0["slots"] if sl["key"]]
+        async with manager.get_chat_write_lock(CHAT_ID):
+            if filled:                    # a placed player to the subs: a real change
+                _lineup.place(rc, filled[0]["key"], t0["no"], None, "Web user")
+            else:                         # none left: fill the spots back up
+                _lineup.fill(rc, "Web user")
+        await ht.refresh_sheets(CHAT_ID, rc.id)
+    record("...a picture is not re-uploaded on every change in a burst",
+           not edits_of(list(_outbound), pics[0], "edit_message_media") if pics else False, str(_outbound)[:300])
+    await _settle()
+    record("...but once, after the burst settles",
+           len(edits_of(list(_outbound), pics[0], "edit_message_media")) == 1 if pics else False,
+           str(_outbound)[:300])
+
+    for m in (9001, 9002, 9003, 9004):
+        ht.track_sheet(CHAT_ID, rc.id, m, "sheet", "x")
+    record("at most 3 sheets per game are followed (the newest)",
+           list(ht._live.get(key, {})) == [9002, 9003, 9004], str(ht._live)[:200])
 
     await feed("/sport game", ALICE)
     await feed("/erc", ALICE)

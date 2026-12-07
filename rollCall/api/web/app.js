@@ -1716,6 +1716,7 @@ document.addEventListener("pointerup",e=>_luEndDrag(e,true));
 document.addEventListener("pointercancel",e=>_luEndDrag(e,false));
 
 async function _teamsAction(body){
+  _teamsTouchedAt=Date.now();
   if(!_idToken){toast("Sign in first (top right) — with Telegram or email.",3000);return;}
   const rc=activeRcData;
   if(!rc)return;
@@ -2660,17 +2661,29 @@ document.addEventListener("visibilitychange",()=>{
 // elsewhere meanwhile. Never mid-interaction — a drag, a player picked to
 // place, or a field being typed in — and not for a glance under 5 seconds.
 let _hiddenAt=0, _returnBusy=false;
-// Someone working on the teams card (a tap, a drag, a menu) holds off every
-// background redraw for a while — the 30s sync re-draws the lists right
+// Someone working on the teams card (a tap, a menu, a change sent) holds off
+// every background redraw for a while — the 30s sync re-draws the lists right
 // above the card, and a vote landing mid-edit moved the card under a finger.
+// A tap is a "click": a finger scrolling past the card fires pointerdown but
+// no click, and must not pause the sync. Drags are covered by _luDrag and by
+// _teamsAction, which every change goes through.
 const TEAMS_EDIT_QUIET_MS=90000;
 let _teamsTouchedAt=0;
-["pointerdown","focusin","change"].forEach(ev=>document.addEventListener(ev,e=>{
+["click","focusin","change"].forEach(ev=>document.addEventListener(ev,e=>{
   if(e.target&&e.target.closest&&e.target.closest("#teams-card"))_teamsTouchedAt=Date.now();
 },true));
+// A field counts as "being typed in" only if a redraw could lose something:
+// a menu, or a text field with text in it. An empty field left focused on a
+// desktop used to stop the sync for as long as the tab stayed open.
+function _fieldBusy(a){
+  if(!a)return false;
+  if(a.tagName==="SELECT")return true;
+  if(a.tagName==="TEXTAREA")return !!a.value;
+  if(a.tagName!=="INPUT")return false;
+  return /^(text|search|email|number|tel|url|password|)$/.test(a.type||"")&&!!a.value;
+}
 function _busyOnPage(){
-  const a=document.activeElement;
-  return !!(_luDrag||_luSel||(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))
+  return !!(_luDrag||_luSel||_fieldBusy(document.activeElement)
     ||(_teamsTouchedAt&&Date.now()-_teamsTouchedAt<TEAMS_EDIT_QUIET_MS));
 }
 async function _refreshOnReturn(){

@@ -1888,6 +1888,23 @@ async def phase_teams_live_sheets():
            len(edits_of(list(_outbound), pics[0], "edit_message_media")) == 1 if pics else False,
            str(_outbound)[:300])
 
+    # A vote panel showing ⚽ Teams is never the one dropped, and never
+    # stripped: that would take away its vote buttons and 🔙 Back.
+    from bot_state import _panel_msg_ids
+    panel = _panel_msg_ids.get((CHAT_ID, 1))
+    upd = make_callback_update(f"btn_teams_1_{rc.id}", BOB[0], BOB[1], BOB[2], src_msg_id=panel)
+    await bot.process_new_updates([upd])
+    _outbound.clear()
+    for m in (9101, 9102, 9103):
+        ht.track_sheet(CHAT_ID, rc.id, m, "sheet", "Old sheet text")
+    await _settle()
+    record("a panel showing ⚽ Teams outlasts newer sheets and keeps its buttons",
+           bool(panel) and panel in ht._live.get(key, {})
+           and not [a for n, a, _ in _outbound if panel in a],
+           f"panel={panel} live={list(ht._live.get(key, {}))} {str(_outbound)[:200]}")
+    upd = make_callback_update(f"tm:back:{rc.id}", BOB[0], BOB[1], BOB[2], src_msg_id=panel)
+    await bot.process_new_updates([upd])
+
     _outbound.clear()
     for m in (9001, 9002, 9003, 9004):
         ht.track_sheet(CHAT_ID, rc.id, m, "sheet", "Old sheet text")

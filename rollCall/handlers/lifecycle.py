@@ -413,9 +413,13 @@ async def _update_panel(cid: int, rc_number: int, rc, force_new: bool = False) -
 async def _refresh_team_sheets(cid: int, rc_id) -> None:
     """Whatever changed the panel (a vote from any surface) may have changed
     the teams: bring the game's team sheets on Telegram up to date too. Edits
-    only, and only messages whose content changed (handlers.teams)."""
-    from handlers.teams import refresh_sheets
-    await refresh_sheets(cid, rc_id)
+    only, and only messages whose content changed (handlers.teams). In the
+    background: a vote's reply (Telegram or web) must not wait on paced
+    sheet edits."""
+    from handlers.teams import _live, refresh_sheets
+    if rc_id and _live.get((cid, rc_id)):
+        from utils.tasks import spawn
+        spawn(refresh_sheets(cid, rc_id))
 
 
 async def _render_panel(cid: int, rc_number: int, rc, force_new: bool = False) -> None:

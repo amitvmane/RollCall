@@ -521,7 +521,8 @@ def track_sheet(cid: int, rc_id: int, msg_id, kind: str, sig: str) -> None:
         entries = _live.setdefault((cid, rc_id), {})
         entries[msg_id] = {"kind": kind, "sig": sig}
         while len(entries) > _SHEETS_PER_GAME:   # the oldest scroll out of sight first
-            old_id = next(iter(entries))
+            panels = _panel_ids(cid)                # a panel's ⚽ Teams view is the last to go
+            old_id = next((m for m in entries if m not in panels), next(iter(entries)))
             spawn(_retire(cid, old_id, entries.pop(old_id), _NOTE_OLDER))
     except Exception:
         logging.exception("could not follow teams sheet (chat=%s msg=%s)", cid, msg_id)
@@ -544,10 +545,25 @@ _NOTE_OLDER = "(An older copy — it no longer updates. The newest one below doe
 _NOTE_OFF = "(Teams are off — this no longer updates.)"
 
 
+def _panel_ids(cid: int) -> set:
+    """Message ids of this chat's vote panels (one may be showing ⚽ Teams)."""
+    from bot_state import _panel_msg_ids
+    ids = {m for (c, _n), m in list(_panel_msg_ids.items()) if c == cid}
+    try:                      # after a restart the rollcall's record still has it
+        ids |= {rc.panel_msg_id for rc in manager.get_rollcalls(cid) if getattr(rc, "panel_msg_id", None)}
+    except Exception:
+        pass
+    return ids
+
+
 async def _retire(cid: int, msg_id, entry: dict, note: str) -> None:
     """A sheet that is no longer followed must not look live: drop its
     buttons (they'd act on teams it no longer shows) and, on a text one, say
-    why. Best effort — the message may be gone. Never under the chat lock."""
+    why. Best effort — the message may be gone. Never under the chat lock.
+    Never a vote panel showing ⚽ Teams: stripping it would take away the
+    vote buttons and 🔙 Back — the panel's own next redraw takes it back."""
+    if msg_id in _panel_ids(cid):
+        return
     try:
         text = entry["sig"].split("\x00", 1)[0]
         if entry["kind"] != "pic" and len(split_for_telegram(text + "\n\n" + note)) == 1:

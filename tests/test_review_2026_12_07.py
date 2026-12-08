@@ -59,6 +59,7 @@ class TestVoteLogPruneDaily(unittest.TestCase):
     def test_runs_once_a_day_at_any_minute(self):
         import periodic_jobs
         periodic_jobs._vote_log_pruned_on = None
+        periodic_jobs._vote_log_retry_at = 1.0       # past the boot delay
         with patch("db.prune_vote_log") as prune:
             periodic_jobs._prune_vote_log_daily()     # whatever minute this is
             periodic_jobs._prune_vote_log_daily()

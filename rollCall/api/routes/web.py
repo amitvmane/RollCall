@@ -557,6 +557,7 @@ async def update_group_settings(
         from rollcall_manager import manager as _mgr
         for number in range(1, len(_mgr.get_rollcalls(chat_id)) + 1):
             await _mirror_panel_to_telegram(chat_id, number)
+        _refresh_all_sheets_later(chat_id)   # off: sheets in the chat lose their buttons
 
     # These three mirror what the admin console's bearer-token-gated PATCH
     # already does via the same settings_svc.update_group_settings — no

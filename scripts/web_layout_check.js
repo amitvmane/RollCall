@@ -1632,6 +1632,28 @@ const WIDTHS = [
     await new Promise(r => setTimeout(r, 2600));
     if (groupGets - scrollFrom < 1) failures.push("teams quiet: a scroll over the card or an empty focused field paused the sync");
     await p2.evaluate(() => { const f = document.getElementById("quiet-probe"); f.blur(); f.remove(); });
+    // A menu left focused after its pick (a desktop mouse leaves focus on it)
+    // must not stop the sync for as long as the tab is open.
+    await p2.evaluate(() => {
+      const sel = document.createElement("select"); sel.id = "quiet-sel";
+      sel.innerHTML = "<option>a</option><option>b</option>";
+      document.body.appendChild(sel); sel.focus();
+    });
+    const selFrom = groupGets;
+    await new Promise(r => setTimeout(r, 2600));
+    if (groupGets - selFrom < 1) failures.push("teams quiet: a menu left focused paused the sync");
+    await p2.evaluate(() => { const f = document.getElementById("quiet-sel"); f.blur(); f.remove(); });
+    // Someone clearing a field to retype it: empty, but being typed in — hold off.
+    await p2.evaluate(() => {
+      const f = document.createElement("input"); f.type = "text"; f.id = "quiet-typing";
+      document.body.appendChild(f); f.focus();
+      f.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", bubbles: true }));
+      f.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const typeFrom = groupGets;
+    await new Promise(r => setTimeout(r, 2600));
+    if (groupGets !== typeFrom) failures.push(`teams quiet: the page re-synced ${groupGets - typeFrom}× under a field being retyped (empty)`);
+    await p2.evaluate(() => { const f = document.getElementById("quiet-typing"); f.blur(); f.remove(); });
     await p2.mouse.click(pt.x, pt.y);   // a tap on the teams card, nothing more
     const before = groupGets;
     await new Promise(r => setTimeout(r, 3000));

@@ -1716,10 +1716,10 @@ document.addEventListener("pointerup",e=>_luEndDrag(e,true));
 document.addEventListener("pointercancel",e=>_luEndDrag(e,false));
 
 async function _teamsAction(body){
-  _teamsTouchedAt=Date.now();
   if(!_idToken){toast("Sign in first (top right) — with Telegram or email.",3000);return;}
   const rc=activeRcData;
   if(!rc)return;
+  _teamsTouchedAt=Date.now();   // only a change actually sent pauses the sync
   try{
     const res=await fetch(`/api/v1/web/group/${URL_TOKEN}/rollcalls/${encodeURIComponent(rc.rollcall_id)}/teams`,{
       method:"POST",headers:{"Content-Type":"application/json","X-Identity-Token":_idToken},
@@ -2670,17 +2670,27 @@ let _hiddenAt=0, _returnBusy=false;
 const TEAMS_EDIT_QUIET_MS=90000;
 let _teamsTouchedAt=0;
 ["click","focusin","change"].forEach(ev=>document.addEventListener(ev,e=>{
-  if(e.target&&e.target.closest&&e.target.closest("#teams-card"))_teamsTouchedAt=Date.now();
+  // Signed out, nothing on the card can change — a tap there pauses nothing.
+  if(_idToken&&e.target&&e.target.closest&&e.target.closest("#teams-card"))_teamsTouchedAt=Date.now();
 },true));
-// A field counts as "being typed in" only if a redraw could lose something:
-// a menu, or a text field with text in it. An empty field left focused on a
-// desktop used to stop the sync for as long as the tab stayed open.
+// A field counts as "being typed in" while a redraw could lose something:
+// text in it (or a half-typed number/date the browser reads as ""), or a key,
+// tap or change on it in the last few seconds — clearing a field to retype it
+// leaves it empty mid-edit. A menu left focused after a pick, or an empty
+// field left focused on a desktop, must not stop the sync for good.
+const FIELD_QUIET_MS=15000;
+let _fieldTouchedAt=0;
+["keydown","input","pointerdown","change"].forEach(ev=>document.addEventListener(ev,e=>{
+  const t=e.target;
+  if(t&&/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName||""))_fieldTouchedAt=Date.now();
+},true));
 function _fieldBusy(a){
-  if(!a)return false;
-  if(a.tagName==="SELECT")return true;
+  if(!a||!/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName||""))return false;
+  if(_fieldTouchedAt&&Date.now()-_fieldTouchedAt<FIELD_QUIET_MS)return true;
+  if(a.tagName==="SELECT")return false;
   if(a.tagName==="TEXTAREA")return !!a.value;
-  if(a.tagName!=="INPUT")return false;
-  return /^(text|search|email|number|tel|url|password|)$/.test(a.type||"")&&!!a.value;
+  if(!/^(text|search|email|number|tel|url|password|date|time|datetime-local|month|week|)$/.test(a.type||""))return false;
+  return !!a.value||!!(a.validity&&a.validity.badInput);
 }
 function _busyOnPage(){
   return !!(_luDrag||_luSel||_fieldBusy(document.activeElement)

@@ -322,7 +322,7 @@ async def _trail(key, state, trailing) -> None:
         _inflight.pop(key, None)
 
 
-_debounced: set = set()
+_debounced: dict = {}   # key → "changed again since this run read the state"
 
 
 def debounce(key, fn, delay: float) -> None:
@@ -330,18 +330,29 @@ def debounce(key, fn, delay: float) -> None:
     calls for the same key until then fold into that one run. ``fn`` is a
     zero-arg async callable that must read the CURRENT state. For redraws
     too costly to repeat on every change (a re-uploaded picture): a burst
-    of changes costs one. A call after the run has started schedules
-    another, so the last change is never missed. ``drain()`` waits for it."""
+    of changes costs one. The key stays held until ``fn`` has finished, so
+    two runs never overlap (an older one finishing last would leave stale
+    content); a call while it runs marks it dirty and it runs once more
+    after another ``delay`` — the last change is never missed.
+    ``drain()`` waits for it."""
     if key in _debounced:
+        _debounced[key] = True
         return
-    _debounced.add(key)
+    _debounced[key] = False
 
     async def _run():
         try:
-            await _sleep(delay)
+            while True:
+                await _sleep(delay)
+                _debounced[key] = False          # what fn reads now covers every call so far
+                try:
+                    await fn()
+                except Exception:
+                    logging.exception("debounced redraw failed (%s)", key)
+                if not _debounced.get(key):
+                    return
         finally:
-            _debounced.discard(key)
-        await fn()
+            _debounced.pop(key, None)
 
     task = asyncio.create_task(_run())
     task.add_done_callback(_log_task_exc)

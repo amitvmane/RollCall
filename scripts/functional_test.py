@@ -993,7 +993,12 @@ def _panel_order_ok(text, names):
 
 async def _settle(clock=None):
     import chat_outbox
-    await chat_outbox.drain()
+    from utils import tasks as _bg
+    for _ in range(3):                     # background work (utils.tasks.spawn) and what it queued
+        pending = [t for t in _bg._tasks if not t.done()]
+        if pending:
+            await asyncio.wait(pending, timeout=30)
+        await chat_outbox.drain()
     for _ in range(5):                     # DM/push tasks spawned by promotions
         await asyncio.sleep(0)
     if clock is not None:
@@ -1883,10 +1888,31 @@ async def phase_teams_live_sheets():
            len(edits_of(list(_outbound), pics[0], "edit_message_media")) == 1 if pics else False,
            str(_outbound)[:300])
 
+    _outbound.clear()
     for m in (9001, 9002, 9003, 9004):
-        ht.track_sheet(CHAT_ID, rc.id, m, "sheet", "x")
+        ht.track_sheet(CHAT_ID, rc.id, m, "sheet", "Old sheet text")
     record("at most 3 sheets per game are followed (the newest)",
            list(ht._live.get(key, {})) == [9002, 9003, 9004], str(ht._live)[:200])
+    await _settle()
+    e = edits_of(list(_outbound), 9001)
+    record("...and a sheet that stops being followed loses its buttons and says why (not left looking live)",
+           bool(e) and "older copy" in str(e[-1][0]).lower()
+           and any(n == "edit_message_text" and 9001 in a and kw.get("reply_markup") is None
+                   for n, a, kw in _outbound),
+           str(_outbound)[:300])
+
+    # Teams switched off: every followed sheet loses its buttons.
+    followed = list(ht._live.get(key, {}))
+    _outbound.clear()
+    await feed("/sport event", ALICE)
+    await _settle()
+    out = list(_outbound)
+    stripped = {a[2] for n, a, kw in out if n == "edit_message_text" and kw.get("reply_markup") is None
+                and "Teams are off" in str(a[0])}
+    record("/sport event: sheets in the chat lose their buttons (teams off)",
+           bool(followed) and set(followed) <= stripped and key not in ht._live and not _errors,
+           f"followed={followed} stripped={stripped} {str(out)[:300]}")
+    await feed("/sport football", ALICE)
 
     await feed("/sport game", ALICE)
     await feed("/erc", ALICE)

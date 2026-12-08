@@ -43,6 +43,7 @@ from rollcall_manager import manager
 from services import lineup as lineup_svc
 from services import teams as teams_svc
 from services.common import find_rollcall_index
+from utils.tasks import spawn
 from utils.text import parse_rc_suffix, split_for_telegram
 
 _NAME_LABEL = 14
@@ -414,7 +415,9 @@ async def sport_cmd(message):
         await bot.send_message(cid, lineup_svc.activity_note(res["activity"]))
         if res["teams_changed"]:
             await _redraw_open_panels(cid)      # show or hide the ⚽ Teams button
-        await refresh_all_sheets(cid)           # a pitch, roles or plain lists now
+        # A pitch, roles or plain lists now — in the background: paced edits
+        # of every open game's sheets must not hold the command.
+        spawn(refresh_all_sheets(cid))
     except Exception as e:
         await reply_error(message, e)
 
@@ -518,7 +521,8 @@ def track_sheet(cid: int, rc_id: int, msg_id, kind: str, sig: str) -> None:
         entries = _live.setdefault((cid, rc_id), {})
         entries[msg_id] = {"kind": kind, "sig": sig}
         while len(entries) > _SHEETS_PER_GAME:   # the oldest scroll out of sight first
-            entries.pop(next(iter(entries)))
+            old_id = next(iter(entries))
+            spawn(_retire(cid, old_id, entries.pop(old_id), _NOTE_OLDER))
     except Exception:
         logging.exception("could not follow teams sheet (chat=%s msg=%s)", cid, msg_id)
 
@@ -534,6 +538,31 @@ def forget_message(cid: int, msg_id) -> None:
 
 def forget_rollcall(cid: int, rc_id) -> None:
     _live.pop((cid, rc_id), None)
+
+
+_NOTE_OLDER = "(An older copy — it no longer updates. The newest one below does.)"
+_NOTE_OFF = "(Teams are off — this no longer updates.)"
+
+
+async def _retire(cid: int, msg_id, entry: dict, note: str) -> None:
+    """A sheet that is no longer followed must not look live: drop its
+    buttons (they'd act on teams it no longer shows) and, on a text one, say
+    why. Best effort — the message may be gone. Never under the chat lock."""
+    try:
+        text = entry["sig"].split("\x00", 1)[0]
+        if entry["kind"] != "pic" and len(split_for_telegram(text + "\n\n" + note)) == 1:
+            await bot.edit_message_text(text + "\n\n" + note, cid, msg_id, reply_markup=None)
+        else:
+            await bot.edit_message_reply_markup(cid, msg_id, reply_markup=None)
+    except Exception as e:
+        logging.info("Teams sheet not retired (chat=%s msg=%s): %s", cid, msg_id, e)
+
+
+async def _retire_chat(cid: int) -> None:
+    """Teams are off: every followed sheet of this chat stops looking live."""
+    for key in [k for k in _live if k[0] == cid]:
+        for msg_id, entry in list(_live.pop(key, {}).items()):
+            await _retire(cid, msg_id, entry, _NOTE_OFF)
 
 
 _GONE = ("message to edit not found", "message can't be edited", "message_id_invalid",
@@ -570,6 +599,7 @@ async def _redraw_sheets(cid: int, rc_id: int, pics: bool = False) -> None:
         _live.pop(key, None)             # the game ended; its sheets keep their last state
         return
     if not teams_svc.enabled(cid):
+        await _retire_chat(cid)          # teams switched off: no live-looking buttons left
         return
     rc = manager.get_rollcall(cid, idx)
     v = teams_svc.view(rc)
@@ -619,6 +649,10 @@ async def _redraw_pics(cid: int, rc_id: int) -> None:
 
 async def refresh_all_sheets(cid: int) -> None:
     """Every open game's sheets — after a change to what the group plays
-    (/sport, web settings), which redraws every sheet at once."""
+    (/sport, web settings), which redraws every sheet at once. With teams
+    switched off, the sheets lose their buttons instead."""
+    if not teams_svc.enabled(cid):
+        await _retire_chat(cid)
+        return
     for rc in list(manager.get_rollcalls(cid)):
         await refresh_sheets(cid, getattr(rc, "id", None))

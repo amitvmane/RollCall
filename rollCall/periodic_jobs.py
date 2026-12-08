@@ -21,6 +21,7 @@ from utils.tasks import spawn as _spawn
 import asyncio
 import logging
 import os
+import time
 from datetime import datetime, timedelta, timezone
 
 import pytz
@@ -63,23 +64,35 @@ def _utc_str(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
-_vote_log_pruned_on = None   # UTC date of the last vote-log prune
+_vote_log_pruned_on = None   # UTC date of the last successful vote-log prune
+_vote_log_retry_at = 0.0     # monotonic: no attempt before this (boot delay / backoff)
+VOTE_LOG_BOOT_DELAY = 15 * 60
+VOTE_LOG_RETRY = 60 * 60
 
 
 def _prune_vote_log_daily() -> None:
     """Activity-log vote rows older than 90 days, once a day: on the first
-    tick of each UTC day (or after a boot). It used to need the tick to land
-    in exactly 03:05 UTC, so a missed minute skipped the day."""
-    global _vote_log_pruned_on
+    tick of each UTC day. It used to need the tick to land in exactly 03:05
+    UTC, so a missed minute skipped the day. Not in the first minutes after a
+    boot (a restart shouldn't add a DELETE to its busiest tick); a failure is
+    retried an hour later, and the day counts as done only once it worked.
+    Stays on the event loop: the SQLite connection is main-thread only."""
+    global _vote_log_pruned_on, _vote_log_retry_at
     today = datetime.now(timezone.utc).date()
     if _vote_log_pruned_on == today:
         return
-    _vote_log_pruned_on = today
+    now = time.monotonic()
+    if not _vote_log_retry_at:
+        _vote_log_retry_at = now + VOTE_LOG_BOOT_DELAY
+    if now < _vote_log_retry_at:
+        return
     try:
         import db as _db_vl
         _db_vl.prune_vote_log()
+        _vote_log_pruned_on = today
     except Exception:
-        logging.exception("[periodic] vote log prune failed")
+        _vote_log_retry_at = now + VOTE_LOG_RETRY
+        logging.exception("[periodic] vote log prune failed — retrying in an hour")
 
 
 async def run_periodic_jobs() -> None:

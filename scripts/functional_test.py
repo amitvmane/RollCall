@@ -1060,7 +1060,7 @@ async def phase_vote_burst():
             edits = _accepted(out, "edit_message_text")
             sends = _accepted(out, "send_message")
             edits_ok &= len(edits) == 1 and fname in edits[0][0]
-            confirms_ok &= sum("is now IN" in t and fname in t for t, _ in sends) == 1
+            confirms_ok &= sum("→ IN for" in t and fname in t for t, _ in sends) == 1
         record("Normal: each vote redraws the panel immediately, once", edits_ok)
         record("Normal: each vote is confirmed immediately, once", confirms_ok)
         record("Normal: nothing waits when Telegram isn't throttling", clock.slept == 0,
@@ -1092,7 +1092,7 @@ async def phase_vote_burst():
                f"got {_rc_in_order(rc)}")
         record("Burst /in: all 10 saved to the database", _db_status_count(rc, "in") == 10)
         sends = [t for t, _ in _accepted(out, "send_message")]
-        per_voter = [sum("is now IN" in t and n in t for t in sends) for n in names]
+        per_voter = [sum("→ IN for" in t and n in t for t in sends) for n in names]
         record("Burst /in: every voter's confirmation delivered exactly once",
                per_voter == [1] * 10, f"per voter {per_voter}")
         confirm_order = [next((i for i, t in enumerate(sends) if n in t), -1) for n in names]
@@ -1763,7 +1763,21 @@ async def phase_ux_copy():
     await feed("/src Friday Futsal", ALICE)
     await feed("/src Tuesday Badminton", ALICE)
     bot_state._rate_limits.clear()
-    await feed("/in ::2", CAROL)
+    out = await feed("/in ::2", CAROL)
+    ok, d = contains(out, "→ IN for 'Tuesday Badminton' (ID: 2)")
+    record("a typed /in is announced like a tapped one (names the rollcall)", ok and "is now IN" not in text_of(out), d)
+    bot_state._rate_limits.clear()
+    out = await feed("/maybe ::2", DAVE)
+    ok, d = contains(out, "→ MAYBE for 'Tuesday Badminton' (ID: 2)")
+    record("a typed /maybe names the rollcall too", ok, d)
+    out = await feed("/sif Raju ::2", ALICE)
+    ok, d = contains(out, "Raju → IN for 'Tuesday Badminton' (ID: 2)")
+    record("/sif is announced in the same shape", ok, d)
+    await feed("/teams on", ALICE)
+    out = await feed("/teams ::2", BOB)
+    record("/teams before teams are made doesn't repeat the IN count",
+           "No teams yet." in text_of(out) and "player(s) IN" not in text_of(out), text_of(out)[:200])
+    await feed("/teams off", ALICE)
     out = await feed("/whos_in ::2", EVE)
     t = text_of(out)
     record("/whos_in with several open: the title on its own line, then the list",

@@ -63,10 +63,10 @@ class TestC2OutFirstVoteAck(IntegrationBase):
         before = self.sent_count()
         await self.vote_out(USERS[0])
         new_texts = self.sent_texts()[before:]
-        # The new branch uses "is now OUT!" for fresh OUT voters.
+        # A fresh OUT voter gets the same "→ OUT for 'Title'" line as any other vote.
         self.assertTrue(
-            any("is now OUT" in t for t in new_texts),
-            f"Expected 'is now OUT' ack, got: {new_texts}",
+            any("→ OUT for" in t for t in new_texts),
+            f"Expected '→ OUT for' ack, got: {new_texts}",
         )
 
 

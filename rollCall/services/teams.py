@@ -387,7 +387,7 @@ def heading(rc, label: str) -> list[str]:
 
 def render_text(rc, v: dict) -> str:
     if not v["formed"]:
-        return "\n".join(heading(rc, "⚽ Teams")) + f"\n\nNo teams yet. {v['players_in']} player(s) IN."
+        return "\n".join(heading(rc, "⚽ Teams")) + "\n\nNo teams yet."   # the heading already says how many are IN
     lines = heading(rc, "⚽ Teams")
     for team in v["teams"]:
         lines.append("")

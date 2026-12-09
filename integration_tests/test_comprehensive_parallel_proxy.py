@@ -384,7 +384,7 @@ class TestSettingsIsolationAcrossRollcalls(IntegrationBase):
         await self.vote_in(USERS[1], rc_suffix="::2")  # rc2
         # No "is now IN" message in shh mode
         texts = self.sent_texts()
-        self.assertFalse(any("is now IN" in t for t in texts))
+        self.assertFalse(any("→ IN for" in t for t in texts))
 
     async def test_per_rollcall_location_set_independently(self):
         await self.start_rc("Morning")

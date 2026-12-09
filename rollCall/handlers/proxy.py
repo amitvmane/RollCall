@@ -28,6 +28,11 @@ from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 from utils.text import callback_key
 
 
+def _proxy_line(name: str, label: str, result: dict) -> str:
+    """Same shape as a member's vote: "Raju → IN for 'Sunday' (ID: 1)"."""
+    return f"{name} → {label} for '{result['rollcall']['title']}' (ID: {result['rc_number_1based']})"
+
+
 def _parse_proxy_args(text: str) -> tuple[int, str, str]:
     """Return (rc_number_0based, proxy_name, comment)."""
     parts = text.split()
@@ -95,7 +100,7 @@ async def set_in_for(message):
                 await bot.send_message(cid, _waitlisted_text(cid, proxy_name, result))
         elif result["action"] == "added":
             if not manager.get_shh_mode(cid):
-                await bot.send_message(cid, f"{proxy_name} is now IN!")
+                await bot.send_message(cid, _proxy_line(proxy_name, "IN", result))
 
         from handlers.lifecycle import show_panel_for_rollcall
         await show_panel_for_rollcall(cid, result["rc_number_1based"])
@@ -128,10 +133,7 @@ async def set_out_for(message):
         # handlers/voting.py. A proxy going OUT and freeing a slot used to
         # announce only whoever moved up.
         if not manager.get_shh_mode(cid):
-            if result["was_in"]:
-                await bot.send_message(cid, f"{proxy_name} → OUT for '{rc_title}' (ID: {rc_number_1based})")
-            else:
-                await bot.send_message(cid, f"{proxy_name} is now OUT!")
+            await bot.send_message(cid, _proxy_line(proxy_name, "OUT", result))
 
         if result["promoted"]:
             await announce_one(cid, result["promoted"], rc_title, rc_number_1based,
@@ -168,7 +170,7 @@ async def set_maybe_for(message):
         # handlers/voting.py. A proxy going OUT and freeing a slot used to
         # announce only whoever moved up.
         if not manager.get_shh_mode(cid):
-            await bot.send_message(cid, f"{proxy_name} is now MAYBE!")
+            await bot.send_message(cid, _proxy_line(proxy_name, "MAYBE", result))
 
         if result["promoted"]:
             await announce_one(cid, result["promoted"], rc_title, rc_number_1based,

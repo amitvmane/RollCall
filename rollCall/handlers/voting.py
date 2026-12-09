@@ -67,6 +67,15 @@ def _waitlisted_text(cid: int, name: str, result: dict) -> str:
             f"({len(rc.inList)}/{rc.inListLimit}), added to the waitlist.")
 
 
+def _vote_line(who_md: str, label: str, result: dict) -> str:
+    """One shape for every vote announcement, typed or tapped:
+    "@bob (Bob) → IN for 'Sunday Football' (ID: 1)" — what the panel
+    buttons already said. Typed votes said "is now IN!" without naming
+    the rollcall. ``who_md`` is already Markdown-safe."""
+    title = _esc_md(result["rollcall"]["title"])
+    return f"{who_md} → {label} for '{title}' (ID: {result['rc_number_1based']})"
+
+
 @bot.message_handler(func=lambda message: (message.text.split(" "))[0].split("@")[0].lower() == "/in")
 async def in_user(message):
     try:
@@ -142,7 +151,7 @@ async def in_user(message):
                 u = User(display_name, username, user_id, [])
                 await best_effort(bot.send_message(
                     cid,
-                    f"{format_mention_with_name_md(u)} is now IN!",
+                    _vote_line(format_mention_with_name_md(u), "IN", result),
                     parse_mode="Markdown",
                 ), "IN announcement", cid)
 
@@ -187,18 +196,10 @@ async def out_user(message):
         if not manager.get_shh_mode(cid) and result["action"] != "already":
             from models import User
             u = User(display_name, username, user_id, [])
-            if result["was_in"]:
-                await best_effort(bot.send_message(
-                    cid,
-                    f"{format_mention_with_name_md(u)} → OUT for '{_esc_md(rc_title)}' (ID: {rc_number_1based})",
-                    parse_mode="Markdown",
-                ), "OUT announcement", cid)
-            else:
-                await best_effort(bot.send_message(
-                    cid,
-                    f"{format_mention_with_name_md(u)} is now OUT!",
-                    parse_mode="Markdown",
-                ), "OUT announcement", cid)
+            await best_effort(bot.send_message(
+                cid, _vote_line(format_mention_with_name_md(u), "OUT", result),
+                parse_mode="Markdown",
+            ), "OUT announcement", cid)
 
         idx, rc = _voted_rollcall(cid, result)
         if result["promoted"]:
@@ -247,7 +248,7 @@ async def maybe_user(message):
             u = User(display_name, username, user_id, [])
             await best_effort(bot.send_message(
                 cid,
-                f"{format_mention_with_name_md(u)} is now MAYBE!",
+                _vote_line(format_mention_with_name_md(u), "MAYBE", result),
                 parse_mode="Markdown",
             ), "MAYBE announcement", cid)
 

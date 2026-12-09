@@ -572,8 +572,13 @@
         <button class="btn btn-primary" style="width:100%;padding:12px" data-on-click="openNewRollcallModal">＋ New Rollcall</button>
         <div id="end-rc-row" style="display:none;margin-top:8px">
           <button class="btn btn-danger" id="end-rc-btn" style="width:100%;padding:12px" data-on-click="doEndRcWeb">⏹ End Active Rollcall</button>
-          <input id="cancel-rc-reason" type="text" placeholder="Cancel reason (optional)" maxlength="200" style="width:100%;box-sizing:border-box;padding:9px 12px;border-radius:8px;border:1.5px solid var(--border);background:var(--bg);color:var(--text);font-size:.88rem;margin-top:8px"/>
-          <button class="btn btn-secondary" id="cancel-rc-btn" style="width:100%;padding:12px;margin-top:6px" data-on-click="doCancelRcWeb">🗑 Cancel Rollcall (no stats)</button>
+          <!-- Cancel is its own choice: the reason box sat between End and
+               Cancel, so it read as part of End. Grouped with its button. -->
+          <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">
+            <label for="cancel-rc-reason" style="display:block;font-size:.8rem;color:var(--sub);margin-bottom:6px">Or cancel it — the game didn't happen, nobody's stats count</label>
+            <input id="cancel-rc-reason" type="text" placeholder="Reason (optional) — e.g. rain" maxlength="200" style="width:100%;box-sizing:border-box;padding:9px 12px;border-radius:8px;border:1.5px solid var(--border);background:var(--bg);color:var(--text);font-size:.88rem"/>
+            <button class="btn btn-secondary" id="cancel-rc-btn" style="width:100%;padding:12px;margin-top:6px" data-on-click="doCancelRcWeb">🗑 Cancel Rollcall</button>
+          </div>
         </div>
       </div>
 

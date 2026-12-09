@@ -4706,7 +4706,7 @@ window.doCancelRcWeb=async function(){
   }catch(e){
     toast(e.message||"Could not cancel rollcall",4000);
   }finally{
-    if(btn){btn.disabled=false;btn.textContent="🗑 Cancel Rollcall (no stats)";}
+    if(btn){btn.disabled=false;btn.textContent="🗑 Cancel Rollcall";}
   }
 };
 

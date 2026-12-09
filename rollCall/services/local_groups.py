@@ -30,7 +30,7 @@ MAX_OWNED_GROUPS = 10
 
 
 def _ph() -> str:
-    return "%s" if db.db_type == "postgresql" else "?"
+    return db.ph()
 
 
 def _clean(text: Optional[str], what: str, limit: int) -> str:

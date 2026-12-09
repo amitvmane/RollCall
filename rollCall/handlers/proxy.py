@@ -8,14 +8,12 @@ Thin Telegram adapters over services/proxy.py:
   4. Format result → send Telegram messages
   5. Update panel
 """
-import asyncio
-import logging
 from datetime import datetime
 
 from bot_state import (
-    bot, _log_task_exc, _pending_proxy_add, _prune_pending,
-    format_mention_with_name_md, _esc_md,
-    _dm_promoted_real_user, reply_error,
+    bot, _pending_proxy_add, _prune_pending,
+    _esc_md,
+    reply_error,
 )
 from exceptions import (
     rollCallNotStarted, insufficientPermissions, parameterMissing, incorrectParameter,

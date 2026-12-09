@@ -33,7 +33,7 @@ _last_mark = 0
 
 
 def _ph() -> str:
-    return "%s" if db.db_type == "postgresql" else "?"
+    return db.ph()
 
 
 def threshold(chat_id: int) -> int:

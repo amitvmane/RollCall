@@ -256,6 +256,18 @@ class TestRateLimit(AuthBase):
         self.assertEqual(r.status_code, 429)
         self.assertIn("Retry-After", r.headers)
         self.assertEqual(r.json()["error"], "rateLimitExceeded")
+        self.assertIn("Rate limit: 3 requests / 60s", r.json()["detail"])   # a partner reads the numbers
+
+    def test_rate_limit_for_a_web_visitor_reads_as_plain_words(self):
+        # No API key: a person on the web page, which shows `detail` as it is.
+        for _ in range(3):
+            self.client.get("/api/v1/web/release")
+        r = self.client.get("/api/v1/web/release")
+        self.assertEqual(r.status_code, 429)
+        self.assertEqual(r.json()["error"], "rateLimitExceeded")
+        self.assertIn("Retry-After", r.headers)
+        self.assertIn("Lots of people are using this right now", r.json()["detail"])
+        self.assertNotIn("requests /", r.json()["detail"])
 
     def test_rate_limit_skips_health_endpoint(self):
         # Hammer /health well past the limit — should never 429

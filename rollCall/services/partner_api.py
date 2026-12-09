@@ -44,7 +44,7 @@ def _key_id(token_hash: str) -> str:
 
 
 def _ph() -> str:
-    return "%s" if db.db_type == "postgresql" else "?"
+    return db.ph()
 
 
 def _now() -> datetime:

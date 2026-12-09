@@ -75,7 +75,7 @@ BACKUP_DIR  := $(DATA_DIR)/backups
 # it complains.
 BACKUP_MAX_AGE_HOURS ?= 48
 
-.PHONY: help up down start stop restart build rebuild logs logs-cf status version url notify token group-token chats \
+.PHONY: help up down start stop restart build rebuild logs logs-cf status version ux-walk url notify token group-token chats \
         backup-now backup-check backup-list backup-remote backup-remote-logs backup-remote-ls \
         migrate-data check-data-dir restore backup-remote-get backup-remote-latest restore-remote \
         up-postgres db-shell db-counts backup-remote-prune backup-remote-size \
@@ -97,6 +97,7 @@ help: ## Show this help
 	@printf "  \033[36m%-20s\033[0m %s\n" "make logs-cf" "Tail Cloudflare tunnel logs (blobsystems-cloudflared container)"
 	@printf "  \033[36m%-20s\033[0m %s\n" "make status"  "Container status + external service reachability"
 	@printf "  \033[36m%-20s\033[0m %s\n" "make version" "What is running vs. this checkout (version, commit, build time)"
+	@printf "  \033[36m%-20s\033[0m %s\n" "make ux-walk" "Dev only: Telegram transcript + web screenshots of a seeded group"
 	@printf "  \033[36m%-20s\033[0m %s\n" "make url"     "Public URL and all group voting links"
 	@printf "  \033[36m%-20s\033[0m %s\n" "make notify"  "Send all voting links to Telegram admin"
 	@printf "  \033[36m%-20s\033[0m %s\n" "make chats"   "List all known groups with their chat IDs"
@@ -392,6 +393,12 @@ version: ## What is running vs. this checkout (version, commit, build time)
 	else \
 	  echo "  ⚠️   running $$RUN_SHA, checkout is $$HEAD_SHA — run: make build"; echo ""; exit 1; \
 	fi
+
+# Read the product the way a member does: a game night through the real bot
+# (transcript) and the real web page (phone screenshots), on a throwaway DB.
+# Dev machine only — never on the server.
+ux-walk: ## UX walkthrough: Telegram transcript + web screenshots into ./ux-walk
+	python3 scripts/ux_walk.py --serve
 
 db-shell: ## Open a SQL shell on whichever database this deployment uses
 	@if [ -n "$(IS_POSTGRES)" ]; then \

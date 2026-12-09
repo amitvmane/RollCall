@@ -184,6 +184,19 @@ jobs:
       - name: Run functional test
         run: python scripts/functional_test.py
 
+      # What members read, as a transcript (scripts/ux_walk.py): fails if a
+      # step logs an error; the transcript is kept with the run to read.
+      - name: UX walkthrough (Telegram transcript)
+        run: python scripts/ux_walk.py --out ux-walk
+
+      - name: Keep the transcript
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ux-walk-telegram
+          path: ux-walk/telegram.txt
+          if-no-files-found: ignore
+
   load-test:
     name: Load test (10 groups x 50 users)
     runs-on: ubuntu-latest

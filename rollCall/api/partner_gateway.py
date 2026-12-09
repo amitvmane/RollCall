@@ -38,7 +38,7 @@ _PARTNER_PREFIX = "/api/v1/chats/"
 
 
 def _ph() -> str:
-    return "%s" if db.db_type == "postgresql" else "?"
+    return db.ph()
 
 
 def _error(status: int, error: str, detail: str, request_id: str) -> JSONResponse:

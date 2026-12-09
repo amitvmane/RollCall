@@ -50,7 +50,7 @@ SECURITY = "security"   # account notices: never skipped by prefs or caps
 
 
 def _ph() -> str:
-    return "%s" if db.db_type == "postgresql" else "?"
+    return db.ph()
 
 
 def _one(cursor):

@@ -22,3 +22,6 @@ __pycache__/
 
 # Local puppeteer install for scripts/web_layout_check.js (CI installs its own)
 node_modules/
+
+# make ux-walk output
+ux-walk/

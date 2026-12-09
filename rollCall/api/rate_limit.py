@@ -195,8 +195,12 @@ async def rate_limit_middleware(request: Request, call_next):
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             content={
                 "error": "rateLimitExceeded",
-                "detail": f"Rate limit: {maxreq} requests / {window}s. "
-                          f"Retry after {retry_after}s.",
+                # A partner (its own API key) reads the numbers; a person on
+                # the web page — a vote, a sign-in — reads plain words: the
+                # page shows `detail` as it is. Same code and headers either way.
+                "detail": (f"Rate limit: {maxreq} requests / {window}s. Retry after {retry_after}s."
+                           if key.startswith("token:") else
+                           f"Lots of people are using this right now — try again in {retry_after}s."),
                 "request_id": request_id_for(request),
             },
             headers={"Retry-After": str(retry_after),

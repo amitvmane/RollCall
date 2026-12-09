@@ -38,7 +38,7 @@ EMAIL = "email"
 
 
 def _ph() -> str:
-    return "%s" if db.db_type == "postgresql" else "?"
+    return db.ph()
 
 
 def resolve(platform: str, platform_user_id) -> Optional[int]:

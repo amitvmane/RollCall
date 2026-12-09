@@ -145,7 +145,7 @@ async def send_mail(to: str, subject: str, text: str, headers: Optional[dict] = 
 # ── Codes ─────────────────────────────────────────────────────────────────────
 
 def _ph() -> str:
-    return "%s" if db.db_type == "postgresql" else "?"
+    return db.ph()
 
 
 def _hash(code: str) -> str:

@@ -11,10 +11,8 @@ Legend: **you** = needs the owner (server, accounts, decisions) · **code** = ca
 | # | Item | Who | Status |
 |---|------|-----|--------|
 | 1 | **Rotate the production bot token.** It is in public git history (2026-11-09 audit). `IDENTITY_SECRET` set 30-11-2026, but logins can still be forged until the token is revoked, because verification still accepts the key derived from it. Either `/revoke` now (web sessions from before 30 Nov sign in once more) or wait until 30-12-2026 (no one signed out). Then update `TELEGRAM_TOKEN` and `make build`. | you | Open: secret set, token still live |
-| 2 | **After the 11.2 deploy** (live 02-12-2026 11:30 IST; 11.1 live 30-11-2026; web files verified identical to `3e56e09` on 1 Dec): one real email sign-in from a phone, if SMTP is set (`SMTP_HOST`, `SMTP_FROM`, SPF/DKIM/DMARC on that domain); check `/health` from the bot. | you | Open |
 | 3 | Install the Renovate GitHub app (config already in `renovate.json`). | you | Open |
 | 4 | Run the server as non-root: `APP_UID`/`APP_GID=10001` in `.env` → `make fix-perms` → `make build`. | you | Open |
-| 5 | Run `make watchdog-test` once on the server, to prove alerts reach you. | you | Open |
 | 6 | Test web push on a real iPhone (installed app). | you | Open |
 
 ## Next
@@ -34,7 +32,6 @@ Legend: **you** = needs the owner (server, accounts, decisions) · **code** = ca
 | Ground suggestions / booking monitoring (admin-driven grounds list first). | Parked 2026-11-17 |
 | Late drops: a penalty ("teeth"). Late drops are recorded and shown since 738dfed, deliberately with no charge. | Watch the data first |
 | Embeddable voting widget and SDK for other sites. | After #7 |
-| `_ph()` placeholder helper is copied in ~15 modules; fold into one `db.ph()` when those files are next touched (not worth a churn-only change). | Refactor, low |
 
 ## Dropped — don't resurrect
 
@@ -43,6 +40,8 @@ Legend: **you** = needs the owner (server, accounts, decisions) · **code** = ca
 
 ## Recently done
 
+- 2026-12-09 — Owner: `make watchdog-test` run on the server — the alert arrived (watchdog alerting proven end to end). 11.2 with the 7–9 Dec fixes deployed and checked (`make version`, live footer, `/health`).
+- 2026-12-09 — Follow-ups: a refused (429) web request without an API key reads "Lots of people are using this right now — try again in Ns" (partners keep the numbers; same code and headers); page load makes fewer calls (version from the release notes, email-sign-in config remembered a day, header group lists kept 5 min per tab); "Fastest voters" says "under 1s" and hides when nobody is slower than a second; unused imports out of voting/proxy handlers; the SQL placeholder rule is `db.ph()` — the 13 copied `_ph()` call it. New `make ux-walk` / `scripts/ux_walk.py`: a game night through the real bot as a transcript, plus (with `--serve`) the real web page from a seeded group as phone screenshots; CI runs the transcript (fails on a logged error) and keeps it with the run.
 - 2026-12-09 — UX pass leftovers: typed /in, /out, /maybe and /sif, /sof, /smf announce in the same shape as a panel tap ("@bob (Bob) → IN for 'Sunday' (ID: 1)"; they said "is now IN!" without naming the rollcall); `/teams` before teams are made no longer repeats the IN count; web admin panel groups the cancel reason with its Cancel button under its own caption (it sat between End and Cancel). 4 functional scenarios; each fails on the old code.
 - 2026-12-09 — UX pass, Telegram + web, walked as members and admins on a seeded group. Telegram: ending the last rollcall no longer posts an empty "IDs updated:" notice and re-posts the others (button path sent new panels — a ping); end summary drops empty OUT/MAYBE ("Nobody") and the "if paid, reach out…" line on fee-less games; `/whos_in|out|maybe|waiting` no stray space and the title on its own line with several open; plain error wording ("No rollcall is open right now — …/src", "Only an admin can do that.", "Add the person's name … e.g. /sif Raju"). Web: a signed-in visitor gets their own rate-limit bucket (signed identity token, no DB) — everyone behind one Wi-Fi/carrier NAT shared 60/min and a page load is ~15 calls; a 429 on the first load waits and retries instead of showing "Rate limit: 60 requests / 60s"; the "👁 N viewing" badge no longer overlaps Install/🔔/⚙ on phones (number only under 520px, hidden under 360px; the check's presence fixture had the wrong fields so it never showed); stats turnout dates read "9 Dec" not "12-09"; "Members" tile → "Players" and "#1 of 5 players" (it counts people who played). Functional (6), unit (3) and browser checks added; each fails on the old code.
 - 2026-12-08 — Code-review follow-ups to the 12-07 fixes (minor, under 11.2): web sync — a dropdown left focused after a pick no longer stops it, while a field being retyped (empty, half-typed number, date/time) holds it off for 15s after the last key; a signed-out tap no longer pauses it. Sheets that stop being followed (a 4th sheet, or teams switched off by `/sport event` or the web toggle) lose their buttons and say why instead of looking live. `chat_outbox.debounce` never overlaps two picture redraws (re-runs once after). `/sport` refreshes sheets in the background. Vote-log prune: not in the first 15 min after boot, retried an hour after a failure.

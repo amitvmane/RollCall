@@ -631,15 +631,13 @@ function renderAcctMenu(){
 }
 
 // App version for the account menu — the same number the bot's /version shows.
+// Set from the release notes the footer already loads (_loadRelease): one
+// call fewer on every page load than fetching /web/version for it as well.
 let _appVersion=null;
-fetch("/api/v1/web/version",{signal:AbortSignal.timeout(5000)})
-  .then(r=>r.ok?r.json():null)
-  .then(d=>{
-    // Only a plain number ("10.6"); "unknown (…)" means version.json is
-    // unreadable, which a member can't act on — show nothing instead.
-    if(d&&/^\d+(\.\d+)*$/.test(String(d.version))){_appVersion=String(d.version);renderAcctMenu();}
-  })
-  .catch(()=>{});
+function _setAppVersion(v){
+  // Only a plain number ("10.6") — anything else is nothing a member can act on.
+  if(v&&/^\d+(\.\d+)*$/.test(String(v))){_appVersion=String(v);renderAcctMenu();}
+}
 
 // ── Human check (services/human_check.py) ─────────────────────────────────
 // Guest votes and sign-in emails need a "probably a person" pass. The server
@@ -713,14 +711,29 @@ async function _humanFetch(url,opts={}){
 // signed in by email and has no Telegram account.
 function _isLocalUid(uid){return typeof uid==="number"&&uid>=4503599627370496;}
 
+// Whether email sign-in is offered is deployment config: it changes only when
+// the server's mail settings do. Remembered for a day, so not every page load
+// asks again (a page load is a dozen calls against a shared rate limit).
 let _emailEnabled=false;
-fetch("/api/v1/auth/email/config",{signal:AbortSignal.timeout(5000)})
-  .then(r=>r.ok?r.json():null)
-  .then(d=>{
-    _emailEnabled=!!(d&&d.enabled);
-    document.getElementById("picker-email-btn")?.classList.toggle("hidden",!_emailEnabled);
-    renderAcctMenu();
-  }).catch(()=>{});
+function _applyEmailConfig(on){
+  _emailEnabled=!!on;
+  document.getElementById("picker-email-btn")?.classList.toggle("hidden",!_emailEnabled);
+  renderAcctMenu();
+}
+(function(){
+  const KEY="rc_email_cfg",DAY=86400000;
+  try{
+    const c=JSON.parse(localStorage.getItem(KEY)||"null");
+    if(c&&Date.now()-c.at<DAY){_applyEmailConfig(c.on);return;}
+  }catch(_){}
+  fetch("/api/v1/auth/email/config",{signal:AbortSignal.timeout(5000)})
+    .then(r=>r.ok?r.json():null)
+    .then(d=>{
+      if(!d)return;
+      _applyEmailConfig(d.enabled);
+      try{localStorage.setItem(KEY,JSON.stringify({on:!!d.enabled,at:Date.now()}));}catch(_){}
+    }).catch(()=>{});
+})();
 
 window.showEmailInput=function(){
   $("identity-picker-row").classList.add("hidden");
@@ -2357,12 +2370,16 @@ function renderStats(d){
   // The single quickest vote is shown on its own line above the list.
   const fmtSecs=s=>{
     s=n(s);
+    if(s<1)return "under 1s";      // "in 0s" read as a glitch
     if(s<60)return `${s}s`;
     const m=Math.floor(s/60),r=s%60;
     return r?`${m}m ${r}s`:`${m}m`;
   };
   // Two members can share a first name; the @username tells them apart.
-  const rtList=d.response_time_leaderboard||[];
+  // Nobody slower than a second (a test group, or votes typed the instant a
+  // rollcall opened) ranks no one — "0s, 0s, 0s" tells a member nothing.
+  const _rtAll=d.response_time_leaderboard||[];
+  const rtList=_rtAll.some(r=>n(r.median_response_seconds??r.avg_response_seconds)>=1)?_rtAll:[];
   const rtNameCount={};
   rtList.forEach(r=>{const k=(r.display_name||"").toLowerCase();rtNameCount[k]=(rtNameCount[k]||0)+1;});
   const rtName=r=>{
@@ -2376,7 +2393,7 @@ function renderStats(d){
     <span class="rt-best">best ${fmtSecs(r.best_response_seconds)}</span>
   </div>`).join("");
   const rec=d.response_time_record;
-  const rtRecord=rec?`<div class="rt-record">🏅 Quickest vote ever: <strong>${esc(rec.display_name||rec.username||"—")}</strong> in ${fmtSecs(rec.seconds)}</div>`:"";
+  const rtRecord=rec&&rtList.length?`<div class="rt-record">🏅 Quickest vote ever: <strong>${esc(rec.display_name||rec.username||"—")}</strong> in ${fmtSecs(rec.seconds)}</div>`:"";
   const rtNote=d.response_time_min_votes>1?`<div class="rt-note">Typical time to first vote · members with ${d.response_time_min_votes}+ votes</div>`:`<div class="rt-note">Typical time to first vote</div>`;
 
   // When the group votes — busiest weekday/hour in the game's timezone
@@ -3172,6 +3189,7 @@ async function _loadRelease(){
     const res=await fetch("/api/v1/web/release",{signal:AbortSignal.timeout(8000)});
     if(!res.ok)return;
     _release=await res.json();
+    if(_release&&_release.available)_setAppVersion(_release.version);
     _renderReleaseFoot();
   }catch(_){}
 }
@@ -6768,12 +6786,19 @@ async function _loadHeaderGroups(){
     // likely to need it. The admin-panel switcher this replaced used the
     // second list, so using only the first was a narrowing.
     const hdrs={"X-Identity-Token":_idToken};
-    const [mine,admin]=await Promise.all([
+    // Kept for 5 minutes in this tab (per signed-in person): switching
+    // groups is a page load, and each one asked both lists again.
+    const CK="rc_hdr_groups",FIVE=300000;
+    let cached=null;
+    try{const c=JSON.parse(sessionStorage.getItem(CK)||"null");
+      if(c&&c.who===_idToken.slice(-16)&&Date.now()-c.at<FIVE)cached=c;}catch(_){}
+    const [mine,admin]=cached?[cached.mine,cached.admin]:await Promise.all([
       fetch("/api/v1/portal/groups",{headers:hdrs,signal:AbortSignal.timeout(8000)})
-        .then(r=>r.ok?r.json():{groups:[]}).catch(()=>({groups:[]})),
+        .then(r=>r.ok?r.json():{groups:[],failed:1}).catch(()=>({groups:[],failed:1})),
       fetch("/api/v1/auth/admin/groups",{headers:hdrs,signal:AbortSignal.timeout(8000)})
-        .then(r=>r.ok?r.json():{groups:[]}).catch(()=>({groups:[]})),
+        .then(r=>r.ok?r.json():{groups:[],failed:1}).catch(()=>({groups:[],failed:1})),
     ]);
+    if(!cached&&!mine.failed&&!admin.failed){try{sessionStorage.setItem(CK,JSON.stringify({who:_idToken.slice(-16),at:Date.now(),mine,admin}));}catch(_){}}
     const byToken=new Map();
     [...(mine.groups||[]),...(admin.groups||[])].forEach(g=>{
       if(!g||!g.group_web_token)return;

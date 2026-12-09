@@ -41,7 +41,7 @@ _SUM_STATS = ("total_in", "total_out", "total_maybe", "total_waiting_to_in",
 
 
 def _ph() -> str:
-    return "%s" if db.db_type == "postgresql" else "?"
+    return db.ph()
 
 
 def summary(local_uid: int) -> dict:

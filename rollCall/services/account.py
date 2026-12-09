@@ -37,7 +37,7 @@ _cutoffs: dict = {}   # user id -> (cutoff or 0, fetched_at)
 
 
 def _ph() -> str:
-    return "%s" if db.db_type == "postgresql" else "?"
+    return db.ph()
 
 
 def _pid(user_id: int) -> int:

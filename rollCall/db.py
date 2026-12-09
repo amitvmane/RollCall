@@ -292,6 +292,13 @@ def _webhook_rollcall_closed(rollcall_id) -> None:
     except Exception:
         logging.exception("rollcall.closed webhook failed")
 
+
+def ph() -> str:
+    """The SQL placeholder for this database: %s (Postgres) or ? (SQLite).
+    The one rule — service modules' _ph() call this instead of each keeping
+    its own copy."""
+    return "%s" if db_type == "postgresql" else "?"
+
 @contextmanager
 def _cursor(commit: bool = False):
     """Yield a cursor with the connection lifecycle handled — replaces the

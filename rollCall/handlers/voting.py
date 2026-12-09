@@ -9,16 +9,14 @@ Each handler is now a thin Telegram adapter over services/voting.py:
   5. Update panel
 """
 from utils.tasks import spawn as _spawn
-import asyncio
-import logging
 from datetime import datetime
 
 from bot_state import (
-    bot, _log_task_exc, _pending_reconf, _is_rate_limited, _get_display_name, best_effort,
+    bot, _pending_reconf, _is_rate_limited, _get_display_name, best_effort,
     format_mention_with_name_md, _esc_md,
-    warn_no_username, _dm_promoted_real_user, reply_error,
+    warn_no_username, reply_error,
 )
-from exceptions import rollCallNotStarted, incorrectParameter, alreadyInList, rateLimited
+from exceptions import rollCallNotStarted, incorrectParameter, rateLimited
 from functions import roll_call_not_started
 from rollcall_manager import manager
 from handlers.promotion import announce_one

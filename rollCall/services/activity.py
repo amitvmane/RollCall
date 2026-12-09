@@ -45,7 +45,7 @@ def _vote_text(name: str, old: str, new: str, rc: str) -> str:
 
 
 def _ph() -> str:
-    return "%s" if db.db_type == "postgresql" else "?"
+    return db.ph()
 
 
 def _iso(ts) -> str | None:

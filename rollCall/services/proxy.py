@@ -145,6 +145,9 @@ def set_in_for_locked(chat_id, admin_user_id, admin_name, proxy_name, comment=No
         "user": serialize_user(user),
         "proxy_owner_id": admin_user_id,
         "rc_number_1based": rc_number + 1,
+        # Already in this list: only the note changed (added, edited or
+        # cleared). Announce it as that — not as a fresh vote.
+        "note_only": isinstance(result, str) and result in ("AU", "AUW"),
     }
 
 
@@ -219,6 +222,9 @@ def set_out_for_locked(chat_id, admin_user_id, admin_name, proxy_name, comment=N
         "user": serialize_user(user),
         "proxy_owner_id": admin_user_id,
         "rc_number_1based": rc_number + 1,
+        # Already in this list: only the note changed (added, edited or
+        # cleared). Announce it as that — not as a fresh vote.
+        "note_only": isinstance(result, str) and result in ("AU", "AUW"),
     }
 
 
@@ -286,4 +292,7 @@ def set_maybe_for_locked(chat_id, admin_user_id, admin_name, proxy_name, comment
         "user": serialize_user(user),
         "proxy_owner_id": admin_user_id,
         "rc_number_1based": rc_number + 1,
+        # Already in this list: only the note changed (added, edited or
+        # cleared). Announce it as that — not as a fresh vote.
+        "note_only": isinstance(result, str) and result in ("AU", "AUW"),
     }

@@ -1773,6 +1773,19 @@ async def phase_ux_copy():
     out = await feed("/sif Raju ::2", ALICE)
     ok, d = contains(out, "Raju → IN for 'Tuesday Badminton' (ID: 2)")
     record("/sif is announced in the same shape", ok, d)
+
+    # Only the note changes: say so, don't announce a fresh "→ IN".
+    bot_state._rate_limits.clear()
+    out = await feed("/in running late ::2", CAROL)
+    t = text_of(out)
+    record("a note added while already IN reads 'still IN — note: …', not '→ IN'",
+           "is still IN for 'Tuesday Badminton' (ID: 2) — note: running late" in t and "→ IN" not in t, t[:200])
+    badminton = manager.get_rollcalls(CHAT_ID)[1]
+    out = await feed_cb(f"btn_in_2_{badminton.id}", CAROL)
+    carol = next((u for u in badminton.inList if u.user_id == CAROL[0]), None)
+    record("tapping ✅ IN when already IN keeps the note and announces nothing",
+           carol is not None and carol.comment == "running late"
+           and not any(n == "send_message" for n, _a, _k in out), f"{getattr(carol, 'comment', None)!r} {text_of(out)[:120]}")
     await feed("/teams on", ALICE)
     out = await feed("/teams ::2", BOB)
     record("/teams before teams are made doesn't repeat the IN count",

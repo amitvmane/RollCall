@@ -2369,6 +2369,7 @@ function renderStats(d){
   // their first vote (median, see services.stats.response_time_board).
   // The single quickest vote is shown on its own line above the list.
   const fmtSecs=s=>{
+    if(s==null)return "—";         // no time on record — not "under 1s"
     s=n(s);
     if(s<1)return "under 1s";      // "in 0s" read as a glitch
     if(s<60)return `${s}s`;
@@ -2533,8 +2534,8 @@ async function fetchPresence() {
     const d = await r.json();
     const badge = $("presence-badge");
     if (!badge) return;
-    const now = d.active_now || 0;
-    const total = d.total_views || 0;
+    const now = Number(d.active_now) || 0;     // numbers only: they go into innerHTML below
+    const total = Number(d.total_views) || 0;
     if (total > 0) {
       // The number always shows; the word only where the header has room
       // (on a phone "👁 8 viewing" ran under the Install / 🔔 / ⚙ buttons).

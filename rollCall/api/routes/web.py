@@ -1708,6 +1708,7 @@ async def vote_web(
     voter_name = data.pop("voter_name", None) or body.name
     voter_status = data.pop("voter_status", None) or body.vote
     changed = data.pop("changed", True)
+    note_only = data.pop("note_only", False)
     if loc and changed:
         # Same rule as the all-votes count: a repeat that changed nothing
         # isn't a vote, or the web's share would read high.
@@ -1727,7 +1728,13 @@ async def vote_web(
                     f"🔁 Guest entry '{replaced['name']}' removed — replaced by "
                     "their verified Telegram vote (via 🌐 web).",
                 )
-        if changed:
+        if changed and note_only:
+            label = {"in": "IN", "waitlist": "WAITING", "out": "OUT", "maybe": "MAYBE"}.get(voter_status, "")
+            note = (body.comment or "").strip()
+            await _send_event_notification(
+                loc[0], f"📝 {voter_name} is still {label} — "
+                        + (f"note: {note}" if note else "note cleared") + " (via 🌐 web)")
+        elif changed:
             await _send_vote_notification(loc[0], voter_name, voter_status)
         await _send_promotion_notification(loc[0], promoted, loc[1])
         await _mirror_panel_to_telegram(loc[0], loc[1])

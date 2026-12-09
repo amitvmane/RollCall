@@ -175,6 +175,20 @@ async def vote_in(
                               rc_number, rollcall_id)
 
 
+def _note_for(user, comment, lists) -> str:
+    """The note to save with this vote. A typed command always sends one
+    ("" clears it); a panel button tap sends none (None) — that keeps the
+    note the voter already has in that list, so tapping your own status is
+    "already IN", not a silent wipe of "running late" announced as a vote."""
+    if comment is not None:
+        return clean_comment(comment)
+    for lst in lists:
+        for u in lst:
+            if u.user_id == user.user_id:
+                return u.comment or ""
+    return ""
+
+
 @_app_usage.counts_vote
 def vote_in_locked(chat_id, user_id, first_name, username=None, comment=None,
                    rc_number: int = 0, rollcall_id: int | None = None) -> dict:
@@ -183,7 +197,7 @@ def vote_in_locked(chat_id, user_id, first_name, username=None, comment=None,
     the web vote replacing a stale guest entry with the verified member."""
     rc_number, rc = resolve_rollcall_ref(chat_id, rc_number, rollcall_id)
     user = User(first_name, username, user_id, rc.allNames)
-    user.comment = clean_comment(comment)
+    user.comment = _note_for(user, comment, (rc.inList, rc.waitList))
 
     if isinstance(user.user_id, int):
         upsert_chat_member(chat_id, user.user_id, first_name, username)
@@ -214,6 +228,9 @@ def vote_in_locked(chat_id, user_id, first_name, username=None, comment=None,
         "rollcall": serialize_rollcall(rc, rc_number),
         "user": serialize_user(user),
         "rc_number_1based": rc_number + 1,
+        # Already in this list: only the note changed (added, edited or
+        # cleared). Announce it as that — not as a fresh vote.
+        "note_only": isinstance(result, str) and result in ("AU", "AUW"),
     }
 
 
@@ -255,7 +272,7 @@ def vote_out_locked(chat_id, user_id, first_name, username=None, comment=None,
     """vote_out's body for a caller already holding the write lock."""
     rc_number, rc = resolve_rollcall_ref(chat_id, rc_number, rollcall_id)
     user = User(first_name, username, user_id, rc.allNames)
-    user.comment = clean_comment(comment)
+    user.comment = _note_for(user, comment, (rc.outList,))
 
     if isinstance(user.user_id, int):
         upsert_chat_member(chat_id, user.user_id, first_name, username)
@@ -293,6 +310,9 @@ def vote_out_locked(chat_id, user_id, first_name, username=None, comment=None,
         "rollcall": serialize_rollcall(rc, rc_number),
         "user": serialize_user(user),
         "rc_number_1based": rc_number + 1,
+        # Already in this list: only the note changed (added, edited or
+        # cleared). Announce it as that — not as a fresh vote.
+        "note_only": isinstance(result, str) and result in ("AU", "AUW"),
     }
 
 
@@ -333,7 +353,7 @@ def vote_maybe_locked(chat_id, user_id, first_name, username=None, comment=None,
     """vote_maybe's body for a caller already holding the write lock."""
     rc_number, rc = resolve_rollcall_ref(chat_id, rc_number, rollcall_id)
     user = User(first_name, username, user_id, rc.allNames)
-    user.comment = clean_comment(comment)
+    user.comment = _note_for(user, comment, (rc.maybeList,))
 
     if isinstance(user.user_id, int):
         upsert_chat_member(chat_id, user.user_id, first_name, username)
@@ -368,4 +388,7 @@ def vote_maybe_locked(chat_id, user_id, first_name, username=None, comment=None,
         "rollcall": serialize_rollcall(rc, rc_number),
         "user": serialize_user(user),
         "rc_number_1based": rc_number + 1,
+        # Already in this list: only the note changed (added, edited or
+        # cleared). Announce it as that — not as a fresh vote.
+        "note_only": isinstance(result, str) and result in ("AU", "AUW"),
     }

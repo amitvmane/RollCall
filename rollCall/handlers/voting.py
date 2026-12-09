@@ -65,11 +65,24 @@ def _waitlisted_text(cid: int, name: str, result: dict) -> str:
             f"({len(rc.inList)}/{rc.inListLimit}), added to the waitlist.")
 
 
+def _note_line(who: str, label: str, result: dict, md: bool = True) -> str:
+    """Already in that list and only the note changed: say that — it used to
+    read "→ IN for …" as if they had just joined. ``who`` is ready to print
+    (Markdown-safe when ``md``)."""
+    esc = _esc_md if md else (lambda t: t)
+    note = (result.get("user") or {}).get("comment") or ""
+    title = esc(result["rollcall"]["title"])
+    tail = f"note: {esc(note)}" if note else "note cleared"
+    return f"📝 {who} is still {label} for '{title}' (ID: {result['rc_number_1based']}) — {tail}"
+
+
 def _vote_line(who_md: str, label: str, result: dict) -> str:
     """One shape for every vote announcement, typed or tapped:
     "@bob (Bob) → IN for 'Sunday Football' (ID: 1)" — what the panel
     buttons already said. Typed votes said "is now IN!" without naming
     the rollcall. ``who_md`` is already Markdown-safe."""
+    if result.get("note_only"):
+        return _note_line(who_md, label, result)
     title = _esc_md(result["rollcall"]["title"])
     return f"{who_md} → {label} for '{title}' (ID: {result['rc_number_1based']})"
 
@@ -138,7 +151,14 @@ async def in_user(message):
         # Format response
         # Saved. From here on every Telegram call is best_effort: a refused
         # reply must not be reported to the voter as a failed vote.
-        if result["action"] == "waitlisted":
+        if result["action"] == "waitlisted" and result.get("note_only"):
+            if not manager.get_shh_mode(cid):
+                from models import User
+                u = User(display_name, username, user_id, [])
+                await best_effort(bot.send_message(
+                    cid, _note_line(format_mention_with_name_md(u), "WAITING", result),
+                    parse_mode="Markdown"), "waitlist note", cid)
+        elif result["action"] == "waitlisted":
             if not manager.get_shh_mode(cid):
                 await best_effort(bot.send_message(
                     cid, _waitlisted_text(cid, display_name, result)),

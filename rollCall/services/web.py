@@ -336,6 +336,9 @@ async def vote_by_token(
                                     (rc.outList, "out"), (rc.maybeList, "maybe"))
          if any(u.user_id == me for u in lst)), None)
     out["changed"] = vote_result is not None or replaced is not None
+    # Only the note changed (already in that list): the group hears "note
+    # updated", not a fresh "→ IN".
+    out["note_only"] = bool(vote_result and vote_result.get("note_only")) and replaced is None
     # Carried out-of-band (the route pops it) so the caller can announce the
     # waitlist→IN promotion this vote caused. Without it a web /out frees a
     # slot and the promoted member is never told.

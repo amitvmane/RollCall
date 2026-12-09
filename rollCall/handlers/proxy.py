@@ -28,6 +28,9 @@ from utils.text import callback_key
 
 def _proxy_line(name: str, label: str, result: dict) -> str:
     """Same shape as a member's vote: "Raju → IN for 'Sunday' (ID: 1)"."""
+    if result.get("note_only"):
+        from handlers.voting import _note_line
+        return _note_line(name, label, result, md=False)
     return f"{name} → {label} for '{result['rollcall']['title']}' (ID: {result['rc_number_1based']})"
 
 
@@ -92,7 +95,10 @@ async def set_in_for(message):
             proxy_name, comment, rc_number
         )
 
-        if result["action"] == "waitlisted":
+        if result["action"] == "waitlisted" and result.get("note_only"):
+            if not manager.get_shh_mode(cid):
+                await bot.send_message(cid, _proxy_line(proxy_name, "WAITING", result))
+        elif result["action"] == "waitlisted":
             if not manager.get_shh_mode(cid):
                 from handlers.voting import _waitlisted_text
                 await bot.send_message(cid, _waitlisted_text(cid, proxy_name, result))

@@ -270,7 +270,7 @@ async def schedules_command(message):
     cid = message.chat.id
     try:
         if await admin_rights(message, manager) is False:
-            raise insufficientPermissions("Error - user does not have sufficient permissions for this operation")
+            raise insufficientPermissions("Only an admin can do that.")
         await _send_schedules(cid)
     except (insufficientPermissions,) as e:
         await reply_error(cid, e)
@@ -358,7 +358,7 @@ async def calendar_command(message):
 async def schedule_template_cmd(message):
     try:
         if await admin_rights(message, manager) is False:
-            raise insufficientPermissions("Error - user does not have sufficient permissions for this operation")
+            raise insufficientPermissions("Only an admin can do that.")
 
         cid = message.chat.id
         parts = message.text.strip().split()
@@ -572,7 +572,7 @@ async def set_template(message):
         cid = message.chat.id
 
         if await admin_rights(message, manager) is False:
-            await bot.send_message(cid, "Error - User does not have sufficient permissions for this operation")
+            await bot.send_message(cid, "Only an admin can do that.")
             return
 
         msg = message.text.strip()
@@ -727,7 +727,7 @@ async def schedule_once_command(message):
     try:
         cid = message.chat.id
         if await admin_rights(message, manager) is False:
-            raise insufficientPermissions("Error - user does not have sufficient permissions for this operation")
+            raise insufficientPermissions("Only an admin can do that.")
 
         msg = message.text.strip()
         msg = msg.replace("\u201c", '"').replace("\u201d", '"').replace("\u2018", "'").replace("\u2019", "'")
@@ -956,7 +956,7 @@ async def cancel_once_command(message):
     cid = message.chat.id
     try:
         if await admin_rights(message, manager) is False:
-            raise insufficientPermissions("Error - user does not have sufficient permissions for this operation")
+            raise insufficientPermissions("Only an admin can do that.")
         pending = templates_svc.list_pending_once(cid)
         if not pending:
             await bot.send_message(cid, "Nothing is scheduled to open once. (/schedule_once sets one up.)")

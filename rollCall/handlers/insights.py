@@ -39,7 +39,7 @@ def _args(message) -> list:
 
 async def _require_admin(message):
     if not await admin_rights(message, manager):
-        raise insufficientPermissions("Error - user does not have sufficient permissions for this operation")
+        raise insufficientPermissions("Only an admin can do that.")
 
 
 def _mode_text(m: dict) -> str:

@@ -87,7 +87,7 @@ class TestMultiRollcallRouting(IntegrationBase):
     async def test_erc_with_no_active_rollcall_sends_error(self):
         await self.end_roll_call(self.msg("/erc", ADMIN_USER))
         texts = self.sent_texts()
-        self.assertTrue(any("not active" in t.lower() for t in texts))
+        self.assertTrue(any("no rollcall is open" in t.lower() for t in texts))
 
     async def test_sif_routes_to_second_rollcall(self):
         await self.start_rc("First")

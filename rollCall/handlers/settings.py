@@ -34,9 +34,9 @@ def _ts() -> str:
 async def set_rollcall_time(message):
     try:
         if roll_call_not_started(message, manager) is False:
-            raise rollCallNotStarted("Roll call is not active")
+            raise rollCallNotStarted("No rollcall is open right now — an admin can start one with /src.")
         if await admin_rights(message, manager) is False:
-            raise insufficientPermissions("Error - user does not have sufficient permissions for this operation")
+            raise insufficientPermissions("Only an admin can do that.")
         if len(message.text.split(" ")) == 1:
             raise parameterMissing("invalid datetime format, refer help section for details")
         cid = message.chat.id
@@ -91,9 +91,9 @@ async def reminder(message):
 
     try:
         if roll_call_not_started(message, manager) is False:
-            raise rollCallNotStarted("Roll call is not active")
+            raise rollCallNotStarted("No rollcall is open right now — an admin can start one with /src.")
         if await admin_rights(message, manager) is False:
-            raise insufficientPermissions("Error - user does not have sufficient permissions for this operation")
+            raise insufficientPermissions("Only an admin can do that.")
 
         if len(pmts) > 0 and pmts[0] != 'cancel' and len(pmts[0]) == 2:
             if pmts[0][0] == "0":
@@ -147,7 +147,7 @@ async def event_fee(message):
 
     try:
         if await admin_rights(message, manager) is False:
-            raise insufficientPermissions("Error - user does not have sufficient permissions for this operation")
+            raise insufficientPermissions("Only an admin can do that.")
 
         has_active = roll_call_not_started(message, manager)  # True = rollcall running
 
@@ -172,7 +172,7 @@ async def event_fee(message):
             settings_svc.set_event_fee(cid, event_price, message.from_user.id, message.from_user.first_name, rc_number)
             rc = manager.get_rollcall(cid, rc_number)
             if not manager.get_shh_mode(cid):
-                await bot.send_message(cid, f"Event Fee set to {event_price}\n\nAdditional unknown/penalty fees are not included and needs to be handled separately.")
+                await bot.send_message(cid, f"Event Fee set to {event_price}\n\nAdditional unknown/penalty fees are not included and need to be handled separately.")
             from handlers.lifecycle import _update_panel
             await _update_panel(cid, rc_number + 1, rc)
         else:
@@ -185,7 +185,7 @@ async def event_fee(message):
             unsettled = db.get_unsettled_rollcalls(cid)
             if rc_number < 0 or rc_number >= len(unsettled):
                 if not unsettled:
-                    raise rollCallNotStarted("Roll call is not active and no unclosed game found. Start a new rollcall with /rc.")
+                    raise rollCallNotStarted("No rollcall is open and no ended game is waiting to be settled. Start one with /src.")
                 raise incorrectParameter(
                     f"::{rc_number + 1} doesn't exist — there {'is' if len(unsettled) == 1 else 'are'} "
                     f"{len(unsettled)} unsettled game(s). Check /settle_dues."
@@ -214,9 +214,9 @@ async def individual_fee(message):
 
     try:
         if roll_call_not_started(message, manager) is False:
-            raise rollCallNotStarted("Roll call is not active")
+            raise rollCallNotStarted("No rollcall is open right now — an admin can start one with /src.")
         if await admin_rights(message, manager) is False:
-            raise insufficientPermissions("Error - user does not have sufficient permissions for this operation")
+            raise insufficientPermissions("Only an admin can do that.")
 
         if len(pmts) > 0 and "::" in pmts[-1]:
             try:
@@ -240,7 +240,7 @@ async def set_location(message):
     cid = message.chat.id
     try:
         if roll_call_not_started(message, manager) is False:
-            raise rollCallNotStarted("Roll call is not active")
+            raise rollCallNotStarted("No rollcall is open right now — an admin can start one with /src.")
 
         pmts = [p for p in message.text.split(" ")[1:] if p]
         rc_number = 0
@@ -264,7 +264,7 @@ async def set_location(message):
                 "An admin can set it: /location <place>"))
             return
         if await admin_rights(message, manager) is False:
-            raise insufficientPermissions("Error - user does not have sufficient permissions for this operation")
+            raise insufficientPermissions("Only an admin can do that.")
         settings_svc.set_location(cid, place, message.from_user.id, message.from_user.first_name, rc_number)
         rc = manager.get_rollcall(cid, rc_number)
 
@@ -286,7 +286,7 @@ async def wait_limit(message):
         return
     try:
         if roll_call_not_started(message, manager) is False:
-            raise rollCallNotStarted("Roll call is not active")
+            raise rollCallNotStarted("No rollcall is open right now — an admin can start one with /src.")
 
         msg = message.text
         cid = message.chat.id

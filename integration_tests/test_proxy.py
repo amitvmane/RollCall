@@ -59,13 +59,13 @@ class TestProxyCommands(IntegrationBase):
     async def test_sif_no_rollcall_sends_error(self):
         await self.set_in_for(self.msg("/sif Alice", ADMIN_USER))
         texts = self.sent_texts()
-        self.assertTrue(any("not active" in t.lower() for t in texts))
+        self.assertTrue(any("no rollcall is open" in t.lower() for t in texts))
 
     async def test_sif_no_name_sends_error(self):
         await self.start_rc()
         await self.set_in_for(self.msg("/sif", ADMIN_USER))
         texts = self.sent_texts()
-        self.assertTrue(any("missing" in t.lower() for t in texts))
+        self.assertTrue(any("name after the command" in t.lower() for t in texts))
 
     async def test_sof_moves_proxy_from_in_to_out(self):
         await self.start_rc()

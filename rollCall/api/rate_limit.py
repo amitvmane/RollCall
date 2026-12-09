@@ -113,6 +113,21 @@ def _bucket_key(request: Request, now: float = None) -> str:
             from db import _hash_token
             if _is_valid_token(_hash_token(raw), now):
                 return "token:" + hashlib.sha256(raw.encode()).hexdigest()[:24]
+    # A signed-in web visitor (a validly SIGNED identity token — HMAC and
+    # expiry only, no database) gets a bucket of their own. Otherwise
+    # everyone behind one address shares one: a group on the same Wi-Fi or
+    # mobile carrier NAT opening the page together after the panel goes up
+    # hit 60/min in a few page loads. A forged or random token fails the
+    # signature and stays on the IP bucket, so it buys nothing.
+    idt = request.headers.get("X-Identity-Token", "")
+    if idt:
+        try:
+            from api.identity import _verify
+            uid = _verify(idt, None)
+        except Exception:
+            uid = None
+        if uid is not None:
+            return f"user:{uid}"
     client = request.client
     return f"ip:{client.host if client else 'unknown'}"
 

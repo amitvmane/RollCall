@@ -282,12 +282,21 @@ body.modal-open{overflow:hidden}
   .brand-install-btn{padding:0;width:32px;display:flex;align-items:center;justify-content:center;font-size:1rem}
   .brand-install-btn .inst-word{display:none}
   .brand-actions{gap:5px;flex-shrink:0}
-  /* Last resort: the wordmark truncates before any control is pushed off. */
-  .brand-inner{min-width:0}
+  /* Last resort: the wordmark truncates before any control is pushed off —
+     and nothing on the left may spill under the controls (the viewers badge
+     did, over Install / 🔔 / ⚙, on every phone width). */
+  .brand-inner{min-width:0;overflow:hidden}
   .brand-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 }
 /* Tighter still on the smallest phones: the brand wordmark yields before any
    control does, since the controls are what you came to press. */
+@media(max-width:520px){
+  .presence-badge .pb-word{display:none}
+}
+/* The smallest phones have room for the logo and the controls, not the badge. */
+@media(max-width:359px){
+  .presence-badge{display:none}
+}
 @media(max-width:400px){
   .brand-name{font-size:1rem}
   .brand-actions{gap:4px}

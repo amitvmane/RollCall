@@ -157,7 +157,7 @@ const ROUTES = [
   [/\/identities\/suggestions$/, { suggestions: [] }],
   [/\/identities$/, { identities: [], groups: [], discarded: [], standalone: [] }],
   [/\/stats/, { sessions: 81, avg_attendance: 11.1, members: 128, leaderboard: [], recent: [] }],
-  [/\/presence/, { viewers: 1 }],
+  [/\/presence/, { active_now: 18, total_views: 240 }],   // the fields app.js reads — { viewers } never showed the badge
   [/\/dues\//, { enabled: false }],
   [/\/upcoming/, { items: [] }],
 ];
@@ -274,10 +274,12 @@ const WIDTHS = [
           // reported a 0px gap while the group switcher was genuinely 1px
           // under the notification bell at 320px.
           const vis = el => el && el.offsetParent !== null;
-          const left = [...document.querySelectorAll(".brand-inner *")].filter(vis).pop();
+          // The right-most edge of ANYTHING drawn on the left (the viewers
+          // badge sits after the wordmark and ran under Install / 🔔 / ⚙).
+          const lefts = [...document.querySelectorAll(".brand-inner *")].filter(vis);
           const right = [...document.querySelectorAll(".brand-actions > *")].filter(vis)[0];
-          if (!left || !right) return 0;
-          return Math.round(left.getBoundingClientRect().right
+          if (!lefts.length || !right) return 0;
+          return Math.round(Math.max(...lefts.map(e => e.getBoundingClientRect().right))
                             - right.getBoundingClientRect().left);
         })(),
       };
@@ -1662,6 +1664,36 @@ const WIDTHS = [
     await p2.evaluate(() => localStorage.clear());
     console.log(`  teams quiet: background sync runs when idle (${idleGets}), holds off after a tap on the teams card`);
     await p2.close();
+  }
+
+  // A crowd opening the page at once from one address (venue Wi-Fi, carrier
+  // NAT) gets a 429 on the group load: the page waits and tries again, it
+  // doesn't show "Rate limit: 60 requests / 60s" as if the link were bad.
+  {
+    const p3 = await browser.newPage();
+    await p3.setViewport({ width: 320, height: 800 });
+    await p3.setRequestInterception(true);
+    let groupHits = 0;
+    p3.on("request", req => {
+      const u = req.url().split("?")[0];
+      if (/\/api\/v1\/web\/group\/testtoken123$/.test(u)) {
+        groupHits++;
+        if (groupHits === 1) return req.respond({ status: 429, contentType: "application/json",
+          headers: { "Retry-After": "2" }, body: JSON.stringify({ detail: "Rate limit: 60 requests / 60s. Retry after 2s." }) });
+      }
+      req.continue();
+    });
+    await p3.goto(`${BASE}/web/group/testtoken123`, { waitUntil: "load" });
+    await new Promise(r => setTimeout(r, 600));
+    const waiting = await p3.evaluate(() => document.querySelector("#loading p")?.textContent || "");
+    if (!/trying again/i.test(waiting)) failures.push(`busy retry: loading text was "${waiting}" after a 429`);
+    await new Promise(r => setTimeout(r, 3000));
+    const st = await p3.evaluate(() => ({
+      err: !document.getElementById("error-screen").classList.contains("hidden"),
+      main: !document.getElementById("main").classList.contains("hidden") }));
+    if (st.err || !st.main || groupHits < 2) failures.push(`busy retry: page did not recover after a 429 (${JSON.stringify(st)}, ${groupHits} loads)`);
+    else console.log("  busy retry: a 429 on the group load waits and loads, no error screen");
+    await p3.close();
   }
 
   // Lineup, 3 teams (services/lineup.py layout "boards"): a half-pitch per

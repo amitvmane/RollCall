@@ -71,7 +71,7 @@ def _waitlisted_text(cid: int, name: str, result: dict) -> str:
 async def in_user(message):
     try:
         if roll_call_not_started(message, manager) is False:
-            raise rollCallNotStarted("Roll call is not active")
+            raise rollCallNotStarted("No rollcall is open right now — an admin can start one with /src.")
         if _is_rate_limited(message.chat.id, message.from_user.id):
             raise rateLimited("You're voting too fast — please wait a moment and try again.")
 
@@ -159,7 +159,7 @@ async def in_user(message):
 async def out_user(message):
     try:
         if roll_call_not_started(message, manager) is False:
-            raise rollCallNotStarted("Roll call is not active")
+            raise rollCallNotStarted("No rollcall is open right now — an admin can start one with /src.")
         if _is_rate_limited(message.chat.id, message.from_user.id):
             raise rateLimited("You're voting too fast — please wait a moment and try again.")
 
@@ -218,7 +218,7 @@ async def out_user(message):
 async def maybe_user(message):
     try:
         if roll_call_not_started(message, manager) is False:
-            raise rollCallNotStarted("Roll call is not active")
+            raise rollCallNotStarted("No rollcall is open right now — an admin can start one with /src.")
         if _is_rate_limited(message.chat.id, message.from_user.id):
             raise rateLimited("You're voting too fast — please wait a moment and try again.")
 

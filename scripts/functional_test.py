@@ -1752,6 +1752,48 @@ async def phase_teams():
     record("/teams off hides teams again", ok, d)
 
 
+async def phase_ux_copy():
+    """What members read (UX review 2026-12-09): list replies, the end
+    summary, the renumber notice and everyday error replies."""
+    print("\n=== Phase: UX copy ===\n")
+    out = await feed("/in", BOB)
+    ok, d = contains(out, "No rollcall is open right now", "/src")
+    record("/in with nothing open says how to start one (not 'Roll call is not active')", ok, d)
+
+    await feed("/src Friday Futsal", ALICE)
+    await feed("/src Tuesday Badminton", ALICE)
+    bot_state._rate_limits.clear()
+    await feed("/in ::2", CAROL)
+    out = await feed("/whos_in ::2", EVE)
+    t = text_of(out)
+    record("/whos_in with several open: the title on its own line, then the list",
+           t.startswith("Tuesday Badminton (ID: 2)\nIn:\n1. Carol") and not t.endswith("\n"), repr(t[:80]))
+    out = await feed("/sif", ALICE)
+    ok, d = contains(out, "name after the command", "/sif Raju")
+    record("/sif without a name says what to type", ok, d)
+
+    _outbound.clear()
+    out = await feed("/erc ::2", ALICE)
+    await _settle()
+    out += list(_outbound)
+    t = text_of(out)
+    record("ending the LAST rollcall posts no 'IDs updated' notice and no re-posted rollcall",
+           "IDs updated" not in t and "Rollcall number 1" not in t and not has_panel_send(out), t[-200:])
+    record("the end summary of a free game with OUT/MAYBE empty: no 'Nobody' sections, no 'if paid' line",
+           "Out:\nNobody" not in t and "Maybe:\nNobody" not in t and "In case of a paid event" not in t, t[:300])
+
+    await feed("/src Sunday Football", ALICE)
+    _outbound.clear()
+    await feed_cb("btn_end_2", ALICE)
+    out = await feed_cb("btn_endconfirm_2", ALICE)
+    await _settle()
+    out += list(_outbound)
+    t = text_of(out)
+    record("ending the last rollcall from its button doesn't re-post the others as new panels",
+           "IDs updated" not in t and not has_panel_send(out), t[-200:])
+    await feed("/erc", ALICE)
+
+
 async def phase_teams_live_sheets():
     """Team sheets already in the chat follow changes made anywhere — the
     web page, another sheet, a vote — by EDITING in place: no new message,
@@ -3228,6 +3270,7 @@ async def run_all():
     await phase_insights()
     await phase_teams()
     await phase_teams_live_sheets()
+    await phase_ux_copy()
     await phase_buzz_mute()
     await phase_web_only_group()
 

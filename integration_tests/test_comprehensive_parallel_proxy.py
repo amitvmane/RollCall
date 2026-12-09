@@ -622,7 +622,7 @@ class TestCommandCornerCases(IntegrationBase):
 
     async def test_in_without_rollcall_sends_error(self):
         await self.vote_in(USERS[0])
-        self.assertTrue(any("not active" in t.lower() for t in self.sent_texts()))
+        self.assertTrue(any("no rollcall is open" in t.lower() for t in self.sent_texts()))
 
     async def test_out_without_being_in_is_ok(self):
         await self.start_rc()
@@ -632,7 +632,7 @@ class TestCommandCornerCases(IntegrationBase):
 
     async def test_maybe_without_rollcall_sends_error(self):
         await self.vote_maybe(USERS[0])
-        self.assertTrue(any("not active" in t.lower() for t in self.sent_texts()))
+        self.assertTrue(any("no rollcall is open" in t.lower() for t in self.sent_texts()))
 
     async def test_in_with_comment_stored_correctly(self):
         await self.start_rc()
@@ -717,7 +717,7 @@ class TestCommandCornerCases(IntegrationBase):
     async def test_sif_no_name_sends_error(self):
         await self.start_rc()
         await self.set_in_for(self.msg("/sif", ADMIN_USER))
-        self.assertTrue(any("missing" in t.lower() for t in self.sent_texts()))
+        self.assertTrue(any("name after the command" in t.lower() for t in self.sent_texts()))
 
     async def test_sof_proxy_not_in_any_list_still_adds_to_out(self):
         await self.start_rc()
@@ -733,7 +733,7 @@ class TestCommandCornerCases(IntegrationBase):
         await self.start_rc()
         await self.vote_in(USERS[0], rc_suffix="::99")
         self.assertTrue(any(
-            "not active" in t.lower() or "doesn't exist" in t.lower() or "not started" in t.lower()
+            "no rollcall is open" in t.lower() or "doesn't exist" in t.lower() or "not started" in t.lower()
             for t in self.sent_texts()
         ))
 
@@ -741,7 +741,7 @@ class TestCommandCornerCases(IntegrationBase):
         await self.start_rc()
         await self.set_in_for(self.msg("/sif Alice ::5", ADMIN_USER))
         self.assertTrue(any(
-            "not active" in t.lower() or "doesn't exist" in t.lower() or "not started" in t.lower()
+            "no rollcall is open" in t.lower() or "doesn't exist" in t.lower() or "not started" in t.lower()
             for t in self.sent_texts()
         ))
 

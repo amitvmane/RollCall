@@ -46,7 +46,7 @@ class TestWaitLimit(IntegrationBase):
     async def test_sl_no_rollcall_sends_error(self):
         await self.wait_limit(self.msg("/sl 5", ADMIN_USER))
         texts = self.sent_texts()
-        self.assertTrue(any("not active" in t.lower() for t in texts))
+        self.assertTrue(any("no rollcall is open" in t.lower() for t in texts))
 
     async def test_sl_zero_clears_cap(self):
         await self.start_rc()
@@ -81,7 +81,7 @@ class TestEventFee(IntegrationBase):
     async def test_ef_no_rollcall_sends_error(self):
         await self.event_fee(self.msg("/ef $10", ADMIN_USER))
         texts = self.sent_texts()
-        self.assertTrue(any("not active" in t.lower() for t in texts))
+        self.assertTrue(any("no rollcall is open" in t.lower() for t in texts))
 
     async def test_ef_invalid_value_sends_error(self):
         await self.start_rc()
@@ -103,7 +103,7 @@ class TestIndividualFee(IntegrationBase):
     async def test_if_no_rollcall_sends_error(self):
         await self.individual_fee(self.msg("/if", ADMIN_USER))
         texts = self.sent_texts()
-        self.assertTrue(any("not active" in t.lower() for t in texts))
+        self.assertTrue(any("no rollcall is open" in t.lower() for t in texts))
 
     async def test_if_no_event_fee_sends_error(self):
         await self.start_rc()
@@ -168,7 +168,7 @@ class TestLocation(IntegrationBase):
     async def test_loc_no_rollcall_sends_error(self):
         await self.set_location(self.msg("/loc Central Park", ADMIN_USER))
         texts = self.sent_texts()
-        self.assertTrue(any("not active" in t.lower() for t in texts))
+        self.assertTrue(any("no rollcall is open" in t.lower() for t in texts))
 
     async def test_loc_no_args_sends_error(self):
         await self.start_rc()
@@ -194,7 +194,7 @@ class TestSetRollcallTime(IntegrationBase):
     async def test_srt_no_rollcall_sends_error(self):
         await self.set_rollcall_time(self.msg("/srt 01-01-2099 10:00", ADMIN_USER))
         texts = self.sent_texts()
-        self.assertTrue(any("not active" in t.lower() for t in texts))
+        self.assertTrue(any("no rollcall is open" in t.lower() for t in texts))
 
     async def test_srt_no_args_sends_error(self):
         await self.start_rc()
@@ -235,7 +235,7 @@ class TestSetRollcallReminder(IntegrationBase):
     async def test_srr_no_rollcall_sends_error(self):
         await self.reminder(self.msg("/srr 2", ADMIN_USER))
         texts = self.sent_texts()
-        self.assertTrue(any("not active" in t.lower() for t in texts))
+        self.assertTrue(any("no rollcall is open" in t.lower() for t in texts))
 
     async def test_srr_no_finalize_date_sends_error(self):
         await self.start_rc()

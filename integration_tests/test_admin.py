@@ -39,13 +39,13 @@ class TestDeleteUser(IntegrationBase):
     async def test_delete_user_no_rollcall_sends_error(self):
         await self.delete_user(self.msg("/delete_user Alice", ADMIN_USER))
         texts = self.sent_texts()
-        self.assertTrue(any("not active" in t.lower() for t in texts))
+        self.assertTrue(any("no rollcall is open" in t.lower() for t in texts))
 
     async def test_delete_user_no_name_sends_error(self):
         await self.start_rc()
         await self.delete_user(self.msg("/delete_user", ADMIN_USER))
         texts = self.sent_texts()
-        self.assertTrue(any("missing" in t.lower() or "username" in t.lower() for t in texts))
+        self.assertTrue(any("name after the command" in t.lower() for t in texts))
 
     async def test_delete_user_from_out_list(self):
         await self.start_rc()
@@ -109,7 +109,7 @@ class TestSetStatus(IntegrationBase):
     async def test_set_status_no_rollcall_sends_error(self):
         await self.set_status_override(self.msg("/set_status Alice in", ADMIN_USER))
         texts = self.sent_texts()
-        self.assertTrue(any("not active" in t.lower() for t in texts))
+        self.assertTrue(any("no rollcall is open" in t.lower() for t in texts))
 
     async def test_set_status_moves_to_maybe(self):
         await self.start_rc()

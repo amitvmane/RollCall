@@ -344,9 +344,12 @@ class RollCall:
             fee_note = ((f"💰 Per head: {_ind_fee}\n" if _ind_fee is not None else "")
                         + "Additional unknown/penalty fees are not included and need to be handled separately.\n\n")
         else:
-            fee_note = "In case of a paid event, reach out to the organiser for payment contribution.\n\n"
-        return (self._heading() + fee_note + _in_section + self.outListText() + self.maybeListText()
-                + (self.waitListText() if self.waitListText() != 'Waiting:\nNobody' else '')).rstrip("\n")
+            fee_note = ""      # no fee set: nothing to say (a generic "if paid…" line sat on every free game)
+        # Like the panel: an empty OUT / MAYBE / waiting list isn't shown.
+        return (self._heading() + fee_note + _in_section
+                + (self.outListText() if self.outList else "")
+                + (self.maybeListText() if self.maybeList else "")
+                + (self.waitListText() if self.waitList else "")).rstrip("\n")
 
     # DELETE A USER
     def delete_user(self, name):

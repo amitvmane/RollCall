@@ -24,12 +24,22 @@ from utils.text import parse_rc_suffix
 from datetime import datetime
 
 
+def _list_reply(rc, rc_number: int, rollcalls, text: str) -> str:
+    """One list of one rollcall. With several open, a heading line names
+    which one (it used to run into the list: "Friday Futsal In:"); with
+    one, no stray leading space or trailing blank lines."""
+    body = text.strip()
+    if len(rollcalls) > 1:
+        return f"{rc.title} (ID: {rc_number + 1})\n{body}"
+    return body
+
+
 @bot.message_handler(func=lambda message: message.text.lower().split("@")[0].split(" ")[0] == "/whos_in")
 @bot.message_handler(func=lambda message: message.text.lower().split("@")[0].split(" ")[0] == "/wi")
 async def whos_in(message):
     try:
         if roll_call_not_started(message, manager) is False:
-            raise rollCallNotStarted("Roll call is not active")
+            raise rollCallNotStarted("No rollcall is open right now — an admin can start one with /src.")
 
         cid = message.chat.id
         pmts = message.text.split(" ")[1:]
@@ -40,7 +50,7 @@ async def whos_in(message):
 
         rc = manager.get_rollcall(cid, rc_number)
         rollcalls = manager.get_rollcalls(cid)
-        await bot.send_message(cid, f"{rc.title if len(rollcalls) > 1 else ''} {rc.inListText()}")
+        await bot.send_message(cid, _list_reply(rc, rc_number, rollcalls, rc.inListText()))
 
     except Exception as e:
         await reply_error(message, e)
@@ -51,7 +61,7 @@ async def whos_in(message):
 async def whos_out(message):
     try:
         if roll_call_not_started(message, manager) is False:
-            raise rollCallNotStarted("Roll call is not active")
+            raise rollCallNotStarted("No rollcall is open right now — an admin can start one with /src.")
 
         cid = message.chat.id
         pmts = message.text.split(" ")[1:]
@@ -62,7 +72,7 @@ async def whos_out(message):
 
         rc = manager.get_rollcall(cid, rc_number)
         rollcalls = manager.get_rollcalls(cid)
-        await bot.send_message(cid, f"{rc.title if len(rollcalls) > 1 else ''} {rc.outListText()}")
+        await bot.send_message(cid, _list_reply(rc, rc_number, rollcalls, rc.outListText()))
 
     except Exception as e:
         await reply_error(message, e)
@@ -73,7 +83,7 @@ async def whos_out(message):
 async def whos_maybe(message):
     try:
         if roll_call_not_started(message, manager) is False:
-            raise rollCallNotStarted("Roll call is not active")
+            raise rollCallNotStarted("No rollcall is open right now — an admin can start one with /src.")
 
         cid = message.chat.id
         pmts = message.text.split(" ")[1:]
@@ -84,7 +94,7 @@ async def whos_maybe(message):
 
         rc = manager.get_rollcall(cid, rc_number)
         rollcalls = manager.get_rollcalls(cid)
-        await bot.send_message(cid, f"{rc.title if len(rollcalls) > 1 else ''} {rc.maybeListText()}")
+        await bot.send_message(cid, _list_reply(rc, rc_number, rollcalls, rc.maybeListText()))
 
     except Exception as e:
         await reply_error(message, e)
@@ -95,7 +105,7 @@ async def whos_maybe(message):
 async def whos_waiting(message):
     try:
         if roll_call_not_started(message, manager) is False:
-            raise rollCallNotStarted("Roll call is not active")
+            raise rollCallNotStarted("No rollcall is open right now — an admin can start one with /src.")
 
         cid = message.chat.id
         pmts = message.text.split(" ")[1:]
@@ -106,7 +116,7 @@ async def whos_waiting(message):
 
         rc = manager.get_rollcall(cid, rc_number)
         rollcalls = manager.get_rollcalls(cid)
-        await bot.send_message(cid, f"{rc.title if len(rollcalls) > 1 else ''} {rc.waitListText()}")
+        await bot.send_message(cid, _list_reply(rc, rc_number, rollcalls, rc.waitListText()))
 
     except Exception as e:
         await reply_error(message, e)
@@ -166,7 +176,7 @@ async def buzz_command(message):
     cid = message.chat.id
     try:
         if await admin_rights(message, manager) is False:
-            raise insufficientPermissions("Error - user does not have sufficient permissions for this operation")
+            raise insufficientPermissions("Only an admin can do that.")
 
         if _is_buzz_rate_limited(cid):
             remaining = int(_BUZZ_COOLDOWN_SECONDS - (datetime.now().timestamp() - _buzz_cooldowns.get(cid, 0))) + 1

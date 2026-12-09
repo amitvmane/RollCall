@@ -211,7 +211,9 @@ async def _post_end_cleanup(cid: int, ended_number: int, result: dict, rc_title:
                                            reply_markup=ghost_markup), "ghost prompt", cid)
 
     updated_rollcalls = manager.get_rollcalls(cid)
-    if updated_rollcalls:
+    # Only when a number actually changed: ending the last rollcall used to
+    # post "IDs updated:" with nothing under it and re-post every other one.
+    if updated_rollcalls and result.get("renumbered"):
         lines = [f"⚠️ Rollcall #{ended_number} ended. IDs updated:"]
         for entry in result["renumbered"]:
             lines.append(f"  #{entry['old']} '{entry['title']}' → #{entry['new']}")
@@ -239,7 +241,9 @@ async def _post_cancel_cleanup(cid: int, ended_number: int, result: dict, retire
     await _strip_panel(cid, retired)
 
     updated_rollcalls = manager.get_rollcalls(cid)
-    if updated_rollcalls:
+    # Only when a number actually changed: ending the last rollcall used to
+    # post "IDs updated:" with nothing under it and re-post every other one.
+    if updated_rollcalls and result.get("renumbered"):
         lines = [f"⚠️ Rollcall #{ended_number} cancelled. IDs updated:"]
         for entry in result["renumbered"]:
             lines.append(f"  #{entry['old']} '{entry['title']}' → #{entry['new']}")
@@ -599,7 +603,7 @@ async def start_roll_call(message):
 
     try:
         if await admin_rights(message, manager) is False:
-            raise insufficientPermissions("Error - user does not have sufficient permissions for this operation")
+            raise insufficientPermissions("Only an admin can do that.")
 
         arr = msg.split(" ")
         title_tokens, repeat_type = _extract_repeat_flag(arr[1:])
@@ -651,7 +655,7 @@ async def repeat_roll_call(message):
     cid = message.chat.id
     try:
         if await admin_rights(message, manager) is False:
-            raise insufficientPermissions("Error - user does not have sufficient permissions for this operation")
+            raise insufficientPermissions("Only an admin can do that.")
 
         _tokens, repeat_type = _extract_repeat_flag(message.text.split(" ")[1:])
         if repeat_type and repeat_type not in _REPEAT_TYPES:
@@ -722,9 +726,9 @@ async def repeat_roll_call(message):
 async def end_roll_call(message):
     try:
         if roll_call_not_started(message, manager) is False:
-            raise rollCallNotStarted("Roll call is not active")
+            raise rollCallNotStarted("No rollcall is open right now — an admin can start one with /src.")
         if await admin_rights(message, manager) is False:
-            raise insufficientPermissions("Error - user does not have sufficient permissions for this operation")
+            raise insufficientPermissions("Only an admin can do that.")
         cid = message.chat.id
         pmts = message.text.split(" ")[1:]
         rc_number = 0
@@ -779,9 +783,9 @@ async def end_roll_call(message):
 async def cancel_roll_call(message):
     try:
         if roll_call_not_started(message, manager) is False:
-            raise rollCallNotStarted("Roll call is not active")
+            raise rollCallNotStarted("No rollcall is open right now — an admin can start one with /src.")
         if await admin_rights(message, manager) is False:
-            raise insufficientPermissions("Error - user does not have sufficient permissions for this operation")
+            raise insufficientPermissions("Only an admin can do that.")
         cid = message.chat.id
         pmts = message.text.split(" ")[1:]
         rc_number = 0
@@ -828,9 +832,9 @@ async def cancel_roll_call(message):
 async def set_title(message):
     try:
         if roll_call_not_started(message, manager) is False:
-            raise rollCallNotStarted("Roll call is not active")
+            raise rollCallNotStarted("No rollcall is open right now — an admin can start one with /src.")
         if await admin_rights(message, manager) is False:
-            raise insufficientPermissions("Error - user does not have sufficient permissions for this operation")
+            raise insufficientPermissions("Only an admin can do that.")
         elif len(message.text.split(" ")) <= 1:
             await bot.send_message(message.chat.id, "Input title is missing")
             return
@@ -880,7 +884,7 @@ async def show_panel(message):
         cid = message.chat.id
 
         if await admin_rights(message, manager) is False:
-            raise insufficientPermissions("Error - user does not have sufficient permissions for this operation")
+            raise insufficientPermissions("Only an admin can do that.")
 
         pmts = message.text.split(" ")[1:]
         rc_number = 0
@@ -1250,8 +1254,8 @@ async def _cb_end_confirm(call, cid: int, rc_number: int, rc) -> None:
                                            reply_markup=ghost_markup), "ghost prompt", cid)
 
     updated_rollcalls = manager.get_rollcalls(cid)
-    if not updated_rollcalls:
-        return
+    if not updated_rollcalls or not result.get("renumbered"):
+        return          # no number changed: the other panels are still right — no re-post, no ping
     if manager.get_shh_mode(cid):
         # No fresh panels in shh mode — correct the existing ones' "ID: N"
         # instead, as /erc does, so a typed `/in ::N` hits the right rollcall.

@@ -11,7 +11,7 @@ class TestWhosIn(IntegrationBase):
     async def test_wi_no_rollcall_sends_error(self):
         await self.whos_in(self.msg("/wi", ADMIN_USER))
         texts = self.sent_texts()
-        self.assertTrue(any("not active" in t.lower() or "active" in t.lower() for t in texts))
+        self.assertTrue(any("no rollcall is open" in t.lower() or "active" in t.lower() for t in texts))
 
     async def test_wi_shows_in_list(self):
         await self.start_rc()
@@ -36,7 +36,7 @@ class TestWhosOut(IntegrationBase):
     async def test_wo_no_rollcall_sends_error(self):
         await self.whos_out(self.msg("/wo", ADMIN_USER))
         texts = self.sent_texts()
-        self.assertTrue(any("not active" in t.lower() for t in texts))
+        self.assertTrue(any("no rollcall is open" in t.lower() for t in texts))
 
     async def test_wo_shows_out_list(self):
         await self.start_rc()
@@ -53,7 +53,7 @@ class TestWhosMaybe(IntegrationBase):
     async def test_wm_no_rollcall_sends_error(self):
         await self.whos_maybe(self.msg("/wm", ADMIN_USER))
         texts = self.sent_texts()
-        self.assertTrue(any("not active" in t.lower() for t in texts))
+        self.assertTrue(any("no rollcall is open" in t.lower() for t in texts))
 
     async def test_wm_shows_maybe_list(self):
         await self.start_rc()
@@ -69,7 +69,7 @@ class TestWhosWaiting(IntegrationBase):
     async def test_ww_no_rollcall_sends_error(self):
         await self.whos_waiting(self.msg("/ww", ADMIN_USER))
         texts = self.sent_texts()
-        self.assertTrue(any("not active" in t.lower() for t in texts))
+        self.assertTrue(any("no rollcall is open" in t.lower() for t in texts))
 
     async def test_ww_shows_waitlist(self):
         await self.start_rc()

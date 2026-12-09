@@ -85,7 +85,7 @@ def _decrement_attended(cid: int, in_users: list, selected: set) -> int:
 async def toggle_ghost_tracking(message):
     try:
         if await admin_rights(message, manager) is False:
-            raise insufficientPermissions("Error - user does not have sufficient permissions for this operation")
+            raise insufficientPermissions("Only an admin can do that.")
         cid = message.chat.id
         parts = message.text.strip().split()
         arg = parts[1].lower() if len(parts) > 1 else None
@@ -112,7 +112,7 @@ async def toggle_ghost_tracking(message):
 async def set_absent_limit(message):
     try:
         if await admin_rights(message, manager) is False:
-            raise insufficientPermissions("Error - user does not have sufficient permissions for this operation")
+            raise insufficientPermissions("Only an admin can do that.")
         cid = message.chat.id
         parts = message.text.strip().split()
         if len(parts) < 2:
@@ -140,7 +140,7 @@ async def set_absent_limit(message):
 async def clear_absent(message):
     try:
         if await admin_rights(message, manager) is False:
-            raise insufficientPermissions("Error - user does not have sufficient permissions for this operation")
+            raise insufficientPermissions("Only an admin can do that.")
         cid = message.chat.id
         parts = message.text.strip().split(None, 1)
         if len(parts) < 2:
@@ -172,7 +172,7 @@ async def clear_absent(message):
 async def mark_absent(message):
     try:
         if await admin_rights(message, manager) is False:
-            raise insufficientPermissions("Error - user does not have sufficient permissions for this operation")
+            raise insufficientPermissions("Only an admin can do that.")
         cid = message.chat.id
 
         if not manager.get_ghost_tracking_enabled(cid):

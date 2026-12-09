@@ -39,7 +39,7 @@ def _parse_proxy_args(text: str) -> tuple[int, str, str]:
         except ValueError:
             raise incorrectParameter("The rollcall number must be a positive integer")
     if len(parts) < 2:
-        raise parameterMissing("Input username is missing")
+        raise parameterMissing("Add the person's name after the command — e.g. /sif Raju or /sof Raju.")
     proxy_name = parts[1]
     comment = " ".join(parts[2:]) if len(parts) > 2 else ""
     return rc_number, proxy_name, comment
@@ -50,9 +50,9 @@ def _parse_proxy_args(text: str) -> tuple[int, str, str]:
 async def set_in_for(message):
     try:
         if roll_call_not_started(message, manager) is False:
-            raise rollCallNotStarted("Roll call is not active")
+            raise rollCallNotStarted("No rollcall is open right now — an admin can start one with /src.")
         if await admin_rights(message, manager) is False:
-            raise insufficientPermissions("Error - user does not have sufficient permissions for this operation")
+            raise insufficientPermissions("Only an admin can do that.")
 
         cid = message.chat.id
         rc_number, proxy_name, comment = _parse_proxy_args(message.text)
@@ -109,9 +109,9 @@ async def set_in_for(message):
 async def set_out_for(message):
     try:
         if roll_call_not_started(message, manager) is False:
-            raise rollCallNotStarted("Roll call is not active")
+            raise rollCallNotStarted("No rollcall is open right now — an admin can start one with /src.")
         if await admin_rights(message, manager) is False:
-            raise insufficientPermissions("Error - user does not have sufficient permissions for this operation")
+            raise insufficientPermissions("Only an admin can do that.")
 
         cid = message.chat.id
         rc_number, proxy_name, comment = _parse_proxy_args(message.text)
@@ -149,9 +149,9 @@ async def set_out_for(message):
 async def set_maybe_for(message):
     try:
         if roll_call_not_started(message, manager) is False:
-            raise rollCallNotStarted("Roll call is not active")
+            raise rollCallNotStarted("No rollcall is open right now — an admin can start one with /src.")
         if await admin_rights(message, manager) is False:
-            raise insufficientPermissions("Error - user does not have sufficient permissions for this operation")
+            raise insufficientPermissions("Only an admin can do that.")
 
         cid = message.chat.id
         rc_number, proxy_name, comment = _parse_proxy_args(message.text)

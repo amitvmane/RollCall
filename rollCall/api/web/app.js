@@ -1872,11 +1872,27 @@ function switchTab(idx){
 }
 
 // ── Load ───────────────────────────────────────────────────────────────────
-async function load(){
+// Too many people opening the page at once from one address (the panel just
+// went up) gets a 429: wait what the server says and try again, a few times,
+// instead of showing "Rate limit: 60 requests / 60s" as if the link were bad.
+function _busyError(res){
+  const e=new Error("busy");e.busy=true;e.retryAfter=Number(res.headers.get("Retry-After"))||5;return e;
+}
+function _loadingText(t){const p=document.querySelector("#loading p");if(p)p.textContent=t;}
+async function load(attempt){
+  attempt=attempt||0;
   // Mini App auth fires in parallel with page data; errors are silent
-  if(tg&&tg.initData)_miniappAuth().catch(()=>{});
+  if(tg&&tg.initData&&!attempt)_miniappAuth().catch(()=>{});
   try{IS_GROUP?await loadGroup():await loadJoin();}
-  catch(e){showError(e.message||"Could not connect. Check your internet and tap Retry.");return;}
+  catch(e){
+    if(e.busy&&attempt<4){
+      const s=Math.min(Math.max(e.retryAfter,2),30);
+      _loadingText(`Lots of people are opening this right now — trying again in ${s}s…`);
+      setTimeout(()=>load(attempt+1),s*1000);return;
+    }
+    showError(e.busy?"Lots of people are opening this right now. Tap Retry in a moment."
+      :(e.message||"Could not connect. Check your internet and tap Retry."));return;}
+  _loadingText("Loading…");
   $("loading").classList.add("hidden");
   $("main").classList.remove("hidden");
   renderIdentity();scheduleRefresh();
@@ -1885,6 +1901,7 @@ async function load(){
 
 async function loadJoin(){
   const res=await fetch("/api/v1/web/"+URL_TOKEN);
+  if(res.status===429)throw _busyError(res);
   if(!res.ok){const d=await res.json().catch(()=>({}));throw new Error(d.detail||"This link is invalid or has ended.");}
   $("tab-card").classList.add("hidden");
   renderRollcall(await res.json());
@@ -1953,6 +1970,7 @@ function renderUpcoming(upcoming){
 }
 async function loadGroup(){
   const res=await fetch(API_GROUP);
+  if(res.status===429)throw _busyError(res);
   if(!res.ok){const d=await res.json().catch(()=>({}));throw new Error(d.detail||"This group link is invalid.");}
   groupData=await res.json();
   renderGroup();
@@ -2154,11 +2172,18 @@ async function silentRefresh(){
 }
 
 function showError(msg){$("loading").classList.add("hidden");$("main").classList.add("hidden");$("error-msg").textContent=msg;$("error-screen").classList.remove("hidden");}
-$("retry-btn").addEventListener("click",()=>{$("error-screen").classList.add("hidden");$("loading").classList.remove("hidden");activeTabIdx=0;load();});
+$("retry-btn").addEventListener("click",()=>{$("error-screen").classList.add("hidden");$("loading").classList.remove("hidden");activeTabIdx=0;load(0);});
 
 // ── Stats ──────────────────────────────────────────────────────────────────
 const TG_USER_ID=TG_USER?.id||_verifiedUserId||null;
 
+// "2026-12-09…" → "9 Dec". The chart used to show "12-09", which reads as
+// 12 September to anyone used to day-month dates.
+function _dayMonth(iso){
+  const m=/^(\d{4})-(\d{2})-(\d{2})/.exec(iso||"");
+  if(!m)return "";
+  return `${Number(m[3])} ${["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][Number(m[2])-1]||""}`;
+}
 async function loadWebStats(){
   const sc=$("stats-card");if(!sc)return;
   const params=new URLSearchParams();
@@ -2203,7 +2228,7 @@ function renderStats(d){
   // One person's card — the viewer's own ("You"), or a member someone
   // tapped in a list (web parity for /stats @user).
   const personalCard=(me,label,closable)=>{
-    const rankStr=me.rank&&d.total_participants?`#${me.rank} of ${d.total_participants}`:"";
+    const rankStr=me.rank&&d.total_participants?`#${me.rank} of ${d.total_participants} players`:"";
     const attRate=pct(me.attendance_rate);
     const attW=Math.min(100,me.attendance_rate||0);
     return `
@@ -2274,7 +2299,7 @@ function renderStats(d){
   <div class="sp-trend-label">📈 Recent group turnout</div>
   <div class="sp-trend">
     ${histArr.map(h=>{
-      const label=(h.ended_at||'').slice(5,10)||'';
+      const label=_dayMonth(h.ended_at);
       if(h.is_cancelled)return`<div class="sp-tbar-wrap sp-tbar-cancelled" title="${esc(h.title||'')} · cancelled">
         <div class="sp-tbar-val">✕</div>
         <div class="sp-tbar"></div>
@@ -2413,7 +2438,7 @@ function renderStats(d){
   <div class="sp-group-row">
     <div class="sp-g"><div class="sp-g-val">${n(d.total_rollcalls)}</div><div class="sp-g-lbl">Sessions</div></div>
     <div class="sp-g"><div class="sp-g-val">${n(d.avg_attendance)}</div><div class="sp-g-lbl">Avg Attendance</div></div>
-    <div class="sp-g"><div class="sp-g-val">${n(d.total_participants)}</div><div class="sp-g-lbl">Members</div></div>
+    <div class="sp-g"><div class="sp-g-val">${n(d.total_participants)}</div><div class="sp-g-lbl">Players</div></div>
   </div>
   ${trendHtml}
   ${personalHtml}
@@ -2494,8 +2519,11 @@ async function fetchPresence() {
     const now = d.active_now || 0;
     const total = d.total_views || 0;
     if (total > 0) {
-      badge.textContent = now >= 1 ? `👁 ${now} viewing` : `👁 ${total} views`;
+      // The number always shows; the word only where the header has room
+      // (on a phone "👁 8 viewing" ran under the Install / 🔔 / ⚙ buttons).
+      badge.innerHTML = now >= 1 ? `👁 ${now}<span class="pb-word"> viewing</span>` : `👁 ${total}<span class="pb-word"> views</span>`;
       badge.title = `${now} viewing now · ${total} total views`;
+      badge.setAttribute("aria-label", badge.title);
       badge.classList.remove("hidden");
     }
   } catch(_) {}

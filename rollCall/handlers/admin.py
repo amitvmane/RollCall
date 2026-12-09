@@ -109,11 +109,11 @@ async def _send_audit_page(cid: int, page: int, per_page: int, edit_msg_id: int 
 async def delete_user(message):
     try:
         if roll_call_not_started(message, manager) is False:
-            raise rollCallNotStarted("Roll call is not active")
+            raise rollCallNotStarted("No rollcall is open right now — an admin can start one with /src.")
         elif len(message.text.split(" ")) <= 1:
-            raise parameterMissing("Input username is missing")
+            raise parameterMissing("Add the person's name after the command — e.g. /delete_user Raju.")
         if await admin_rights(message, manager) is False:
-            raise insufficientPermissions("Error - user does not have sufficient permissions for this operation")
+            raise insufficientPermissions("Only an admin can do that.")
 
         msg = message.text
         cid = message.chat.id
@@ -125,7 +125,7 @@ async def delete_user(message):
 
         name = " ".join(arr[1:])
         if not name.strip():
-            raise parameterMissing("Input username is missing")
+            raise parameterMissing("Add the person's name after the command — e.g. /delete_user Raju.")
         admin_id = message.from_user.id
 
         _prune_pending(_pending_deletes)
@@ -160,7 +160,7 @@ async def delete_user(message):
 async def audit_log_command(message):
     try:
         if await admin_rights(message, manager) is False:
-            raise insufficientPermissions("Error - user does not have sufficient permissions for this operation")
+            raise insufficientPermissions("Only an admin can do that.")
         cid = message.chat.id
         parts = message.text.strip().split()
         per_page = _AUDIT_PER_PAGE
@@ -183,7 +183,7 @@ async def api_usage_command(message):
     the same numbers, for admins who run the group from the chat."""
     try:
         if await admin_rights(message, manager) is False:
-            raise insufficientPermissions("Error - user does not have sufficient permissions for this operation")
+            raise insufficientPermissions("Only an admin can do that.")
         parts = message.text.strip().split()
         days = 7
         if len(parts) > 1:
@@ -204,9 +204,9 @@ async def set_status_override(message):
     cid = message.chat.id
     try:
         if roll_call_not_started(message, manager) is False:
-            raise rollCallNotStarted("Roll call is not active")
+            raise rollCallNotStarted("No rollcall is open right now — an admin can start one with /src.")
         if await admin_rights(message, manager) is False:
-            raise insufficientPermissions("Error - user does not have sufficient permissions for this operation")
+            raise insufficientPermissions("Only an admin can do that.")
 
         parts = message.text.strip().split()
         rc_number, parts = parse_rc_suffix(parts)

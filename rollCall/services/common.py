@@ -131,7 +131,7 @@ def resolve_rollcall_or_raise(chat_id: int, rc_number: int):
 
     rollcalls = manager.get_rollcalls(chat_id)
     if len(rollcalls) == 0:
-        raise rollCallNotStarted("Roll call is not active")
+        raise rollCallNotStarted("No rollcall is open right now — an admin can start one with /src.")
     if rc_number < 0 or rc_number >= len(rollcalls):
         raise incorrectParameter(
             "The rollcall number doesn't exist, check /rollcalls to see all rollcalls"
@@ -140,7 +140,7 @@ def resolve_rollcall_or_raise(chat_id: int, rc_number: int):
     if rc is None:
         # Defensive — manager.get_rollcalls() said it exists, but a race
         # with /erc could have removed it. Treat as not-active for the user.
-        raise rollCallNotStarted("Roll call is not active")
+        raise rollCallNotStarted("No rollcall is open right now — an admin can start one with /src.")
     return rc
 
 

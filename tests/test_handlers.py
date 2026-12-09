@@ -610,7 +610,7 @@ class TestStartRollCall(HandlerTestBase):
         with self._db_json_patch(), self._admin_denied(), self._patch_manager():
             await self.start_roll_call(msg)
         sent = self._sent_text()
-        self.assertIn("permission", str(sent).lower())
+        self.assertIn("only an admin", str(sent).lower())
 
 
 # ===========================================================================
@@ -1021,7 +1021,7 @@ class TestEndRollCall(HandlerTestBase):
         with self._rc_started(), self._admin_denied(), self._patch_manager():
             await self.end_roll_call(msg)
         sent = self._sent_text()
-        self.assertIn("permission", str(sent).lower())
+        self.assertIn("only an admin", str(sent).lower())
 
     async def test_sends_finish_list(self):
         self.rc.finishList.return_value = "Title: Test\nID: __RCID__\nIn:\nNobody"
@@ -1143,14 +1143,14 @@ class TestDeleteUser(HandlerTestBase):
             await self.delete_user(msg)
         self.assertNotIn((100, 1), self.bot_state._pending_deletes)
         sent = self._sent_text()
-        self.assertIn("missing", str(sent).lower())
+        self.assertIn("name after the command", str(sent).lower())
 
     async def test_no_admin_rights_sends_error(self):
         msg = self._make_message("/delete_user Alice")
         with self._rc_started(), self._admin_denied(), self._patch_manager():
             await self.delete_user(msg)
         sent = self._sent_text()
-        self.assertIn("permission", str(sent).lower())
+        self.assertIn("only an admin", str(sent).lower())
 
     async def test_no_rollcall_sends_error(self):
         msg = self._make_message("/delete_user Alice")
@@ -1427,7 +1427,7 @@ class TestCancelRollCall(HandlerTestBase):
         with self._rc_started(), self._admin_denied(), self._patch_manager():
             await self.cancel_roll_call(msg)
         sent = self._sent_text()
-        self.assertIn("permission", str(sent).lower())
+        self.assertIn("only an admin", str(sent).lower())
 
     async def test_reason_included_in_message(self):
         cancel_result = {

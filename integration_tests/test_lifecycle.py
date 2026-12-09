@@ -42,7 +42,7 @@ class TestStartRollCall(IntegrationBase):
     async def test_no_rollcall_show_panel_sends_error(self):
         await self.show_panel(self.msg("/panel", ADMIN_USER))
         texts = self.sent_texts()
-        self.assertTrue(any("not active" in t.lower() or "not started" in t.lower() or "doesn't exist" in t.lower() for t in texts))
+        self.assertTrue(any("no rollcall is open" in t.lower() or "not started" in t.lower() or "doesn't exist" in t.lower() for t in texts))
 
 
 class TestTenUsersVote(IntegrationBase):
@@ -114,7 +114,7 @@ class TestEndRollCall(IntegrationBase):
     async def test_erc_with_no_rollcall_sends_error(self):
         await self.end_roll_call(self.msg("/erc", ADMIN_USER))
         texts = self.sent_texts()
-        self.assertTrue(any("not active" in t.lower() for t in texts))
+        self.assertTrue(any("no rollcall is open" in t.lower() for t in texts))
 
     async def test_erc_triggers_ghost_prompt_when_users_were_in(self):
         await self.start_rc()

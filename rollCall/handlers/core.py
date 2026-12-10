@@ -532,6 +532,31 @@ def _uptime_lines() -> list:
         return ["⏱ Uptime: unavailable"]
 
 
+def _audit_line(private: bool) -> str:
+    """The nightly data audit, for /health. The problem lines name groups and
+    members by id — shown only in a private chat with the owner, never in a
+    group the owner happens to type /health in."""
+    try:
+        from backup_status import audit_status
+        from bot_state import _esc_md
+        a = audit_status()
+        if a["status"] == "OK":
+            return f"✅ Data audit: all numbers agree (last run {a['at'] or '?'})"
+        if a["status"] == "NA":
+            return "➖ Data audit: not run yet (runs after each nightly backup)"
+        if a["status"] == "STALE":
+            return f"🔴 *Data audit STALE* — last run {_esc_md(str(a['at']))}"
+        head = (f"🔴 *Data audit: {a['problems']} problem(s)*" if a["status"] == "FAIL"
+                else "🔴 *Data audit could not run*")
+        if not private:
+            return head + " — details in a DM, or `make data-audit` on the server"
+        return "\n".join([head] + [f"   • {_esc_md(s)}" for s in a["sample"][:5]]
+                         + ["   `make data-audit` on the server for the full list"])
+    except Exception:
+        logging.exception("/health audit line failed")
+        return "❓ Data audit: unavailable"
+
+
 @bot.message_handler(func=lambda message: message.text.lower().split("@")[0].split(" ")[0] == "/health" and message.from_user.id in ADMINS)
 async def health_command(message):
     """Bot/DB/backup status, from Telegram.
@@ -591,6 +616,7 @@ async def health_command(message):
             f"{'✅' if db_ok else '🔴'} Database: {'ok' if db_ok else 'FAILING'}",
             backup_line,
             offsite_line,
+            _audit_line(private=getattr(message.chat, "type", "") == "private"),
         ]
         lines.extend(_uptime_lines())
         try:

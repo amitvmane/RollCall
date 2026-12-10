@@ -116,3 +116,30 @@ class TestStatsFromHistory(IntegrationBase):
         self.assertEqual(p["total_sessions_voted"], 1)
         self.assertEqual(p["total_in_votes"] + p["total_out_votes"] + p["total_maybe_votes"]
                          + p["total_waitlist_finals"], 1)
+
+    async def test_portal_upcoming_games_for_a_member_from_before_the_counters(self):
+        """The portal's "upcoming" list picked groups by user_stats row, so a
+        long-time member who hadn't voted since mid-2026 saw nothing coming
+        up in their own group. Found by tests/test_no_counter_reads.py."""
+        await self._game(ins=[A])
+        _wipe_counters(A["id"])
+        db.create_scheduled_rollcall(CHAT_ID, "Next Sunday", "2099-01-04T07:00:00+00:00",
+                                     ADMIN_USER["id"], "Admin")
+        titles = [r["title"] for r in db.get_user_upcoming_scheduled_rollcalls(A["id"])]
+        self.assertEqual(titles, ["Next Sunday"])
+        self.assertEqual(db.get_user_upcoming_scheduled_rollcalls(424242), [])
+
+    async def test_bot_wide_answers_are_one_per_game(self):
+        """Owner's bot-wide stats summed the tap counters too."""
+        await self.start_rc("Flip-flop")
+        await self.vote_in(A)
+        await self.vote_out(A)
+        await self.vote_in(A)
+        await self.vote_out(B)
+        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.start_rc("Rained off")
+        await self.vote_in(C)
+        await self.cancel_roll_call(self.msg("/xrc rain", ADMIN_USER))
+        _wipe_counters()
+        b = stats_svc.bot_stats()
+        self.assertEqual((b["sum_in_votes"], b["sum_out_votes"], b["sum_maybe_votes"]), (1, 1, 0))

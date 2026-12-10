@@ -788,9 +788,7 @@ class TestIdentityStats(unittest.TestCase):
         defaults = dict(
             get_chat_ended_rollcall_count=10,
             get_user_attendance_count=5,
-            get_user_stats_row={"total_in": 5, "total_out": 1, "total_maybe": 0,
-                                 "total_waiting_to_in": 0, "total_rollcalls": 6,
-                                 "best_streak": 3, "current_streak": 2},
+            get_waitlist_promotions=0,
             get_ghost_count=1,
         )
         defaults.update(overrides)
@@ -802,10 +800,7 @@ class TestIdentityStats(unittest.TestCase):
              patch("services.identity.db.get_user_game_breakdown",
                    return_value={"total_rollcalls": 6, "attended": 5, "total_in": 5, "total_out": 1,
                                  "total_maybe": 0, "total_waitlist": 0}), \
-             patch("services.identity.db.get_user_stats_row",
-                   return_value={"total_in": 5, "total_out": 1, "total_maybe": 0,
-                                 "total_waiting_to_in": 0, "total_rollcalls": 6,
-                                 "best_streak": 3, "current_streak": 2}), \
+             patch("services.identity.db.get_waitlist_promotions", return_value=0), \
              patch("services.identity.db.get_ghost_count", return_value=1), \
              patch("services.identity.db.get_streaks_for",
                    return_value={"best_streak": 3, "current_streak": 2}), \
@@ -825,10 +820,7 @@ class TestIdentityStats(unittest.TestCase):
              patch("services.identity.db.get_user_game_breakdown",
                    return_value={"total_rollcalls": 6, "attended": 5, "total_in": 5, "total_out": 1,
                                  "total_maybe": 0, "total_waitlist": 0}), \
-             patch("services.identity.db.get_user_stats_row",
-                   return_value={"total_in": 5, "total_out": 1, "total_maybe": 0,
-                                 "total_waiting_to_in": 0, "total_rollcalls": 6,
-                                 "best_streak": 3, "current_streak": 2}), \
+             patch("services.identity.db.get_waitlist_promotions", return_value=0), \
              patch("services.identity.db.get_ghost_count", return_value=1), \
              patch("services.identity.db.get_proxy_stats",
                    return_value={"total_in": 2, "total_out": 0, "total_maybe": 0, "total_rollcalls": 2,
@@ -855,7 +847,7 @@ class TestIdentityStats(unittest.TestCase):
              patch("services.identity.db.get_user_game_breakdown",
                    return_value={"total_rollcalls": 6, "attended": 5, "total_in": 5, "total_out": 1,
                                  "total_maybe": 0, "total_waitlist": 0}), \
-             patch("services.identity.db.get_user_stats_row", return_value={}), \
+             patch("services.identity.db.get_waitlist_promotions", return_value=0), \
              patch("services.identity.db.get_ghost_count", return_value=0), \
              patch("services.identity.db.get_proxy_stats",
                    return_value={"total_in": 1, "total_out": 0, "total_maybe": 0, "total_rollcalls": 1,

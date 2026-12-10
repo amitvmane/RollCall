@@ -12,7 +12,7 @@ import time
 from datetime import datetime, timezone
 
 from db import init_db, db_ping, db_type
-from backup_status import backup_freshness, remote_sync_freshness
+from backup_status import audit_status, backup_freshness, remote_sync_freshness
 from aiohttp import web
 
 
@@ -326,6 +326,14 @@ async def health_check(request):
     if remote_state["status"] in ("STALE", "MISSING"):
         problems.append(f"offsite_{remote_state['status'].lower()}")
 
+    # Nightly data audit (stats/money/rollcalls/owners checked on the newest
+    # backup). Reported, never a 503 — same reasoning as backup= above.
+    audit_state = audit_status()
+    if audit_state["status"] == "FAIL":
+        problems.append(f"data_audit_{audit_state['problems']}_problems(make_data-audit)")
+    elif audit_state["status"] in ("ERROR", "STALE"):
+        problems.append(f"data_audit_{audit_state['status'].lower()}")
+
     from check_reminders import _active_loops
     scheduler_ok = _task_alive(_health_state["scheduler_task"])
     prune_ok = _task_alive(_health_state["prune_task"])
@@ -379,7 +387,8 @@ async def health_check(request):
         f"scheduler={'ok' if scheduler_ok else 'DEAD'} "
         f"prune={'ok' if prune_ok else 'DEAD'} "
         f"backup={backup_state['label']} "
-        f"offsite={remote_state['label']}"
+        f"offsite={remote_state['label']} "
+        f"audit={audit_state['label']}"
         f"{up_part}"
         f"{updates_part} "
         f"chats={cache_size} reminder_loops={len(_active_loops)}"

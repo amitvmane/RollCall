@@ -156,6 +156,9 @@ variables:
 | `RCLONE_REMOTE` | No | rclone remote for off-site backups, e.g. `b2:rollcall-backups` — unset disables off-site sync |
 | `BACKUP_DIR` | No | Where snapshots live (default: `/app/data/backups`); also where `/health` reads backup age from |
 | `BACKUP_MAX_AGE_HOURS` | No | Snapshot older than this reports as `STALE` in `/health` and `make backup-check` (default: `48`). Never causes a 503 |
+| `AUDIT_AFTER_BACKUP` | No | `on` (default): after each snapshot the db-backup sidecar runs `scripts/data_audit.py` on a temp copy — every group's stats, money, open rollcalls, owners and ledger checked; `/health` shows `audit=`, the watchdog DMs on FAIL. `off` skips it. Full list: `make data-audit` |
+| `AUDIT_STATE_DIR` | No | Where the audit result and ledger digests are kept (default: `/app/data/audit-state`) |
+| `AUDIT_MAX_AGE_HOURS` | No | An OK audit older than this reports `audit=STALE` (default: `BACKUP_MAX_AGE_HOURS`) |
 | `WEBHOOK_URL` | No | Public HTTPS URL to enable webhook mode |
 | `HEALTH_CHECK_PORT` | No | HTTP port for health endpoints (default: `8080`) |
 | `REST_API_ENABLED` | No | `true` to start FastAPI on port 8081 (required for web voting + Mini App) |

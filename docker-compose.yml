@@ -111,6 +111,10 @@ services:
       - BACKUP_SYNC_STATE_DIR=${BACKUP_SYNC_STATE_DIR:-/app/data/sync-state}
       - BACKUP_SYNC_MAX_AGE_HOURS=${BACKUP_SYNC_MAX_AGE_HOURS:-6}
 
+      # Nightly data audit result (written by the db-backup sidecar after each
+      # snapshot, read by /health as audit=… so the watchdog alerts on it).
+      - AUDIT_STATE_DIR=${AUDIT_STATE_DIR:-/app/data/audit-state}
+
       # Database Configuration (SQLite with persistent volume)
       - DATABASE_URL=${DATABASE_URL:-sqlite:////app/data/rollcall.db}
       - TZ=${TZ:-Asia/Kolkata}
@@ -211,6 +215,10 @@ services:
       - BACKUP_DB_PATH=/app/data/rollcall.db
       - BACKUP_DIR=/app/data/backups
       - BACKUP_RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-7}
+      # After each snapshot: scripts/data_audit.py on a temp copy (stats,
+      # money, open rollcalls, owners, ledger unchanged). off to skip.
+      - AUDIT_AFTER_BACKUP=${AUDIT_AFTER_BACKUP:-on}
+      - AUDIT_STATE_DIR=${AUDIT_STATE_DIR:-/app/data/audit-state}
       - TZ=${TZ:-Asia/Kolkata}
     volumes:
       - ${DATA_DIR:-../rollcall-data}:/app/data

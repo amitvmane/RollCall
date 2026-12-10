@@ -790,8 +790,7 @@ def identity_stats(chat_id: int, *, user_id: Optional[int] = None,
         # a game's history records them.
         if kind == "user":
             games = db.get_user_game_breakdown(chat_id, ident)
-            row = db.get_user_stats_row(chat_id, ident) or {}
-            total_waiting += int(row.get("total_waiting_to_in") or 0)
+            total_waiting += db.get_waitlist_promotions(chat_id, ident)
             ghost = db.get_ghost_count(chat_id, ident)
         else:
             games = db.get_proxy_stats(chat_id, ident)

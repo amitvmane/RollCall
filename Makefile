@@ -75,7 +75,7 @@ BACKUP_DIR  := $(DATA_DIR)/backups
 # it complains.
 BACKUP_MAX_AGE_HOURS ?= 48
 
-.PHONY: help up down start stop restart build rebuild logs logs-cf status version ux-walk stats-audit url notify token group-token chats \
+.PHONY: help up down start stop restart build rebuild logs logs-cf status version ux-walk stats-audit data-audit deploy-diff deploy url notify token group-token chats \
         backup-now backup-check backup-list backup-remote backup-remote-logs backup-remote-ls \
         migrate-data check-data-dir restore backup-remote-get backup-remote-latest restore-remote \
         up-postgres db-shell db-counts backup-remote-prune backup-remote-size \
@@ -88,6 +88,7 @@ help: ## Show this help
 	@printf "  \033[36m%-16s\033[0m %s\n" "make down"    "Stop all containers"
 	@printf "  \033[36m%-16s\033[0m %s\n" "make start/stop" "Same as up/down (the names deploy tools use)"
 	@printf "  \033[36m%-16s\033[0m %s\n" "make restart" "Restart bot (picks up .env changes)"
+	@printf "  \033[36m%-16s\033[0m %s\n" "make deploy"  "deploy-diff, ask, build, version -- the way to ship a new commit (YES=1 skips the question)"
 	@printf "  \033[36m%-16s\033[0m %s\n" "make build"   "Rebuild bot image and restart"
 	@printf "  \033[36m%-16s\033[0m %s\n" "make rebuild" "Clean start: down, rebuild image, up (use after git pull)"
 	@printf "  \033[36m%-16s\033[0m %s\n" "make up-postgres" "Start PostgreSQL, wait for it, then start the bot"
@@ -98,7 +99,8 @@ help: ## Show this help
 	@printf "  \033[36m%-20s\033[0m %s\n" "make status"  "Container status + external service reachability"
 	@printf "  \033[36m%-20s\033[0m %s\n" "make version" "What is running vs. this checkout (version, commit, build time)"
 	@printf "  \033[36m%-20s\033[0m %s\n" "make ux-walk" "Dev only: Telegram transcript + web screenshots of a seeded group"
-	@printf "  \033[36m%-20s\033[0m %s\n" "make stats-audit" "Check every group's stats against each other on the newest backup (read-only copy)"
+	@printf "  \033[36m%-20s\033[0m %s\n" "make data-audit" "Check every group's stats, money, rollcalls, owners on the newest backup (read-only copy; runs nightly too)"
+	@printf "  \033[36m%-20s\033[0m %s\n" "make deploy-diff" "Numbers every group would see change: running commit vs this checkout, on the newest backup"
 	@printf "  \033[36m%-20s\033[0m %s\n" "make url"     "Public URL and all group voting links"
 	@printf "  \033[36m%-20s\033[0m %s\n" "make notify"  "Send all voting links to Telegram admin"
 	@printf "  \033[36m%-20s\033[0m %s\n" "make chats"   "List all known groups with their chat IDs"
@@ -401,11 +403,53 @@ version: ## What is running vs. this checkout (version, commit, build time)
 ux-walk: ## UX walkthrough: Telegram transcript + web screenshots into ./ux-walk
 	python3 scripts/ux_walk.py --serve
 
-stats-audit: ## Stats audit on the newest SQLite snapshot (a temp copy inside the bot container)
+data-audit: ## Data audit on the newest SQLite snapshot (a temp copy inside the bot container)
 	@newest=$$(ls -t $(BACKUP_DIR)/rollcall-*.db.gz 2>/dev/null | head -1); \
 	if [ -z "$$newest" ]; then echo "No snapshot in $(BACKUP_DIR)"; exit 1; fi; \
 	echo "Auditing $$(basename $$newest)"; \
-	docker exec $(BOT) python /app/scripts/stats_audit.py /app/data/backups/$$(basename $$newest)
+	docker exec $(BOT) python /app/scripts/data_audit.py /app/data/backups/$$(basename $$newest) $(ARGS)
+
+stats-audit: ## Old name: the stats part of data-audit
+	@$(MAKE) -s data-audit ARGS="--only stats $(ARGS)"
+
+# What every group will SEE change if this checkout replaces what is running.
+# Runs the numbers (stats card, leaderboard, group card, dues, fund) twice on
+# the newest snapshot -- once with the running commit, once with this checkout
+# -- inside the running bot image (no network, read-only mounts, your uid),
+# and lists the differences. Expected after a stats/dues fix; anything else is
+# a regression found before a member does. Never changes anything.
+deploy-diff: ## Numbers every group would see change between the running commit and this checkout
+	@newest=$$(ls -t $(BACKUP_DIR)/rollcall-*.db.gz 2>/dev/null | head -1); \
+	if [ -z "$$newest" ]; then echo "No snapshot in $(BACKUP_DIR) -- make backup-now first"; exit 1; fi; \
+	RUN_SHA=$$(docker exec $(BOT) python -c "import version_info as v; print(v.collect()['commit'])" 2>/dev/null); \
+	HEAD_SHA=$$(git rev-parse --short HEAD); \
+	if [ -z "$$RUN_SHA" ] || [ "$$RUN_SHA" = "unknown" ]; then \
+	  echo "can't tell which commit is running (make version) -- no diff"; exit 0; fi; \
+	if [ "$$(git rev-parse $$RUN_SHA 2>/dev/null)" = "$$(git rev-parse HEAD)" ]; then \
+	  echo "running = checkout ($$HEAD_SHA) -- nothing to compare"; exit 0; fi; \
+	git worktree remove --force .deploy-diff/old 2>/dev/null; git worktree prune; \
+	mkdir -p .deploy-diff; \
+	git worktree add -q --detach .deploy-diff/old $$RUN_SHA || exit 1; \
+	echo "Comparing running $$RUN_SHA -> checkout $$HEAD_SHA on $$(basename $$newest)"; \
+	docker run --rm --network none --user $$(id -u):$$(id -g) \
+	  -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 \
+	  -v "$(CURDIR):/new:ro" -v "$(CURDIR)/.deploy-diff/old:/old:ro" \
+	  -v "$(abspath $(BACKUP_DIR)):/backups:ro" -v "$(CURDIR)/.deploy-diff:/out" \
+	  --entrypoint sh rollcall-bot:local -c "\
+	    python /new/scripts/deploy_diff.py dump --code /old/rollCall /backups/$$(basename $$newest) /out/old.json && \
+	    python /new/scripts/deploy_diff.py dump --code /new/rollCall /backups/$$(basename $$newest) /out/new.json && \
+	    python /new/scripts/deploy_diff.py compare /out/old.json /out/new.json $(ARGS)"; \
+	rc=$$?; git worktree remove --force .deploy-diff/old; exit $$rc
+
+# The way to ship: see what changes, decide, build, confirm what runs.
+deploy: check-data-dir ## deploy-diff, ask, build, version (YES=1 skips the question)
+	@$(MAKE) -s deploy-diff || { echo "deploy-diff failed -- not deploying (fix it, or make build to skip the check)"; exit 1; }
+	@if [ "$(YES)" != "1" ]; then \
+	  printf "\nDeploy this checkout? [y/N] "; read ans; \
+	  case "$$ans" in y|Y|yes) ;; *) echo "Not deployed."; exit 1;; esac; \
+	fi
+	@$(MAKE) -s build
+	@$(MAKE) -s version
 
 db-shell: ## Open a SQL shell on whichever database this deployment uses
 	@if [ -n "$(IS_POSTGRES)" ]; then \

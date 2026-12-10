@@ -4373,31 +4373,6 @@ def get_proxy_name_activity(chat_id: int) -> Dict[str, Dict]:
         return {}
 
 
-def get_identity_last_activity(chat_id: int, user_id: int = None,
-                                proxy_name: str = None) -> Optional[str]:
-    """updated_at from user_stats/proxy_stats for one identity — powers the
-    'current_streak belongs to whichever alias was most recently active'
-    merge heuristic. Returns None if the identity has no stats row yet."""
-    try:
-        with _cursor() as cursor:
-            ph = '%s' if db_type == 'postgresql' else '?'
-            if user_id is not None:
-                cursor.execute(
-                    f"SELECT updated_at FROM user_stats WHERE chat_id = {ph} AND user_id = {ph}",
-                    (chat_id, user_id)
-                )
-            else:
-                cursor.execute(
-                    f"SELECT updated_at FROM proxy_stats WHERE chat_id = {ph} AND proxy_name = {ph}",
-                    (chat_id, proxy_name)
-                )
-            row = cursor.fetchone()
-            return _ts_str(row["updated_at"]) if row else None
-    except Exception as e:
-        logging.exception(f"Error getting identity last activity: {e}")
-        return None
-
-
 def get_user_ghost_count_by_name(chat_id: int, user_name: str) -> Optional[Dict]:
     """Find a ghost record by user_name or proxy_name for a chat (for admin /clear_absent by name)."""
     try:
@@ -5384,21 +5359,26 @@ def find_users_by_name_for_stats(chat_id: int, name: str) -> List[Dict]:
         return []
 
 
-def get_user_stats_row(chat_id: int, user_id: int) -> Optional[Dict]:
-    """Raw user_stats row (vote totals, streaks) for personal_stats."""
+def get_waitlist_promotions(chat_id: int, user_id: int) -> int:
+    """How often this member was moved from the waitlist to IN — the ONE
+    user_stats counter still shown, because game history doesn't record a
+    promotion. Every other number comes from history (get_user_game_breakdown,
+    get_streaks_for): the counters only began in 2026 and showed "Played 53,
+    Voted in 43" for older members. tests/test_no_counter_reads.py keeps it so."""
     try:
         with _cursor() as cursor:
             ph = '%s' if db_type == 'postgresql' else '?'
-            cursor.execute(f"""
-                SELECT total_in, total_out, total_maybe, total_rollcalls,
-                       total_waiting_to_in, best_streak, current_streak
-                FROM user_stats WHERE chat_id = {ph} AND user_id = {ph}
-            """, (chat_id, user_id))
+            cursor.execute(
+                f"SELECT total_waiting_to_in FROM user_stats WHERE chat_id = {ph} AND user_id = {ph}",
+                (chat_id, user_id))
             row = cursor.fetchone()
-            return dict(row) if row else None
-    except Exception as e:
-        logging.exception(f"Error fetching user_stats row: {e}")
-        return None
+            if not row:
+                return 0
+            return int((row["total_waiting_to_in"] if isinstance(row, dict) or hasattr(row, "keys")
+                        else row[0]) or 0)
+    except Exception:
+        logging.exception("get_waitlist_promotions failed")
+        return 0
 
 
 def get_rollcall_history(chat_id: int, limit: int = 10, offset: int = 0) -> List[Dict]:
@@ -5588,16 +5568,14 @@ def get_user_voted_chats(tg_user_id: int) -> List[Dict]:
                      WHERE gr.chat_id = us.chat_id AND gr.user_id = us.user_id
                        AND gr.proxy_name IS NULL LIMIT 1), 0) AS ghost_count
                 FROM (
-                    -- every chat they have game history in, plus any with a
-                    -- counter row (a vote in a game still open)
+                    -- every chat they have a game row in, open games included
+                    -- (never the user_stats counters: they began mid-2026)
                     SELECT DISTINCT r0.chat_id, u0.user_id FROM users u0
                     JOIN rollcalls r0 ON r0.id = u0.rollcall_id WHERE u0.user_id = {ph}
-                    UNION
-                    SELECT chat_id, user_id FROM user_stats WHERE user_id = {ph}
                 ) us
                 JOIN chats c ON c.chat_id = us.chat_id
                 ORDER BY sessions_attended DESC
-            """, (tg_user_id, tg_user_id))
+            """, (tg_user_id,))
             rows = [dict(row) for row in cursor.fetchall()]
 
         # Games played under a guest name later merged into this member are
@@ -5677,7 +5655,7 @@ def get_user_rank_in_chat(chat_id: int, user_id: int) -> Optional[int]:
         return None
 
 def get_user_upcoming_scheduled_rollcalls(tg_user_id: int, limit: int = 10) -> List[Dict]:
-    """Return upcoming (unfired) scheduled rollcalls from all groups the user has voted in."""
+    """Upcoming (unfired) scheduled rollcalls in every group the user plays in or belongs to."""
     try:
         with _cursor() as cursor:
             ph = '%s' if db_type == 'postgresql' else '?'
@@ -5689,11 +5667,19 @@ def get_user_upcoming_scheduled_rollcalls(tg_user_id: int, limit: int = 10) -> L
                     JOIN chats c ON c.chat_id = sr.chat_id
                     WHERE sr.is_fired = FALSE
                       AND sr.chat_id IN (
-                          SELECT chat_id FROM user_stats WHERE user_id = {ph}
+                          -- a group they have played or voted in (game rows,
+                          -- not the user_stats counters, which began mid-2026
+                          -- and left long-time members out) or belong to now
+                          SELECT r0.chat_id FROM users u0
+                          JOIN rollcalls r0 ON r0.id = u0.rollcall_id
+                          WHERE u0.user_id = {ph}
+                          UNION
+                          SELECT chat_id FROM chat_members
+                          WHERE user_id = {ph} AND is_active = TRUE
                       )
                     ORDER BY sr.scheduled_at ASC
                     LIMIT {ph}
-                """, (tg_user_id, limit))
+                """, (tg_user_id, tg_user_id, limit))
             else:
                 cursor.execute(f"""
                     SELECT sr.id, sr.chat_id, sr.title, sr.scheduled_at,
@@ -5702,11 +5688,19 @@ def get_user_upcoming_scheduled_rollcalls(tg_user_id: int, limit: int = 10) -> L
                     JOIN chats c ON c.chat_id = sr.chat_id
                     WHERE sr.is_fired = 0
                       AND sr.chat_id IN (
-                          SELECT chat_id FROM user_stats WHERE user_id = {ph}
+                          -- a group they have played or voted in (game rows,
+                          -- not the user_stats counters, which began mid-2026
+                          -- and left long-time members out) or belong to now
+                          SELECT r0.chat_id FROM users u0
+                          JOIN rollcalls r0 ON r0.id = u0.rollcall_id
+                          WHERE u0.user_id = {ph}
+                          UNION
+                          SELECT chat_id FROM chat_members
+                          WHERE user_id = {ph} AND is_active = 1
                       )
                     ORDER BY sr.scheduled_at ASC
                     LIMIT {ph}
-                """, (tg_user_id, limit))
+                """, (tg_user_id, tg_user_id, limit))
             return [dict(row) for row in cursor.fetchall()]
     except Exception as e:
         logging.exception("Error in get_user_upcoming_scheduled_rollcalls: %s", e)

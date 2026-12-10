@@ -113,3 +113,53 @@ def remote_sync_freshness() -> dict:
         "age_hours": round(age_h, 1),
         "at": at,
     }
+
+
+# Same window as a backup: the audit runs right after each nightly snapshot,
+# so a result older than this means the audit (or the backup) stopped.
+AUDIT_MAX_AGE_HOURS = int(os.environ.get("AUDIT_MAX_AGE_HOURS", str(BACKUP_MAX_AGE_HOURS)))
+
+
+def audit_status() -> dict:
+    """The last nightly data audit (scripts/data_audit.py --state-dir, run by
+    the db-backup sidecar after each snapshot). Same shape as the others.
+
+    Why: the 2026-12-10 stats bug ("Played 53, Voted in 43") was visible in
+    prod data for months and passed every test, because tests build fresh
+    data. The audit checks every group's real numbers against each other and
+    against the ledger; this turns its result into a /health signal so the
+    watchdog tells a human the next morning, instead of a member telling us.
+
+    status is one of:
+      OK     the last audit found nothing
+      FAIL   it found problems (`problems` = how many, `sample` = the first few)
+      ERROR  it could not run at all — as bad as FAIL, it checked nothing
+      STALE  the newest result is older than AUDIT_MAX_AGE_HOURS
+      NA     never run (fresh install, Postgres, MEMORY_MODE) — not a fault
+    Like backup=, never a 503: the bot is serving fine.
+    """
+    import json
+    state_dir = os.environ.get("AUDIT_STATE_DIR") or "/app/data/audit-state"
+    path = os.path.join(state_dir, "last.json")
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        return {"status": "NA", "label": "n/a", "problems": 0, "sample": [], "at": None}
+    try:
+        with open(path) as fh:
+            data = json.load(fh)
+        if not isinstance(data, dict):
+            raise ValueError("not an object")
+    except (OSError, ValueError):
+        # It exists but can't be read: something is wrong, and "never run"
+        # would keep the watchdog quiet about it.
+        data = {"status": "ERROR", "sample": [f"{path} unreadable"]}
+    age_h = (time.time() - mtime) / 3600.0
+    status = str(data.get("status") or "ERROR").upper()
+    n = int(data.get("problems") or 0)
+    if status == "OK" and age_h >= AUDIT_MAX_AGE_HOURS:
+        status = "STALE"
+    label = {"OK": f"ok({age_h:.0f}h)", "FAIL": f"FAIL({n})",
+             "STALE": f"STALE({age_h:.0f}h)"}.get(status, "ERROR")
+    return {"status": status, "label": label, "problems": n,
+            "sample": list(data.get("sample") or [])[:10], "at": data.get("at")}

@@ -352,7 +352,7 @@ def _fmt_bot_stats(data: dict) -> str:
         "*Members:*",
         f"👥 Distinct real users: {data['total_real_users']}",
         f"👤 Distinct proxy names: {data['total_proxy_users']}", "",
-        "*Vote breakdown (real-user votes cast, may exceed attendance if users flipped):*",
+        "*Final answers (members, one per completed game):*",
         f"🗳 IN: {data['sum_in_votes']}  OUT: {data['sum_out_votes']}  MAYBE: {data['sum_maybe_votes']}", "",
         f"📝 Templates: {data['total_templates']}",
     ])

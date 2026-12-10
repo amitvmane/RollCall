@@ -153,6 +153,28 @@ are de-duplicated; sends retry only after a 429 (not posted). Tests:
 rollback posts nothing; the first boot with no record only records. So: a
 fix amends the live entry, and a new version gets a new entry.
 
+## Numbers people see: from history, checked on real data
+
+Every stat is counted from game rows, never from the `user_stats` /
+`proxy_stats` counters (they began mid-2026; reading one showed "Played 53,
+Voted in 43" in prod). `tests/test_no_counter_reads.py` fails on a new read;
+the only one shown is waitlist promotions (`db.get_waitlist_promotions`).
+
+Fresh test data can't show this kind of bug — a counter and history always
+agree on it. So the rules that must hold for ANY group live in
+`rollCall/data_audit.py` (stats agree across /stats, leaderboard, portal and a
+recount; balances = ledger; closures add up; nobody waits while a spot is
+free; team sheet = IN list; a local-admin group has an owner; append-only
+ledger rows unchanged since last night) and run in three places:
+- nightly, after each snapshot, in the db-backup sidecar
+  (`scripts/data_audit.py --state-dir`) → `/health` `audit=` → watchdog DM;
+  `make data-audit` for the full list;
+- in CI on a database aged like prod (`integration_tests/test_data_audit_legacy.py`
+  — counters wiped, merged guests, no-shows, waitlist, renumbering, money);
+- before a deploy: `make deploy` = `make deploy-diff` (every number each group
+  sees, running commit vs checkout, on the newest backup) → ask → build.
+A new invariant goes in `data_audit.py` with a "break it, it bites" test.
+
 ## Logging
 
 Prefer `logging.exception("context")` inside `except` blocks — it captures the traceback automatically. Do not use `traceback.format_exc()` interpolation. The bot supports `STRUCTURED_LOGS=true` to emit one-line JSON to stdout for log aggregators, and `SENTRY_DSN=...` (with `sentry-sdk` installed as an optional dep) for error reporting.
@@ -332,6 +354,9 @@ which deletes and re-inserts the row — that silently reset `role` on every
 | `BACKUP_MAX_AGE_HOURS` | `48` | newest snapshot older than this is reported as `backup=STALE` by `/health` and `make backup-check`. Deliberately never causes a 503 — a stale backup doesn't mean the bot is unhealthy, and returning 503 would make Docker restart a working bot |
 | `BACKUP_SYNC_MAX_AGE_HOURS` | `6` | age of the newest **successful** off-site copy before `/health` reports `offsite=STALE`. The sidecar used to run `rclone copy … \|\| true`, so a remote rejecting writes was indistinguishable from one that worked; it now stamps `BACKUP_SYNC_STATE_DIR/last-success` only on success and `backup_status.remote_sync_freshness()` reads that file's age. Like `backup=`, never a 503 — the bot is serving fine and restarting it fixes nothing about a broken remote. `NA` when `RCLONE_REMOTE` is unset, because off-site backup is a choice and not a fault |
 | `BACKUP_SYNC_STATE_DIR` | `/app/data/sync-state` | where that stamp lives. Its own writable mount because `/backups` stays read-only in the sync sidecar — it must never be able to alter the snapshots it ships |
+| `AUDIT_AFTER_BACKUP` | `on` | `off` stops the data audit the db-backup sidecar runs on each new snapshot (`scripts/data_audit.py`, a temp copy). On: every group's stats, money, open rollcalls and owners checked, plus the append-only ledger against last night's |
+| `AUDIT_STATE_DIR` | `/app/data/audit-state` | where the audit writes `last.json` (read by `/health` as `audit=`; FAIL/ERROR/STALE → DEGRADED → watchdog DM, never a 503) and `ledger.json` (per-row digests of `dues_entries`/`fund_transactions`). Set the same on the bot and the sidecar |
+| `AUDIT_MAX_AGE_HOURS` | `BACKUP_MAX_AGE_HOURS` | an OK result older than this reports `audit=STALE` — the audit, or the backup it runs after, stopped |
 | `GHOST_AUTOFORGIVE_DAYS` | `7` | days an ended rollcall may sit unreviewed before `periodic_jobs._ghost_auto_forgive` treats it as "everyone who was IN attended" and forgives one absence each; `0` disables. Only ever decrements — an unreviewed session never recorded a ghost against anyone |
 | `UPDATE_STALE_HOURS` | `24` | total inbound silence before `/health` reports `no_updates`. Two signals here, doing different jobs: `bot_state.update_ages()` tracks the last update **per type** and is shown on `/health` to *diagnose* ("commands 2m ago · button taps 3d ago" names the fault), while only **total** silence is allowed to alarm — a per-type alarm cannot tell a broken group from one that never taps buttons. The unambiguous alarm is `bot_state.check_update_delivery()`, which asks Telegram hourly what it will actually deliver and flags `undelivered_<type>` when our requested list isn't stored. Never a 503: a deaf bot still serves web/REST, and restarting doesn't fix Telegram's delivery config |
 | `DOWNTIME_MIN_MINUTES` | `5` | a boot gap shorter than this is recorded but not announced, so a routine `make build` restart doesn't page anyone. The bot stamps a heartbeat into `system_config` every minute (`uptime.py`, called from the `check_reminders` minute tick) and compares it to the clock on the next boot; the gap is DMed to `WATCHDOG_CHAT_ID`/`ADMIN1` from `_post_connect_setup`, i.e. **after** Telegram is reachable — a long outage is usually a network outage, so announcing at boot would send it into the void. This is the only downtime record that survives an outage which took the watchdog container down too |

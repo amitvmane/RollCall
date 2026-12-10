@@ -25,3 +25,6 @@ node_modules/
 
 # make ux-walk output
 ux-walk/
+
+# make deploy-diff scratch (old-commit worktree + number dumps)
+.deploy-diff/

@@ -29,7 +29,6 @@ from db import (
     find_proxy_in_chat,
     find_user_by_username_for_stats,
     find_users_by_name_for_stats,
-    get_user_stats_row,
 )
 from rollcall_manager import manager
 from services.voting import LATE_DROP_HOURS
@@ -898,7 +897,17 @@ def bot_stats() -> dict:
                                   "SELECT COUNT(DISTINCT name) FROM proxy_users")
         total_templates    = _one("SELECT COUNT(*) FROM templates", "SELECT COUNT(*) FROM templates")
 
-        cur.execute("SELECT SUM(total_in), SUM(total_out), SUM(total_maybe) FROM user_stats")
+        # Members' final answer per completed game, from history — the same
+        # rule as the group card. This summed the user_stats tap counters,
+        # which only began in 2026 and counted every flip and cancelled game.
+        _f = "FALSE" if db_type == "postgresql" else "0"
+        cur.execute(f"""
+            SELECT SUM(CASE WHEN u.status = 'in'    THEN 1 ELSE 0 END),
+                   SUM(CASE WHEN u.status = 'out'   THEN 1 ELSE 0 END),
+                   SUM(CASE WHEN u.status = 'maybe' THEN 1 ELSE 0 END)
+            FROM users u JOIN rollcalls r ON r.id = u.rollcall_id
+            WHERE r.is_active = {_f} AND COALESCE(r.is_cancelled, {_f}) = {_f}
+        """)
         row = cur.fetchone()
         if row is None:
             sum_in = sum_out = sum_maybe = 0

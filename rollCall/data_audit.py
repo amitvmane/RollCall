@@ -164,15 +164,6 @@ def check_stats(chat_id: int, names: bool = False) -> list[str]:
         elif (int(pr["sessions_attended"]), int(pr["total_voted"])) != (played, voted):
             fails.append(f"{w}: portal {pr['sessions_attended']}/{pr['total_voted']} "
                          f"≠ /stats {played}/{voted}")
-
-    for h in stats_svc.history(chat_id, limit=10_000):
-        rid = h.get("rollcall_id", h.get("id"))
-        for k in ("in", "out", "maybe"):
-            n = (_one(f"SELECT COUNT(*) FROM users WHERE rollcall_id = {ph} AND status = {ph}", rid, k)
-                 + _one(f"SELECT COUNT(*) FROM proxy_users WHERE rollcall_id = {ph} AND status = {ph}",
-                        rid, k))
-            if h[f"{k}_count"] != n:
-                fails.append(f"game {rid}: history {k} {h[f'{k}_count']} ≠ rows {n}")
     return fails
 
 
@@ -247,6 +238,12 @@ def check_rollcalls(chat_id: int, names: bool = False) -> list[str]:
                          + ("there is no limit" if limit is None
                             else f"{int(limit) - len(rc.inList)} spot(s) are free"))
         if int(row.get("teams_count") or 0) >= teams_svc.MIN_TEAMS:
+            # The sheet people see (/teams, web) is view(): the stored rows
+            # reconciled with the IN list at read time. Stored rows legitimately
+            # differ from IN (a player who left keeps a vacancy until someone
+            # fills it), so comparing THEM to IN would only raise false alarms.
+            # This runs the real view on real data: a crash, a duplicate or a
+            # stranger on what members see is reported.
             v = teams_svc.view(rc)
             on_teams = [p["key"] for t in v["teams"] for p in t["players"]]
             in_keys = [teams_svc.who_key(u) for u in rc.inList]

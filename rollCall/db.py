@@ -5569,13 +5569,18 @@ def get_user_voted_chats(tg_user_id: int) -> List[Dict]:
                        AND gr.proxy_name IS NULL LIMIT 1), 0) AS ghost_count
                 FROM (
                     -- every chat they have a game row in, open games included
-                    -- (never the user_stats counters: they began mid-2026)
-                    SELECT DISTINCT r0.chat_id, u0.user_id FROM users u0
+                    -- (never the user_stats counters: they began mid-2026),
+                    -- plus chats where a guest name merged into them played
+                    -- (their games may all be under that name)
+                    SELECT r0.chat_id, u0.user_id FROM users u0
                     JOIN rollcalls r0 ON r0.id = u0.rollcall_id WHERE u0.user_id = {ph}
+                    UNION
+                    SELECT il.chat_id, il.canonical_user_id FROM identity_links il
+                    WHERE il.canonical_user_id = {ph} AND il.status = 'linked'
                 ) us
                 JOIN chats c ON c.chat_id = us.chat_id
                 ORDER BY sessions_attended DESC
-            """, (tg_user_id,))
+            """, (tg_user_id, tg_user_id))
             rows = [dict(row) for row in cursor.fetchall()]
 
         # Games played under a guest name later merged into this member are
@@ -5677,9 +5682,16 @@ def get_user_upcoming_scheduled_rollcalls(tg_user_id: int, limit: int = 10) -> L
                           SELECT chat_id FROM chat_members
                           WHERE user_id = {ph} AND is_active = TRUE
                       )
+                      -- ...but not one they left or were removed from: game
+                      -- rows outlive membership (an old member with no
+                      -- chat_members row at all still counts)
+                      AND sr.chat_id NOT IN (
+                          SELECT chat_id FROM chat_members
+                          WHERE user_id = {ph} AND is_active = FALSE
+                      )
                     ORDER BY sr.scheduled_at ASC
                     LIMIT {ph}
-                """, (tg_user_id, tg_user_id, limit))
+                """, (tg_user_id, tg_user_id, tg_user_id, limit))
             else:
                 cursor.execute(f"""
                     SELECT sr.id, sr.chat_id, sr.title, sr.scheduled_at,
@@ -5698,9 +5710,16 @@ def get_user_upcoming_scheduled_rollcalls(tg_user_id: int, limit: int = 10) -> L
                           SELECT chat_id FROM chat_members
                           WHERE user_id = {ph} AND is_active = 1
                       )
+                      -- ...but not one they left or were removed from: game
+                      -- rows outlive membership (an old member with no
+                      -- chat_members row at all still counts)
+                      AND sr.chat_id NOT IN (
+                          SELECT chat_id FROM chat_members
+                          WHERE user_id = {ph} AND is_active = 0
+                      )
                     ORDER BY sr.scheduled_at ASC
                     LIMIT {ph}
-                """, (tg_user_id, tg_user_id, limit))
+                """, (tg_user_id, tg_user_id, tg_user_id, limit))
             return [dict(row) for row in cursor.fetchall()]
     except Exception as e:
         logging.exception("Error in get_user_upcoming_scheduled_rollcalls: %s", e)

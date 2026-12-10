@@ -56,6 +56,17 @@ class TestAuditStatus(unittest.TestCase):
         must not keep saying OK for a week."""
         self.assertEqual(self._status({"status": "OK"}, age_hours=72)["status"], "STALE")
 
+    def test_malformed_fields_are_an_error_never_an_exception(self):
+        """audit_status runs inside the health server: raising there is a 500
+        and Docker restarts a healthy bot."""
+        self.assertEqual(self._status({"status": "FAIL", "problems": "n/a"})["status"], "ERROR")
+        s = self._status({"status": "OK", "problems": 0, "sample": "oops"})
+        self.assertEqual((s["status"], s["sample"]), ("OK", []))
+        self.assertEqual(self._status({"status": "WEIRD"})["status"], "ERROR")
+
+    def test_an_old_failure_is_stale_too(self):
+        self.assertEqual(self._status({"status": "FAIL", "problems": 2}, age_hours=72)["status"], "STALE")
+
     def test_a_corrupt_file_is_an_error_not_silence(self):
         self.assertEqual(self._status(raw="{not json")["status"], "ERROR")
         self.assertEqual(self._status(raw="[]")["status"], "ERROR")

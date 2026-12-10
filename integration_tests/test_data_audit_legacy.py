@@ -233,11 +233,44 @@ class TestNightlyCli(LegacyGroup):
             s.backup(d)
         return path
 
-    def _run(self, snap, state):
+    def _run(self, snap, state, *extra):
         env = {"PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", "")}
         return subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "data_audit.py"),
-                               snap, "--quiet", "--state-dir", state],
+                               snap, "--quiet", "--state-dir", state, *extra],
                               capture_output=True, text=True, env=env, timeout=300)
+
+    async def test_ownerless_group_is_reported_although_the_copy_repairs_it(self):
+        """init_db's boot repair promotes an owner — on the audit's copy too.
+        The CLI reads the raw copy first so the real state is still seen."""
+        await self.build()
+        _exec("UPDATE web_admins SET role = 'admin' WHERE chat_id = ?", CHAT_ID)
+        tmp = tempfile.mkdtemp(prefix="audit_cli_")
+        try:
+            snap = await asyncio.to_thread(self._snapshot, tmp)
+            r = await asyncio.to_thread(self._run, snap, os.path.join(tmp, "state"))
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("no owner", r.stdout)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    async def test_an_accepted_ledger_change_stops_failing(self):
+        """After a restore or merge someone checked: make data-audit-accept."""
+        await self.build()
+        tmp = tempfile.mkdtemp(prefix="audit_cli_")
+        try:
+            state = os.path.join(tmp, "state")
+            snap = await asyncio.to_thread(self._snapshot, tmp)
+            self.assertEqual((await asyncio.to_thread(self._run, snap, state)).returncode, 0)
+            with sqlite3.connect(snap) as c:
+                c.execute("DELETE FROM fund_transactions WHERE id = (SELECT MIN(id) FROM fund_transactions)")
+            r = await asyncio.to_thread(self._run, snap, state)
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn("make data-audit-accept", r.stdout)
+            r = await asyncio.to_thread(self._run, snap, state, "--accept-ledger")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual((await asyncio.to_thread(self._run, snap, state)).returncode, 0)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
     async def test_nightly_run_records_ok_then_catches_an_edited_ledger_row(self):
         await self.build()

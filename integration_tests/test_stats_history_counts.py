@@ -129,6 +129,31 @@ class TestStatsFromHistory(IntegrationBase):
         self.assertEqual(titles, ["Next Sunday"])
         self.assertEqual(db.get_user_upcoming_scheduled_rollcalls(424242), [])
 
+    async def test_portal_upcoming_games_skip_a_group_they_left(self):
+        """Game rows outlive membership; someone who left or was removed must
+        not keep seeing that group's schedule."""
+        await self._game(ins=[A])
+        db.create_scheduled_rollcall(CHAT_ID, "Next Sunday", "2099-01-04T07:00:00+00:00",
+                                     ADMIN_USER["id"], "Admin")
+        db.upsert_chat_member(CHAT_ID, A["id"], A["first_name"])
+        db.mark_member_inactive(CHAT_ID, A["id"])
+        self.assertEqual(db.get_user_upcoming_scheduled_rollcalls(A["id"]), [])
+
+    async def test_portal_lists_a_group_played_only_under_a_merged_guest_name(self):
+        """Every game under a guest name later merged into the member: the
+        leaderboard credits them, so the portal must list the group too (the
+        nightly audit checks exactly this pair)."""
+        await self.start_rc("Guest game")
+        await self.set_in_for(self.msg("/sif Ghosty", ADMIN_USER))
+        await self.vote_in(B)
+        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        db.upsert_chat_member(CHAT_ID, A["id"], A["first_name"])    # a member who never voted
+        identity_svc.link_identities(CHAT_ID, "Ghosty", canonical_user_id=A["id"],
+                                     admin_user_id=ADMIN_USER["id"], admin_name="Admin")
+        rows = {r["chat_id"]: r for r in db.get_user_voted_chats(A["id"])}
+        self.assertIn(CHAT_ID, rows)
+        self.assertEqual(int(rows[CHAT_ID]["sessions_attended"]), 1)
+
     async def test_bot_wide_answers_are_one_per_game(self):
         """Owner's bot-wide stats summed the tap counters too."""
         await self.start_rc("Flip-flop")

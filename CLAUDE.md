@@ -168,7 +168,10 @@ free; team sheet = IN list; a local-admin group has an owner; append-only
 ledger rows unchanged since last night) and run in three places:
 - nightly, after each snapshot, in the db-backup sidecar
   (`scripts/data_audit.py --state-dir`) → `/health` `audit=` → watchdog DM;
-  `make data-audit` for the full list;
+  `make data-audit` for the full list; after a restore or merge someone has
+  checked, `make data-audit-accept` makes today's ledger the baseline. The
+  owner check reads the raw copy BEFORE `init_db` (its boot repair would
+  promote an owner on the copy and hide the fault);
 - in CI on a database aged like prod (`integration_tests/test_data_audit_legacy.py`
   — counters wiped, merged guests, no-shows, waitlist, renumbering, money);
 - before a deploy: `make deploy` = `make deploy-diff` (every number each group

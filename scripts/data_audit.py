@@ -62,6 +62,24 @@ def _write_json(path: str, data) -> None:
     os.replace(tmp, path)
 
 
+def _ownerless_before_repair(path: str) -> dict:
+    """{chat_id: grants} for groups with web admins and no owner, read from
+    the raw copy (see the call site). {} when the table/column isn't there."""
+    import sqlite3
+    try:
+        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            rows = con.execute(
+                "SELECT chat_id, COUNT(*) FROM web_admins "
+                "WHERE chat_id NOT IN (SELECT chat_id FROM web_admins WHERE role = 'owner') "
+                "GROUP BY chat_id").fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return {}
+    return {int(c): int(n) for c, n in rows}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[1])
     ap.add_argument("db", help="SQLite backup file (read via a temporary copy)")
@@ -71,7 +89,12 @@ def main() -> int:
     ap.add_argument("--names", action="store_true", help="print names instead of ids")
     ap.add_argument("--state-dir", help="record the result (last.json) and the ledger digests here")
     ap.add_argument("--quiet", action="store_true", help="print only groups with problems")
+    ap.add_argument("--accept-ledger", action="store_true",
+                    help="after a human checked a reported ledger change (a restore, a merge): "
+                         "record today's ledger as the new baseline")
     args = ap.parse_args()
+    if args.accept_ledger and not args.state_dir:
+        args.state_dir = os.environ.get("AUDIT_STATE_DIR") or "/app/data/audit-state"
 
     src = os.path.abspath(args.db)
     tmpdir = tempfile.mkdtemp(prefix="data_audit_")
@@ -80,6 +103,10 @@ def main() -> int:
     state = {"at": started, "snapshot": os.path.basename(src)}
     try:
         _copy(src, work)
+        # Before init_db: its boot repair promotes the earliest web admin of
+        # an ownerless group to owner — on this copy only — which would hide
+        # exactly the state the owner check is for.
+        ownerless = _ownerless_before_repair(work)
         os.environ["DATABASE_URL"] = "sqlite:///" + work
         os.environ.setdefault("TELEGRAM_TOKEN", "999999:data_audit_dummy")
         os.environ.pop("MEMORY_MODE", None)
@@ -98,6 +125,10 @@ def main() -> int:
         problems: list[str] = []
         for chat in chats:
             found = data_audit.run_chat(chat, names=args.names, only=only)
+            if "admins" in only and chat in ownerless:
+                found.setdefault("admins", []).append(
+                    f"{ownerless[chat]} web admin(s) but no owner — the bot's next restart "
+                    "promotes the earliest; until then only Telegram admins can change roles")
             lines = [f"[{kind}] {p}" for kind, ps in found.items() for p in ps]
             if lines or not args.quiet:
                 print(f"[{'OK ' if not lines else 'FAIL'}] chat {chat}"
@@ -112,12 +143,14 @@ def main() -> int:
             os.makedirs(args.state_dir, exist_ok=True)
             ledger_path = os.path.join(args.state_dir, "ledger.json")
             now_ledger = data_audit.ledger_fingerprint()
-            if os.path.exists(ledger_path):
+            if os.path.exists(ledger_path) and not args.accept_ledger:
                 with open(ledger_path) as fh:
                     before = json.load(fh)
                 for line in data_audit.ledger_changes(before.get("rows") or {}, now_ledger):
-                    print(f"[FAIL] ledger — {line} (previous audit {before.get('at', '?')})")
-                    problems.append(f"ledger: {line}")
+                    print(f"[FAIL] ledger — {line} (previous audit {before.get('at', '?')}; "
+                          "if expected after a restore/merge: make data-audit-accept)")
+                    problems.append(f"ledger: {line} — if expected (restore/merge): "
+                                    "make data-audit-accept")
             # Keep the previous fingerprint when this run found changes, so
             # tomorrow still reports them instead of accepting them as normal.
             if not any(p.startswith("ledger:") for p in problems):

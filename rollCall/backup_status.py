@@ -156,10 +156,21 @@ def audit_status() -> dict:
         data = {"status": "ERROR", "sample": [f"{path} unreadable"]}
     age_h = (time.time() - mtime) / 3600.0
     status = str(data.get("status") or "ERROR").upper()
-    n = int(data.get("problems") or 0)
-    if status == "OK" and age_h >= AUDIT_MAX_AGE_HOURS:
+    if status not in ("OK", "FAIL", "ERROR"):
+        status = "ERROR"
+    # This runs inside the health server: a malformed field must read as
+    # ERROR, never raise (a 500 there makes Docker restart a healthy bot).
+    try:
+        n = int(data.get("problems") or 0)
+    except (TypeError, ValueError):
+        n, status = 0, "ERROR"
+    sample = data.get("sample")
+    sample = [str(x) for x in sample[:10]] if isinstance(sample, list) else []
+    # Any result goes stale, not only OK: an audit that stopped after a
+    # FAIL must not keep reporting that FAIL as today's news.
+    if age_h >= AUDIT_MAX_AGE_HOURS:
         status = "STALE"
     label = {"OK": f"ok({age_h:.0f}h)", "FAIL": f"FAIL({n})",
              "STALE": f"STALE({age_h:.0f}h)"}.get(status, "ERROR")
     return {"status": status, "label": label, "problems": n,
-            "sample": list(data.get("sample") or [])[:10], "at": data.get("at")}
+            "sample": sample, "at": data.get("at")}

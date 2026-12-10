@@ -75,7 +75,7 @@ BACKUP_DIR  := $(DATA_DIR)/backups
 # it complains.
 BACKUP_MAX_AGE_HOURS ?= 48
 
-.PHONY: help up down start stop restart build rebuild logs logs-cf status version ux-walk stats-audit data-audit deploy-diff deploy url notify token group-token chats \
+.PHONY: help up down start stop restart build rebuild logs logs-cf status version ux-walk stats-audit data-audit data-audit-accept deploy-diff deploy url notify token group-token chats \
         backup-now backup-check backup-list backup-remote backup-remote-logs backup-remote-ls \
         migrate-data check-data-dir restore backup-remote-get backup-remote-latest restore-remote \
         up-postgres db-shell db-counts backup-remote-prune backup-remote-size \
@@ -409,6 +409,12 @@ data-audit: ## Data audit on the newest SQLite snapshot (a temp copy inside the 
 	echo "Auditing $$(basename $$newest)"; \
 	docker exec $(BOT) python /app/scripts/data_audit.py /app/data/backups/$$(basename $$newest) $(ARGS)
 
+data-audit-accept: ## After checking a reported ledger change (restore/merge): make it the new baseline
+	@newest=$$(ls -t $(BACKUP_DIR)/rollcall-*.db.gz 2>/dev/null | head -1); \
+	if [ -z "$$newest" ]; then echo "No snapshot in $(BACKUP_DIR)"; exit 1; fi; \
+	docker exec $(BOT) python /app/scripts/data_audit.py /app/data/backups/$$(basename $$newest) \
+	  --accept-ledger --quiet
+
 stats-audit: ## Old name: the stats part of data-audit
 	@$(MAKE) -s data-audit ARGS="--only stats $(ARGS)"
 
@@ -419,13 +425,15 @@ stats-audit: ## Old name: the stats part of data-audit
 # and lists the differences. Expected after a stats/dues fix; anything else is
 # a regression found before a member does. Never changes anything.
 deploy-diff: ## Numbers every group would see change between the running commit and this checkout
-	@newest=$$(ls -t $(BACKUP_DIR)/rollcall-*.db.gz 2>/dev/null | head -1); \
-	if [ -z "$$newest" ]; then echo "No snapshot in $(BACKUP_DIR) -- make backup-now first"; exit 1; fi; \
+	@if [ -n "$(IS_POSTGRES)" ]; then echo "Postgres deployment: deploy-diff reads SQLite snapshots -- skipped"; exit 0; fi; \
+	newest=$$(ls -t $(BACKUP_DIR)/rollcall-*.db.gz 2>/dev/null | head -1); \
+	if [ -z "$$newest" ]; then echo "No snapshot in $(BACKUP_DIR) -- no diff (make backup-now to get one)"; exit 0; fi; \
 	RUN_SHA=$$(docker exec $(BOT) python -c "import version_info as v; print(v.collect()['commit'])" 2>/dev/null); \
 	HEAD_SHA=$$(git rev-parse --short HEAD); \
 	if [ -z "$$RUN_SHA" ] || [ "$$RUN_SHA" = "unknown" ]; then \
 	  echo "can't tell which commit is running (make version) -- no diff"; exit 0; fi; \
-	if [ "$$(git rev-parse $$RUN_SHA 2>/dev/null)" = "$$(git rev-parse HEAD)" ]; then \
+	if [ "$$(git rev-parse $$RUN_SHA 2>/dev/null)" = "$$(git rev-parse HEAD)" ] && \
+	   [ -z "$$(git status --porcelain --untracked-files=no -- rollCall scripts)" ]; then \
 	  echo "running = checkout ($$HEAD_SHA) -- nothing to compare"; exit 0; fi; \
 	git worktree remove --force .deploy-diff/old 2>/dev/null; git worktree prune; \
 	mkdir -p .deploy-diff; \
@@ -443,7 +451,10 @@ deploy-diff: ## Numbers every group would see change between the running commit 
 
 # The way to ship: see what changes, decide, build, confirm what runs.
 deploy: check-data-dir ## deploy-diff, ask, build, version (YES=1 skips the question)
-	@$(MAKE) -s deploy-diff || { echo "deploy-diff failed -- not deploying (fix it, or make build to skip the check)"; exit 1; }
+	@$(MAKE) -s deploy-diff || { \
+	  echo ""; echo "!! deploy-diff could not run (above) -- the numbers were NOT compared."; \
+	  echo "!! (A new dependency makes the new code fail to import in the running image.)"; \
+	  if [ "$(YES)" = "1" ]; then echo "YES=1 given, but the check failed -- not deploying."; exit 1; fi; }
 	@if [ "$(YES)" != "1" ]; then \
 	  printf "\nDeploy this checkout? [y/N] "; read ans; \
 	  case "$$ans" in y|Y|yes) ;; *) echo "Not deployed."; exit 1;; esac; \

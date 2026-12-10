@@ -105,3 +105,14 @@ class TestStatsFromHistory(IntegrationBase):
         self.assertIsNone(b["rank"])
         # The CSV export still lists everyone who voted.
         self.assertIn(B["first_name"], stats_svc.export_stats_csv(CHAT_ID))
+
+    async def test_ending_on_the_waitlist_is_an_answer_too(self):
+        await self.start_rc("Full")
+        await self.wait_limit(self.msg("/set_limit 1", ADMIN_USER))
+        await self.vote_in(A)
+        await self.vote_in(B)
+        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        p = stats_svc.personal_stats(CHAT_ID, B["id"])
+        self.assertEqual(p["total_sessions_voted"], 1)
+        self.assertEqual(p["total_in_votes"] + p["total_out_votes"] + p["total_maybe_votes"]
+                         + p["total_waitlist_finals"], 1)

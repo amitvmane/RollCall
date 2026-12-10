@@ -77,7 +77,7 @@ def _pct(num: int, denom: int) -> Optional[float]:
 
 _PERSON_KEYS = (
     "total_rollcalls_in_chat", "sessions_attended", "attendance_rate",
-    "total_in_votes", "total_out_votes", "total_maybe_votes",
+    "total_in_votes", "total_out_votes", "total_maybe_votes", "total_waitlist_finals",
     "total_sessions_voted", "voting_rate", "total_waiting_to_in",
     "best_streak", "current_streak", "ghost_count", "absent_limit",
     "late_drops",

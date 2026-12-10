@@ -1868,7 +1868,7 @@ class TestStatsService(unittest.TestCase):
         """personal_stats is the folded per-person view (identity_stats)."""
         folded = {
             "total_rollcalls_in_chat": 10, "sessions_attended": 7, "attendance_rate": 70.0,
-            "total_in_votes": 7, "total_out_votes": 2, "total_maybe_votes": 1,
+            "total_in_votes": 7, "total_out_votes": 2, "total_maybe_votes": 1, "total_waitlist_finals": 0,
             "total_sessions_voted": 10, "voting_rate": 100.0, "total_waiting_to_in": 0,
             "best_streak": 5, "current_streak": 3, "ghost_count": 1, "absent_limit": 2,
             "late_drops": 0, "kind": "user", "aliases": [],

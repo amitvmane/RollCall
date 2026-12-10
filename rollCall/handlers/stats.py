@@ -174,6 +174,13 @@ def _fmt_fill_days(data: dict) -> str:
     return "\n".join(lines)
 
 
+def _answers_line(data: dict) -> str:
+    """Final answer per game — adds up to "Voted in" (members and guests)."""
+    wait = data.get("total_waitlist_finals") or 0
+    return (f"📊 Final answer per game — IN: {data['total_in_votes']}  OUT: {data['total_out_votes']}  "
+            f"MAYBE: {data['total_maybe_votes']}" + (f"  WAITLIST: {wait}" if wait else ""))
+
+
 def _fmt_personal_stats(data: dict, first_name: str) -> str:
     if data["total_sessions_voted"] == 0 and data["sessions_attended"] == 0:
         return f"*Stats for {_esc(first_name)}:*\n\nNo data yet. Participate in a few rollcalls first!"
@@ -189,12 +196,13 @@ def _fmt_personal_stats(data: dict, first_name: str) -> str:
         f"🗳 Voted in: {voted} of {total_rcs} games ({_pct_str(data['voting_rate'])})",
         f"👻 Absences on record: {ghost_count} (limit {absent_limit}){ghost_warn}",
         f"⏰ Late drops: {data.get('late_drops', 0)} _(IN → OUT/MAYBE within {LATE_DROP_HOURS}h of game time)_",
-        f"📊 Votes cast — IN: {data['total_in_votes']}  OUT: {data['total_out_votes']}  MAYBE: {data['total_maybe_votes']}",
+        _answers_line(data),
         f"⏫ Promoted from waitlist: {data['total_waiting_to_in']}", "",
         f"🔥 Current streak: {data['current_streak']} game(s) in a row",
         f"🏆 Best streak: {data['best_streak']} game(s)",
         "",
-        "_Played = IN at close and not marked a no-show. Cancelled games don't count._",
+        "_Played = IN at close and not marked a no-show. Voted in = any answer at close. "
+        "Cancelled games don't count._",
     ])
 
 
@@ -212,7 +220,7 @@ def _fmt_proxy_stats(data: dict, display_name: str) -> str:
         f"✅ Played: {attended} of {total_rcs} games ({_pct_str(data['attendance_rate'])})",
         f"🗳 Voted in: {voted} of {total_rcs} games ({_pct_str(data['voting_rate'])})",
         f"👻 Absences on record: {ghost_count} (limit {absent_limit}){ghost_warn}",
-        f"📊 Final status per game — IN: {data['total_in_votes']}  OUT: {data['total_out_votes']}  MAYBE: {data['total_maybe_votes']}",
+        _answers_line(data),
         "",
         f"🔥 Current streak: {data['current_streak']} game(s) in a row",
         f"🏆 Best streak: {data['best_streak']} game(s)",
@@ -237,9 +245,9 @@ def _fmt_group_stats(data: dict) -> str:
         f"👥 Different people who played: {real_pax + proxy_pax}",
         f"   • Members: {real_pax}    • Proxies: {proxy_pax}",
         "",
-        "*Vote activity*",
-        f"🗳 Real-user votes — IN: {data['real_vote_in']}  OUT: {data['real_vote_out']}  MAYBE: {data['real_vote_maybe']}",
-        f"👤 Proxy sessions  — IN: {data['proxy_in']}  OUT: {data['proxy_out']}  MAYBE: {data['proxy_maybe']}",
+        "*Final answer per game*",
+        f"🗳 Members — IN: {data['real_vote_in']}  OUT: {data['real_vote_out']}  MAYBE: {data['real_vote_maybe']}",
+        f"👤 Proxies — IN: {data['proxy_in']}  OUT: {data['proxy_out']}  MAYBE: {data['proxy_maybe']}",
         f"⏫ Waitlist → IN promotions: {data['waitlist_promotions']}",
     ]
     peak = data.get("vote_peak") or {}

@@ -328,7 +328,7 @@ function renderSummary(groups){
 
   let html=`<div class="summary-grid">
     <div class="summary-item"><div class="summary-val">${totalGroups}</div><div class="summary-lbl">Groups</div></div>
-    <div class="summary-item"><div class="summary-val">${totalAttended}</div><div class="summary-lbl">Sessions</div></div>
+    <div class="summary-item"><div class="summary-val">${totalAttended}</div><div class="summary-lbl">Played</div></div>
     <div class="summary-item"><div class="summary-val">${overallRate!=null?overallRate+"%":"—"}</div><div class="summary-lbl">Overall rate</div></div>
     <div class="summary-item"><div class="summary-val">${bestStreak}</div><div class="summary-lbl">Best streak</div></div>
   </div>`;
@@ -488,7 +488,7 @@ window.openDetail=async function(idx){
 </div>
 ${bestStreak>0?`<div class="milestone-box">🏆 Best streak ever: <strong>${bestStreak}</strong></div>`:""}
 <div class="detail-meta-row">
-  <span class="detail-meta-item">🗳 Voted in ${g.total_voted} of ${g.total_sessions} sessions (${esc(votingRate)})</span>
+  <span class="detail-meta-item">🗳 Voted in ${g.total_voted} of ${g.total_sessions} games (${esc(votingRate)})</span>
   ${g.ghost_count>0?`<span class="detail-meta-item ghost-flag">👻 ${g.ghost_count} ghost${g.ghost_count>1?"s":""}</span>`:""}
   ${g.late_drops>0?`<span class="detail-meta-item ghost-flag" title="IN, then OUT/MAYBE close to game time">⏰ ${g.late_drops} late drop${g.late_drops>1?"s":""}</span>`:""}
 </div>`;

@@ -2252,7 +2252,7 @@ function renderStats(d){
         ${closable?`<button type="button" class="btn btn-secondary sp-close" aria-label="Close" data-on-click="closeMemberStats">✖</button>`:""}
       </div>
       <div class="sp-mini-stats">
-        <div class="sp-mini"><div class="sp-mini-val">${n(me.sessions_attended)}</div><div class="sp-mini-lbl">Sessions</div></div>
+        <div class="sp-mini"><div class="sp-mini-val">${n(me.sessions_attended)}</div><div class="sp-mini-lbl">Played</div></div>
         <div class="sp-mini"><div class="sp-mini-val">${attRate}</div><div class="sp-mini-lbl">Attended</div></div>
         <div class="sp-mini"><div class="sp-mini-val">${n(me.current_streak)}</div><div class="sp-mini-lbl">Streak</div></div>
         <div class="sp-mini"><div class="sp-mini-val">${n(me.best_streak)}</div><div class="sp-mini-lbl">Best</div></div>
@@ -2261,7 +2261,7 @@ function renderStats(d){
         <div class="sp-bar"><div class="sp-bar-fill" style="width:${attW}%"></div></div>
         <span class="sp-bar-lbl">${attRate} attendance</span>
       </div>
-      <div class="sp-vote-row">
+      <div class="sp-vote-row" title="Final answer in each game">
         <span class="sp-pill sp-in">✅ ${n(me.total_in_votes)} IN</span>
         <span class="sp-pill sp-out">❌ ${n(me.total_out_votes)} OUT</span>
         <span class="sp-pill sp-maybe">🤔 ${n(me.total_maybe_votes)} MAYBE</span>
@@ -2454,7 +2454,7 @@ function renderStats(d){
   sc.innerHTML=`
   <div class="stats-section-hdr">📊 Group Stats</div>
   <div class="sp-group-row">
-    <div class="sp-g"><div class="sp-g-val">${n(d.total_rollcalls)}</div><div class="sp-g-lbl">Sessions</div></div>
+    <div class="sp-g"><div class="sp-g-val">${n(d.total_rollcalls)}</div><div class="sp-g-lbl">Games</div></div>
     <div class="sp-g"><div class="sp-g-val">${n(d.avg_attendance)}</div><div class="sp-g-lbl">Avg Attendance</div></div>
     <div class="sp-g"><div class="sp-g-val">${n(d.total_participants)}</div><div class="sp-g-lbl">Players</div></div>
   </div>

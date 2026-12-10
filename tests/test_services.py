@@ -1891,13 +1891,16 @@ class TestStatsService(unittest.TestCase):
                 "waitlist_promotions": 2,
              }), \
              patch("services.stats.get_chat_ended_rollcall_count", return_value=20), \
-             patch("services.stats.get_leaderboard_by_attendance", return_value=[]), \
+             patch("services.stats.get_leaderboard_by_attendance", return_value=(
+                 [{"kind": "real", "attended": 3}] * 8 + [{"kind": "proxy", "attended": 1}] * 2
+                 + [{"kind": "real", "attended": 0}])), \
              patch("services.stats.get_ghost_leaderboard", return_value=[]):
             from services.stats import group_stats
             result = group_stats(100)
         self.assertEqual(result["total_rollcalls"], 20)
         self.assertEqual(result["total_attendance_slots"], 50)
-        self.assertEqual(result["real_participants"], 8)
+        # People who played, from the folded board (not voted-only rows)
+        self.assertEqual((result["real_participants"], result["proxy_participants"]), (8, 2))
 
     def test_leaderboard_returns_ranked_list(self):
         rows = [

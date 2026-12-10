@@ -165,8 +165,13 @@ def group_stats(chat_id: int) -> dict:
     ghost_board = get_ghost_leaderboard(chat_id)[:5]
     real_slots = int(totals.get("real_attendance_slots") or 0)
     proxy_slots = int(totals.get("proxy_attendance_slots") or 0)
-    real_pax = int(totals.get("real_participants") or 0)
-    proxy_pax = int(totals.get("proxy_participants") or 0)
+    # People, not rows: a guest name merged into a member is that member, so
+    # count the folded leaderboard (the same board ranks are read from) —
+    # adding distinct member ids to distinct guest names counted them twice.
+    players = [e for e in get_leaderboard_by_attendance(chat_id, limit=10_000)
+               if int(e.get("attended") or 0) > 0]
+    real_pax = sum(1 for e in players if e.get("kind") != "proxy")
+    proxy_pax = len(players) - real_pax
     total_att_slots = real_slots + proxy_slots
     return {
         "total_rollcalls": total_rollcalls,
@@ -212,14 +217,20 @@ def group_stats(chat_id: int) -> dict:
     }
 
 
-def leaderboard(chat_id: int, limit: int = 10) -> dict:
+def leaderboard(chat_id: int, limit: int = 10, players_only: bool = True) -> dict:
     """Return the full attendance leaderboard for a chat.
 
     Returns dict with total_rollcalls_in_chat and entries list so adapters
     can compute percentages without a second query.
+
+    players_only (default): only people who played at least one game — the
+    same people "Players" counts, so a rank is never "#40 of 35 players".
+    The CSV export passes False to list everyone who voted.
     """
     total_rollcalls = get_chat_ended_rollcall_count(chat_id)
-    rows = get_leaderboard_by_attendance(chat_id, limit=limit)
+    rows = get_leaderboard_by_attendance(chat_id, limit=10_000 if players_only else limit)
+    if players_only:
+        rows = [r for r in rows if int(r.get("attended") or 0) > 0][:limit]
     entries = [
         {
             "rank": i + 1,
@@ -265,7 +276,7 @@ def export_stats_csv(chat_id: int) -> str:
     import csv
     import io
 
-    lb = leaderboard(chat_id, limit=10_000)
+    lb = leaderboard(chat_id, limit=10_000, players_only=False)
     rows = []
     for entry in lb["entries"]:
         kind = entry["kind"]
@@ -761,7 +772,7 @@ def member_stats(chat_id: int, *, user_id: Optional[int] = None, proxy_name: Opt
         gs = group_stats(chat_id)
         total_participants = gs["real_participants"] + gs["proxy_participants"]
     rank = None
-    for entry in leaderboard(chat_id, limit=100)["entries"]:
+    for entry in leaderboard(chat_id, limit=10_000)["entries"]:
         if (user_id and entry.get("user_id") == user_id) or (
                 proxy_name and entry.get("kind") == "proxy" and entry.get("display_name") == proxy_name):
             rank = entry["rank"]

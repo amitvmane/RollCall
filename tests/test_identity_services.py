@@ -799,7 +799,9 @@ class TestIdentityStats(unittest.TestCase):
     def test_real_user_only_group_matches_single_identity_totals(self):
         with patch("services.identity.db.get_links_by_canonical", return_value=[]), \
              patch("services.identity.db.get_chat_ended_rollcall_count", return_value=10), \
-             patch("services.identity.db.get_user_attendance_count", return_value=5), \
+             patch("services.identity.db.get_user_game_breakdown",
+                   return_value={"total_rollcalls": 6, "attended": 5, "total_in": 5, "total_out": 1,
+                                 "total_maybe": 0, "total_waitlist": 0}), \
              patch("services.identity.db.get_user_stats_row",
                    return_value={"total_in": 5, "total_out": 1, "total_maybe": 0,
                                  "total_waiting_to_in": 0, "total_rollcalls": 6,
@@ -820,15 +822,17 @@ class TestIdentityStats(unittest.TestCase):
         with patch("services.identity.db.get_links_by_canonical",
                    return_value=[{"alias_proxy_name": "Rex"}]), \
              patch("services.identity.db.get_chat_ended_rollcall_count", return_value=10), \
-             patch("services.identity.db.get_user_attendance_count", return_value=5), \
+             patch("services.identity.db.get_user_game_breakdown",
+                   return_value={"total_rollcalls": 6, "attended": 5, "total_in": 5, "total_out": 1,
+                                 "total_maybe": 0, "total_waitlist": 0}), \
              patch("services.identity.db.get_user_stats_row",
                    return_value={"total_in": 5, "total_out": 1, "total_maybe": 0,
                                  "total_waiting_to_in": 0, "total_rollcalls": 6,
                                  "best_streak": 3, "current_streak": 2}), \
              patch("services.identity.db.get_ghost_count", return_value=1), \
-             patch("services.identity.db.get_proxy_attendance_count", return_value=2), \
              patch("services.identity.db.get_proxy_stats",
-                   return_value={"total_in": 2, "total_out": 0, "total_maybe": 0, "total_rollcalls": 2}), \
+                   return_value={"total_in": 2, "total_out": 0, "total_maybe": 0, "total_rollcalls": 2,
+                                 "attended": 2, "total_waitlist": 0}), \
              patch("services.identity.db.get_ghost_count_by_proxy_name", return_value=3), \
              patch("services.identity.db.get_streaks_for",
                    return_value={"best_streak": 5, "current_streak": 1}), \
@@ -837,6 +841,7 @@ class TestIdentityStats(unittest.TestCase):
             s = identity.identity_stats(1, user_id=999)
         self.assertEqual(s["sessions_attended"], 7)  # 5 + 2
         self.assertEqual(s["total_in_votes"], 7)      # 5 + 2
+        self.assertEqual(s["total_sessions_voted"], 8)  # 6 + 2, from history
         self.assertEqual(s["ghost_count"], 4)          # 1 + 3
         self.assertEqual(s["best_streak"], 5)
 
@@ -847,11 +852,14 @@ class TestIdentityStats(unittest.TestCase):
         with patch("services.identity.db.get_links_by_canonical",
                    return_value=[{"alias_proxy_name": "Rex"}]), \
              patch("services.identity.db.get_chat_ended_rollcall_count", return_value=10), \
-             patch("services.identity.db.get_user_attendance_count", return_value=5), \
+             patch("services.identity.db.get_user_game_breakdown",
+                   return_value={"total_rollcalls": 6, "attended": 5, "total_in": 5, "total_out": 1,
+                                 "total_maybe": 0, "total_waitlist": 0}), \
              patch("services.identity.db.get_user_stats_row", return_value={}), \
              patch("services.identity.db.get_ghost_count", return_value=0), \
-             patch("services.identity.db.get_proxy_attendance_count", return_value=1), \
-             patch("services.identity.db.get_proxy_stats", return_value={}), \
+             patch("services.identity.db.get_proxy_stats",
+                   return_value={"total_in": 1, "total_out": 0, "total_maybe": 0, "total_rollcalls": 1,
+                                 "attended": 1, "total_waitlist": 0}), \
              patch("services.identity.db.get_ghost_count_by_proxy_name", return_value=0), \
              patch("services.identity.db.get_streaks_for",
                    return_value={"best_streak": 6, "current_streak": 6}) as streaks, \

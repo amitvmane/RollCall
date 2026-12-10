@@ -780,22 +780,29 @@ def identity_stats(chat_id: int, *, user_id: Optional[int] = None,
     total_sessions_voted = 0
     ghost_count = 0
 
+    total_waitlist = 0
     for kind, ident in members:
+        # Every count from game history, one rule for members and guest
+        # names alike (db.get_user_game_breakdown / get_proxy_stats): the
+        # final answer in each completed game. The user_stats counters only
+        # began in 2026 and counted taps, so they showed e.g. "Played 53,
+        # Voted in 43". Only waitlist promotions stay a counter — nothing in
+        # a game's history records them.
         if kind == "user":
-            attended = db.get_user_attendance_count(chat_id, ident)
+            games = db.get_user_game_breakdown(chat_id, ident)
             row = db.get_user_stats_row(chat_id, ident) or {}
+            total_waiting += int(row.get("total_waiting_to_in") or 0)
             ghost = db.get_ghost_count(chat_id, ident)
         else:
-            attended = db.get_proxy_attendance_count(chat_id, ident)
-            row = db.get_proxy_stats(chat_id, ident) or {}
+            games = db.get_proxy_stats(chat_id, ident)
             ghost = db.get_ghost_count_by_proxy_name(chat_id, ident)
 
-        sessions_attended += attended
-        total_in += int(row.get("total_in") or 0)
-        total_out += int(row.get("total_out") or 0)
-        total_maybe += int(row.get("total_maybe") or 0)
-        total_waiting += int(row.get("total_waiting_to_in") or 0)
-        total_sessions_voted += int(row.get("total_rollcalls") or 0)
+        sessions_attended += games["attended"]
+        total_in += games["total_in"]
+        total_out += games["total_out"]
+        total_maybe += games["total_maybe"]
+        total_waitlist += games.get("total_waitlist", 0)
+        total_sessions_voted += games["total_rollcalls"]
         ghost_count += ghost
 
     streaks = db.get_streaks_for(
@@ -815,6 +822,7 @@ def identity_stats(chat_id: int, *, user_id: Optional[int] = None,
         "total_in_votes": total_in,
         "total_out_votes": total_out,
         "total_maybe_votes": total_maybe,
+        "total_waitlist_finals": total_waitlist,
         "total_waiting_to_in": total_waiting,
         "total_sessions_voted": total_sessions_voted,
         "voting_rate": _pct(total_sessions_voted, total_rollcalls),

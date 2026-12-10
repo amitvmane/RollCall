@@ -1360,6 +1360,36 @@ async def phase_stats_season():
             rid = h.get("rollcall_id", h.get("id"))
             expect(f"web game {rid} cancelled flag", h["is_cancelled"], rid in cancelled_ids)
 
+        # Voted in / final answers / players — from game history, so they hold
+        # for a group whose games predate the user_stats counters too (prod
+        # 2026-12-10: "Played 53, Voted in 43"). The last season wipes them.
+        if n == 2:
+            with _db._cursor() as cur:
+                cur.execute(f"DELETE FROM user_stats WHERE chat_id = {_db.ph()}", (chat,))
+        players = set()
+        for uid, name, _ in members:
+            p = stats_svc.personal_stats(chat, uid)
+            voted = sum(1 for _, v, _ in played if uid in v)
+            expect(f"{name} voted in", p["total_sessions_voted"], voted)
+            for k in ("in", "out", "maybe"):
+                expect(f"{name} final {k}", p[f"total_{k}_votes"],
+                       sum(1 for _, v, _ in played if v.get(uid) == k))
+            if p["sessions_attended"] > p["total_sessions_voted"]:
+                mismatches.append(f"{name} played more games than voted in")
+            if any(v.get(uid) == "in" and uid not in gh for _, v, gh in played):
+                players.add(uid)
+        gs = stats_svc.group_stats(chat)
+        expect("players", gs["real_participants"] + gs["proxy_participants"], len(players))
+        for k in ("in", "out", "maybe"):
+            expect(f"group final {k}", gs[f"real_vote_{k}"],
+                   sum(1 for _, v, _ in played for c in v.values() if c == k))
+        me = members[0]
+        bot_state._rate_limits.clear()
+        card = text_of(await feed("/stats", me, chat_id=chat))
+        voted = sum(1 for _, v, _ in played if me[0] in v)
+        if f"Voted in: {voted} of {len(played)} games" not in card or "Final answer per game" not in card:
+            mismatches.append(f"/stats card: {card[:160]!r}")
+
         expect("busiest-time vote total", stats_svc.voting_peak_times(chat)["total_votes"],
                sum(len(v) for _, v, _ in played + cancelled))
         rt = stats_svc.response_time_board(chat)["entries"]

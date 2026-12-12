@@ -65,6 +65,16 @@ class WebLineup(BaseModel):
     text: str = Field("", description="Copy-ready text of the lineup")
 
 
+class WebTeamVersion(BaseModel):
+    no: int = Field(..., description="Version number (each Publish saves the next)")
+    by: str = ""
+    at: Optional[str] = None
+    ago: str = ""
+    teams: int = 2
+    sizes: str = Field("", description="Players per team, e.g. '6 · 6'")
+    changes: list[str] = Field(default_factory=list, description="What restoring it would change, e.g. 'Ravi B → A'")
+
+
 class WebTeams(BaseModel):
     formed: bool = False
     count: int = 2
@@ -74,6 +84,8 @@ class WebTeams(BaseModel):
     players_in: int = 0
     teams: list[WebTeam] = Field(default_factory=list)
     lineup: Optional[WebLineup] = Field(None, description="The pitch view, when the group plays a sport and has 2–4 teams")
+    versions: list[WebTeamVersion] = Field(default_factory=list,
+                                           description="Published versions still saved, newest first (restore while unlocked)")
 
 
 class WebRollcallResponse(BaseModel):
@@ -812,7 +824,8 @@ class WebWeatherResponse(BaseModel):
 class WebTeamsActionRequest(BaseModel):
     action: Literal["form", "reshuffle", "move", "swap", "lock", "unlock", "publish",
                     "lineup_side", "lineup_formation", "lineup_place", "lineup_fill", "lineup_clear",
-                    "lineup_captain", "lineup_bat"]
+                    "lineup_captain", "lineup_bat", "restore", "clear_versions"]
+    version: Optional[int] = Field(None, ge=1, description="restore: the version number")
     count: Optional[int] = Field(None, ge=2, le=4, description="form: number of teams")
     who_key: Optional[str] = Field(None, max_length=200, description="move/swap: the player")
     with_key: Optional[str] = Field(None, max_length=200, description="swap: the player on another team")

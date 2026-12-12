@@ -1493,12 +1493,36 @@ function renderTeams(rc){
                       :`<button class="btn btn-secondary teams-btn" data-on-click="teamsLock">🔒 Lock</button>`);
   }
   if(acts.length)h+=`<div class="teams-actions">${acts.join("")}</div>`;
+  h+=_teamVersionsHtml(t,canEdit);
   if(!_idToken)h+=`<p class="teams-sub">Sign in (Telegram or email) to move players.</p>`;
   else if(canEdit&&lu&&lu.kind==="roles")h+=`<p class="teams-sub">Pick a role for each player; use 🔀 Reshuffle or the team sheet in Telegram to change teams.</p>`;
   else if(canEdit&&lu)h+=`<p class="teams-sub">Drag a player onto a spot, or tap a player and then a spot. Drop on someone to swap; drop on Subs to bench them.</p>`;
   else if(canEdit)h+=`<p class="teams-sub">Use the menu next to a name to swap that player with someone, or move them.</p>`;
   card.innerHTML=h;
 }
+
+// Published versions (services/teams.py): each Publish is saved; anyone who
+// may edit restores one while unlocked — the undo for a mistaken reshuffle.
+let _tvOpen=false;
+function _teamVersionsHtml(t,canEdit){
+  const vs=t.versions||[];
+  if(!vs.length)return"";
+  let h=`<details class="team-versions"${_tvOpen?" open":""}><summary data-on-click="teamVersionsToggle">🕘 Published versions (${vs.length})</summary>`;
+  h+=vs.map(v=>`<div class="team-version"><div><strong>v${v.no}</strong> · ${esc(v.by)} · ${esc(v.ago)} · ${esc(v.sizes)}`+
+    `<div class="teams-sub">${v.changes.length?"Restoring: "+esc(v.changes.slice(0,6).join(", "))+(v.changes.length>6?` +${v.changes.length-6} more`:""):"Same as now"}</div></div>`+
+    (canEdit&&v.changes.length?`<button class="btn btn-secondary teams-btn" data-on-click="teamsRestore" data-args="${rcArgs(v.no)}">↩ Restore</button>`:"")+`</div>`).join("");
+  if(_idToken&&_isWebAdmin)h+=`<button class="btn btn-secondary teams-btn" data-on-click="teamsClearVersions">🗑 Clear saved versions</button>`;
+  if(t.locked)h+=`<p class="teams-sub">Unlock the teams to restore a version.</p>`;
+  return h+`</details>`;
+}
+// A click on <summary> runs before the browser flips `open`: remember the
+// state it is about to take, so a redraw (every change redraws) keeps it.
+window.teamVersionsToggle=function(){const d=document.querySelector(".team-versions");_tvOpen=!(d&&d.open);};
+window.teamsRestore=function(no){_teamsAction({action:"restore",version:Number(no)});};
+window.teamsClearVersions=async function(){
+  if(!await _confirmAction("Delete every saved version of these teams? This can't be undone."))return;
+  _teamsAction({action:"clear_versions"});
+};
 
 // ── Lineup (services/lineup.py) — the two teams on a pitch. A player is
 // placed by dragging (pointer events: mouse and touch) or by tapping them,

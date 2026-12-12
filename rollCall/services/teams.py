@@ -17,6 +17,15 @@ Rules (agreed 2026-11-20):
     promotion or a late vote — joins the smallest team, which is the gap the
     drop left.
   - Moves are silent. Publish (admin) posts the teams to the group.
+  - Every publish is saved as a version (v1, v2…); a republish says what
+    changed since the last one. Anyone who may edit can restore a saved
+    version while the teams are unlocked — the undo for a mistaken
+    reshuffle or a prank. Only the newest db.TEAM_VERSIONS_KEPT are kept,
+    an admin can clear them, and they go when the rollcall ends.
+  - Every change (made, reshuffled, moved, swapped, locked, published,
+    restored, versions cleared) is written to the activity log
+    (admin_actions, action_type 'teams') with who did it. Arranging spots on
+    the pitch is not logged one drag at a time; a restore puts spots back too.
 
 The sheet lives in rollcall_teams; teams_count / teams_locked /
 teams_published_at on the rollcall row. Reading never writes: view() works
@@ -110,8 +119,12 @@ def _reconcile(rc, count: int) -> tuple[list[dict], list[str], list[dict]]:
     goes. With no vacancy left, a newcomer joins the smallest team (lowest
     number on a tie). A player who comes back while their own row is still
     vacant simply returns to their team. In IN-list order throughout."""
-    saved = db.get_team_rows(rc_db_id(rc))
-    players = _players(rc)
+    return _reconcile_rows(db.get_team_rows(rc_db_id(rc)), _players(rc), count)
+
+
+def _reconcile_rows(saved: list[dict], players: list[tuple[str, str]],
+                    count: int) -> tuple[list[dict], list[str], list[dict]]:
+    """_reconcile on given rows — also used to preview a restore."""
     names = dict(players)
     keep = [dict(r, name=names[r["who_key"]]) for r in saved
             if r["who_key"] in names and 1 <= int(r["team_no"]) <= count]
@@ -156,9 +169,11 @@ def view(rc, now: datetime | None = None) -> dict:
         "published_at": str(meta["published_at"]) if meta["published_at"] else None,
         "players_in": len(rc.inList),
         "teams": [],
+        "versions_saved": 0,
     }
     if not out["formed"]:
         return out
+    out["versions_saved"] = db.count_team_versions(rc_db_id(rc))
     rows, _drop, _added = _reconcile(rc, count)
     order = {key: i for i, (key, _n) in enumerate(_players(rc))}
     for n in range(1, count + 1):
@@ -202,6 +217,13 @@ def _validate_count(count) -> int:
     return count
 
 
+def log_change(rc, actor: str, actor_id: int, text: str) -> None:
+    """One activity-log row per team change (never raises — log_admin_action
+    swallows its own errors, and a lost log line must not cost the change)."""
+    db.log_admin_action(rc.chat_id, int(actor_id or 0), actor, "teams",
+                        rollcall_id=rc_db_id(rc), details=text)
+
+
 def _split(rc, count: int, actor: str, rng) -> None:
     players = _players(rc)
     if len(players) < 2:
@@ -214,27 +236,29 @@ def _split(rc, count: int, actor: str, rng) -> None:
     db.update_rollcall(rc_db_id(rc), teams_count=count)
 
 
-def form(rc, count, actor: str, rng=random) -> dict:
+def form(rc, count, actor: str, *, actor_id: int, rng=random) -> dict:
     """Make teams (or re-make them with a different number of teams)."""
     count = _validate_count(count)
     _require_open(rc)
     _split(rc, count, actor, rng)
     from services import lineup
     lineup.autofill_new_teams(rc, actor)
+    log_change(rc, actor, actor_id, f"made {count} teams")
     return view(rc)
 
 
-def reshuffle(rc, actor: str, rng=random) -> dict:
+def reshuffle(rc, actor: str, *, actor_id: int, rng=random) -> dict:
     meta = _require_open(rc)
     if meta["count"] < MIN_TEAMS:
         raise incorrectParameter("No teams yet — make teams first.")
     _split(rc, meta["count"], actor, rng)
     from services import lineup
     lineup.autofill_new_teams(rc, actor)
+    log_change(rc, actor, actor_id, "reshuffled the teams")
     return view(rc)
 
 
-def move(rc, key: str, team_no, actor: str) -> dict:
+def move(rc, key: str, team_no, actor: str, *, actor_id: int) -> dict:
     """Move one player to another team. team_no=None moves them to the next
     team round (what a Telegram tap does)."""
     meta = _require_open(rc)
@@ -260,10 +284,12 @@ def move(rc, key: str, team_no, actor: str) -> dict:
         **({"position": None} if team_no != int(row["team_no"]) else {}))], actor)
     result = view(rc)
     result["moved"] = {"name": row["name"], "team": LABELS[team_no - 1]}
+    if team_no != int(row["team_no"]):
+        log_change(rc, actor, actor_id, f"moved {row['name']} to Team {LABELS[team_no - 1]}")
     return result
 
 
-def swap(rc, key_a: str, key_b: str, actor: str) -> dict:
+def swap(rc, key_a: str, key_b: str, actor: str, *, actor_id: int) -> dict:
     """Trade two players between their teams — the sizes stay as they are."""
     meta = _require_open(rc)
     if meta["count"] < MIN_TEAMS:
@@ -281,6 +307,7 @@ def swap(rc, key_a: str, key_b: str, actor: str) -> dict:
     ], actor)
     result = view(rc)
     result["swapped"] = (a["name"], b["name"])
+    log_change(rc, actor, actor_id, f"swapped {a['name']} and {b['name']}")
     return result
 
 
@@ -290,7 +317,7 @@ def check_editable(rc) -> None:
         raise incorrectParameter("No teams yet — make teams first.")
 
 
-def set_locked(rc, locked: bool, is_admin: bool) -> dict:
+def set_locked(rc, locked: bool, is_admin: bool, actor: str, *, actor_id: int) -> dict:
     _require_enabled(rc)
     if not is_admin:
         raise insufficientPermissions("Only an admin can lock or unlock teams.")
@@ -300,11 +327,68 @@ def set_locked(rc, locked: bool, is_admin: bool) -> dict:
     if locked:
         _sync(rc, meta["count"])
     db.update_rollcall(rc_db_id(rc), teams_locked=_LOCKED if locked else _UNLOCKED)
+    log_change(rc, actor, actor_id, "locked the teams" if locked else "unlocked the teams")
     return view(rc)
 
 
-def publish(rc, is_admin: bool) -> tuple[dict, str]:
-    """Record a publish; returns (view, text to post to the group)."""
+def _sheet_of(rc, v: dict) -> list[dict]:
+    """The sheet as people see it (view), with each player's pitch spot."""
+    spots = {r["who_key"]: r.get("position") for r in db.get_team_rows(rc_db_id(rc))}
+    return [{"who_key": p["key"], "name": p["name"], "team_no": t["no"], "position": spots.get(p["key"])}
+            for t in v["teams"] for p in t["players"]]
+
+
+def changes(old: list[dict], new: list[dict], old_lineup=None, new_lineup=None) -> list[str]:
+    """What changed between two sheets, in people's words: 'Ravi A → B',
+    'Kiran joined B', 'Sam left A', 'Ravi moved on the pitch', 'Ravi BAT →
+    BOWL', and 'formation' / 'players per side' / 'captains' / 'batting
+    order' when the lineup settings differ (old_lineup/new_lineup: the
+    rollcall's lineup JSON text, or None)."""
+    before = {r["who_key"]: r for r in old}
+    after = {r["who_key"]: r for r in new}
+    out = []
+    for r in new:
+        was = before.get(r["who_key"])
+        team = LABELS[int(r["team_no"]) - 1]
+        if was is None:
+            out.append(f"{r['name']} joined {team}")
+        elif int(was["team_no"]) != int(r["team_no"]):
+            out.append(f"{r['name']} {LABELS[int(was['team_no']) - 1]} → {team}")
+        elif (was.get("position") or None) != (r.get("position") or None):
+            a, b = was.get("position"), r.get("position")
+            if ":" in str(a or "") or ":" in str(b or ""):
+                out.append(f"{r['name']} moved on the pitch")
+            else:
+                out.append(f"{r['name']} {a or 'no role'} → {b or 'no role'}")
+    out += [f"{r['name']} left {LABELS[int(r['team_no']) - 1]}"
+            for r in old if r["who_key"] not in after and 1 <= int(r["team_no"]) <= MAX_TEAMS]
+    if old_lineup is not None or new_lineup is not None:
+        lo, ln = _lineup_dict(old_lineup), _lineup_dict(new_lineup)
+        for key, words in (("formations", "formation"), ("side", "players per side"),
+                           ("captains", "captains"), ("batting", "batting order")):
+            if lo.get(key) != ln.get(key):
+                out.append(words)
+    return out
+
+
+def _lineup_dict(raw) -> dict:
+    import json
+    try:
+        v = json.loads(raw) if raw else {}
+        return v if isinstance(v, dict) else {}
+    except (TypeError, ValueError):
+        return {}
+
+
+def _changes_line(items: list[str], limit: int = 12) -> str:
+    shown = ", ".join(items[:limit])
+    return shown + (f" and {len(items) - limit} more" if len(items) > limit else "")
+
+
+def publish(rc, is_admin: bool, actor: str, *, actor_id: int) -> tuple[dict, str]:
+    """Record a publish and save it as the next version; returns (view,
+    text to post to the group). v["published"] = {no, changes} — what changed
+    since the previous version, for every surface's post."""
     _require_enabled(rc)
     if not is_admin:
         raise insufficientPermissions("Only an admin can publish teams.")
@@ -312,9 +396,113 @@ def publish(rc, is_admin: bool) -> tuple[dict, str]:
     if meta["count"] < MIN_TEAMS:
         raise incorrectParameter("No teams yet — make teams first.")
     _sync(rc, meta["count"])
-    db.update_rollcall(rc_db_id(rc), teams_published_at=datetime.now(timezone.utc).replace(tzinfo=None))
+    rid = rc_db_id(rc)
+    db.update_rollcall(rid, teams_published_at=datetime.now(timezone.utc).replace(tzinfo=None))
     v = view(rc)
-    return v, render_text(rc, v)
+    sheet = _sheet_of(rc, v)
+    lineup_now = (db.get_rollcall(rid) or {}).get("lineup")
+    previous = db.list_team_versions(rid)
+    no = db.add_team_version(rid, meta["count"], sheet, lineup_now, actor, int(actor_id or 0))
+    diff = changes(previous[0]["sheet"], sheet, previous[0].get("lineup"), lineup_now) if previous else []
+    v["published"] = {"no": no, "changes": diff, "first": not previous}
+    log_change(rc, actor, actor_id, f"published the teams (v{no})")
+    return v, render_text(rc, v) + published_note(v)
+
+
+def published_note(v: dict) -> str:
+    """The line under a published sheet: its version, and what changed."""
+    pub = v.get("published") or {}
+    if not pub:
+        return ""
+    if pub.get("first"):
+        return f"\n\n📌 Version {pub['no']}"
+    if not pub.get("changes"):
+        return f"\n\n📌 Version {pub['no']} — no changes since the last one"
+    return f"\n\n📌 Version {pub['no']} — changes: {_changes_line(pub['changes'])}"
+
+
+def _restored_sheet(rc, saved: dict) -> list[dict]:
+    """What restore(saved) would leave on the sheet, without writing: the
+    saved rows reconciled with today's IN list (someone gone leaves an empty
+    spot, someone new fills one) — so the preview says what really happens."""
+    count = int(saved["teams_count"])
+    rows, _drop, _added = _reconcile_rows(saved["sheet"], _players(rc), count)
+    spots = {r["who_key"]: r.get("position") for r in saved["sheet"]}
+    return [{"who_key": r["who_key"], "name": r["name"], "team_no": int(r["team_no"]),
+             "position": spots.get(r["who_key"])} for r in rows]
+
+
+def versions(rc, v: dict | None = None) -> list[dict]:
+    """Saved versions, newest first, for a picker: [{no, by, at (ISO), ago,
+    teams, sizes ('6 · 6'), changes}] — changes = what restoring it would do
+    to the sheet now (team, pitch spot, role, formation, captains…); empty
+    means it is the same as now. v: the view already built, if any."""
+    v = v if v is not None else view(rc)
+    now = _sheet_of(rc, v) if v["formed"] else []
+    lineup_now = (db.get_rollcall(rc_db_id(rc)) or {}).get("lineup")
+    out = []
+    for r in db.list_team_versions(rc_db_id(rc)):
+        after = _restored_sheet(rc, r)
+        sizes = [sum(1 for p in after if int(p["team_no"]) == n) for n in range(1, int(r["teams_count"]) + 1)]
+        at = r.get("published_at")
+        out.append({"no": int(r["version_no"]), "by": r.get("published_by") or "an admin",
+                    "at": at.isoformat() if hasattr(at, "isoformat") else (str(at) if at else None),
+                    "ago": ago(at),
+                    "teams": int(r["teams_count"]), "sizes": " · ".join(str(n) for n in sizes),
+                    "changes": changes(now, after, lineup_now, r.get("lineup"))})
+    return out
+
+
+def ago(at, now: datetime | None = None) -> str:
+    """'just now', '12 min ago', '3 h ago', '2 d ago' for a stored (UTC) time."""
+    if not at:
+        return ""
+    if not isinstance(at, datetime):
+        try:
+            at = datetime.fromisoformat(str(at).replace("Z", "+00:00").replace(" ", "T"))
+        except ValueError:
+            return ""
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=timezone.utc)
+    mins = int(((now or datetime.now(timezone.utc)) - at).total_seconds() // 60)
+    if mins < 1:
+        return "just now"
+    if mins < 60:
+        return f"{mins} min ago"
+    if mins < 48 * 60:
+        return f"{mins // 60} h ago"
+    return f"{mins // 1440} d ago"
+
+
+def restore(rc, version_no, actor: str, *, actor_id: int) -> dict:
+    """Put a saved version back — anyone who may edit, while unlocked.
+    Players who left IN since then keep an empty spot (the usual vacancy)
+    and anyone IN since fills it, as after any change. v["restored"] = no."""
+    _require_open(rc)
+    try:
+        version_no = int(version_no)
+    except (TypeError, ValueError):
+        raise incorrectParameter("Unknown version.")
+    saved = next((r for r in db.list_team_versions(rc_db_id(rc)) if int(r["version_no"]) == version_no), None)
+    if saved is None:
+        raise incorrectParameter("That version isn't saved any more.")
+    db.restore_team_sheet(rc_db_id(rc), int(saved["teams_count"]), saved["sheet"], saved.get("lineup"), actor)
+    _sync(rc, int(saved["teams_count"]))
+    log_change(rc, actor, actor_id, f"restored the teams to v{version_no}")
+    result = view(rc)
+    result["restored"] = version_no
+    return result
+
+
+def clear_versions(rc, is_admin: bool, actor: str, *, actor_id: int) -> int:
+    """Delete every saved version of this game (admins). Returns how many."""
+    _require_enabled(rc)
+    if not is_admin:
+        raise insufficientPermissions("Only an admin can clear saved versions.")
+    n = db.clear_team_versions(rc_db_id(rc))
+    if n:
+        log_change(rc, actor, actor_id, f"cleared {n} saved version(s)")
+    return n
 
 
 def summary_section(rc) -> str | None:

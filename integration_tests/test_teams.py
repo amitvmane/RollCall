@@ -63,7 +63,7 @@ class TestTeamRules(_Base):
 
     async def test_split_is_even_and_includes_guests(self):
         rc = await self._game_with(6, guest="Ann")
-        v = _svc().form(rc, 2, "Admin", rng=random.Random(1))
+        v = _svc().form(rc, 2, "Admin", actor_id=1, rng=random.Random(1))
         self.assertTrue(v["formed"])
         self.assertEqual(sorted(_sizes(v)), [3, 4])
         expected = sorted([f"u{u['id']}" for u in USERS[:6]] + ["pann"])
@@ -71,21 +71,21 @@ class TestTeamRules(_Base):
 
     async def test_three_teams_and_reshuffle_keep_everyone(self):
         rc = await self._game_with(7)
-        v = _svc().form(rc, 3, "Admin", rng=random.Random(2))
+        v = _svc().form(rc, 3, "Admin", actor_id=1, rng=random.Random(2))
         self.assertEqual(sorted(_sizes(v)), [2, 2, 3])
         before = _keys(v)
-        v = _svc().reshuffle(rc, "User1", rng=random.Random(3))
+        v = _svc().reshuffle(rc, "User1", actor_id=1, rng=random.Random(3))
         self.assertEqual(v["count"], 3)
         self.assertEqual(_keys(v), before)
 
     async def test_needs_two_players(self):
         rc = await self._game_with(1)
         with self.assertRaises(Exception):
-            _svc().form(rc, 2, "Admin")
+            _svc().form(rc, 2, "Admin", actor_id=1)
 
     async def test_drop_leaves_gap_and_new_player_fills_smallest_team(self):
         rc = await self._game_with(4)
-        v = _svc().form(rc, 2, "Admin", rng=random.Random(4))
+        v = _svc().form(rc, 2, "Admin", actor_id=1, rng=random.Random(4))
         dropped = f"u{USERS[0]['id']}"
         gap_team = _team_of(v, dropped)
 
@@ -105,7 +105,7 @@ class TestTeamRules(_Base):
         rc.save()
         await self.vote_in(USERS[4])  # waitlisted
         rc = self._rc()
-        v = _svc().form(rc, 2, "Admin", rng=random.Random(5))
+        v = _svc().form(rc, 2, "Admin", actor_id=1, rng=random.Random(5))
         self.assertNotIn(f"u{USERS[4]['id']}", _keys(v), "waitlist is not on the sheet")
         gap_team = _team_of(v, f"u{USERS[1]['id']}")
         await self.vote_out(USERS[1])
@@ -114,64 +114,64 @@ class TestTeamRules(_Base):
 
     async def test_view_does_not_write(self):
         rc = await self._game_with(4)
-        _svc().form(rc, 2, "Admin")
+        _svc().form(rc, 2, "Admin", actor_id=1)
         await self.vote_in(USERS[5])
         _svc().view(self._rc())
         self.assertNotIn(f"u{USERS[5]['id']}", [r["who_key"] for r in db.get_team_rows(rc.id)])
         # The next change saves the reconciled sheet.
-        _svc().move(self._rc(), f"u{USERS[1]['id']}", None, "User2")
+        _svc().move(self._rc(), f"u{USERS[1]['id']}", None, "User2", actor_id=1)
         self.assertIn(f"u{USERS[5]['id']}", [r["who_key"] for r in db.get_team_rows(rc.id)])
 
     async def test_move_cycles_and_targets(self):
         rc = await self._game_with(4)
-        v = _svc().form(rc, 2, "Admin")
+        v = _svc().form(rc, 2, "Admin", actor_id=1)
         key = f"u{USERS[2]['id']}"
         start = _team_of(v, key)
-        v = _svc().move(rc, key, None, "User1")
+        v = _svc().move(rc, key, None, "User1", actor_id=1)
         self.assertEqual(_team_of(v, key), start % 2 + 1)
-        v = _svc().move(rc, key, start, "User1")
+        v = _svc().move(rc, key, start, "User1", actor_id=1)
         self.assertEqual(_team_of(v, key), start)
         with self.assertRaises(Exception):
-            _svc().move(rc, "u999999", 1, "User1")
+            _svc().move(rc, "u999999", 1, "User1", actor_id=1)
         with self.assertRaises(Exception):
-            _svc().move(rc, key, 3, "User1")
+            _svc().move(rc, key, 3, "User1", actor_id=1)
 
     async def test_any_member_picks_the_number_of_teams(self):
         rc = await self._game_with(6)
-        self.assertEqual(_svc().form(rc, 3, "User1")["count"], 3)
-        self.assertEqual(_svc().form(rc, 2, "User1")["count"], 2)
+        self.assertEqual(_svc().form(rc, 3, "User1", actor_id=1)["count"], 3)
+        self.assertEqual(_svc().form(rc, 2, "User1", actor_id=1)["count"], 2)
 
     async def test_lock_blocks_changes_and_unlock_reopens(self):
         from exceptions import incorrectParameter, insufficientPermissions
         rc = await self._game_with(4)
-        _svc().form(rc, 2, "Admin")
+        _svc().form(rc, 2, "Admin", actor_id=1)
         with self.assertRaises(insufficientPermissions):
-            _svc().set_locked(rc, True, is_admin=False)
-        v = _svc().set_locked(rc, True, is_admin=True)
+            _svc().set_locked(rc, True, is_admin=False, actor="Admin", actor_id=1)
+        v = _svc().set_locked(rc, True, is_admin=True, actor="Admin", actor_id=1)
         self.assertEqual((v["locked"], v["locked_by"]), (True, "admin"))
         with self.assertRaises(incorrectParameter):
-            _svc().move(rc, f"u{USERS[0]['id']}", None, "User1")
+            _svc().move(rc, f"u{USERS[0]['id']}", None, "User1", actor_id=1)
         with self.assertRaises(incorrectParameter):
-            _svc().reshuffle(rc, "User1")
-        _svc().publish(rc, is_admin=True)  # publishing is still allowed
-        v = _svc().set_locked(rc, False, is_admin=True)
+            _svc().reshuffle(rc, "User1", actor_id=1)
+        _svc().publish(rc, is_admin=True, actor="Admin", actor_id=1)  # publishing is still allowed
+        v = _svc().set_locked(rc, False, is_admin=True, actor="Admin", actor_id=1)
         self.assertFalse(v["locked"])
 
     async def test_game_time_locks_until_admin_unlocks(self):
         rc = await self._game_with(4)
-        _svc().form(rc, 2, "Admin")
+        _svc().form(rc, 2, "Admin", actor_id=1)
         tz = pytz.timezone(rc.timezone or "Asia/Kolkata")
         rc.finalizeDate = datetime.now(tz).replace(tzinfo=None) - timedelta(minutes=5)
         rc.save()
         v = _svc().view(rc)
         self.assertEqual((v["locked"], v["locked_by"]), (True, "game"))
-        v = _svc().set_locked(rc, False, is_admin=True)
+        v = _svc().set_locked(rc, False, is_admin=True, actor="Admin", actor_id=1)
         self.assertFalse(v["locked"], "an admin unlock overrides the game-time lock")
 
     async def test_publish_text_lists_every_team(self):
         rc = await self._game_with(4, guest="Ann")
-        _svc().form(rc, 2, "Admin")
-        v, text = _svc().publish(rc, is_admin=True)
+        _svc().form(rc, 2, "Admin", actor_id=1)
+        v, text = _svc().publish(rc, is_admin=True, actor="Admin", actor_id=1)
         self.assertIn("Team A", text)
         self.assertIn("Team B", text)
         self.assertIn("Ann", text)
@@ -288,7 +288,7 @@ class TestTelegramSheet(_Base):
         self.assertIn("same team", get_mock_bot().answer_callback_query.call_args.args[1])
         await self._tap(f"tm:sp:{rc.id}:u999999", USERS[0])
         self.assertIn("isn't IN", get_mock_bot().answer_callback_query.call_args.args[1])
-        _svc().set_locked(self._rc(), True, is_admin=True)
+        _svc().set_locked(self._rc(), True, is_admin=True, actor="Admin", actor_id=1)
         await self._tap(f"tm:sw:{rc.id}:1", USERS[0])
         self.assertIn("locked", get_mock_bot().answer_callback_query.call_args.args[1])
         self.assertFalse(get_mock_bot().edit_message_text.called)
@@ -302,8 +302,8 @@ class TestTelegramSheet(_Base):
         stale = self._buttons()[b["name"][:14]]
         self.assertTrue(stale.endswith(":2"), stale)
         # Someone else moves B onto A's team while this list is on screen.
-        _svc().move(self._rc(), b["key"], 1, "Other")
-        _svc().move(self._rc(), a["key"], 2, "Other")
+        _svc().move(self._rc(), b["key"], 1, "Other", actor_id=1)
+        _svc().move(self._rc(), a["key"], 2, "Other", actor_id=1)
         before = _svc().view(self._rc())
         await self._tap(stale, USERS[0])
         self.assertEqual(_svc().view(self._rc())["teams"], before["teams"], "nothing swapped")
@@ -506,7 +506,7 @@ class TestOptIn(_Base):
         self.assertIn("Teams are off", get_mock_bot().answer_callback_query.call_args.args[1])
         self.assertEqual(db.get_team_rows(rc.id), [])
         with self.assertRaises(Exception):
-            _svc().form(rc, 2, "Admin")
+            _svc().form(rc, 2, "Admin", actor_id=1)
 
     async def test_admin_turns_on_and_off(self):
         from handlers.teams import teams_cmd
@@ -533,7 +533,7 @@ class TestStillVoting(_Base):
 
     async def test_late_voters_are_spread_over_the_smallest_teams(self):
         rc = await self._game_with(2)
-        v = _svc().form(rc, 2, "Admin")
+        v = _svc().form(rc, 2, "Admin", actor_id=1)
         self.assertEqual(_sizes(v), [1, 1])
         for u in USERS[2:7]:
             await self.vote_in(u)
@@ -543,7 +543,7 @@ class TestStillVoting(_Base):
 
     async def test_maybe_and_out_never_join(self):
         rc = await self._game_with(2)
-        _svc().form(rc, 2, "Admin")
+        _svc().form(rc, 2, "Admin", actor_id=1)
         await self.vote_maybe(USERS[3])
         await self.vote_out(USERS[4])
         v = _svc().view(self._rc())
@@ -571,16 +571,16 @@ class TestParallelRollcalls(_Base):
 
     async def test_each_rollcall_has_its_own_sheet(self):
         a, b = await self._two_games()
-        va = _svc().form(a, 2, "Admin")
-        vb = _svc().form(b, 3, "Admin")
+        va = _svc().form(a, 2, "Admin", actor_id=1)
+        vb = _svc().form(b, 3, "Admin", actor_id=1)
         self.assertEqual(_keys(va), sorted(f"u{u['id']}" for u in USERS[:4]))
         self.assertEqual(_keys(vb), sorted(f"u{u['id']}" for u in USERS[4:8]))
         self.assertEqual((va["count"], vb["count"]), (2, 3))
 
         before_a = db.get_team_rows(a.id)
         key = f"u{USERS[5]['id']}"
-        _svc().move(b, key, None, "User1")
-        _svc().reshuffle(b, "User1")
+        _svc().move(b, key, None, "User1", actor_id=1)
+        _svc().reshuffle(b, "User1", actor_id=1)
         self.assertEqual(db.get_team_rows(a.id), before_a, "changing B never touches A")
 
         await self.vote_in(USERS[8], rc_suffix="::2")
@@ -591,11 +591,11 @@ class TestParallelRollcalls(_Base):
         a, b = await self._two_games()
         await self.vote_in(USERS[0], rc_suffix="::2")
         b = self.mgr.get_rollcalls(CHAT_ID)[1]
-        _svc().form(a, 2, "Admin")
-        _svc().form(b, 2, "Admin")
+        _svc().form(a, 2, "Admin", actor_id=1)
+        _svc().form(b, 2, "Admin", actor_id=1)
         key = f"u{USERS[0]['id']}"
-        _svc().move(b, key, 1, "User1")
-        _svc().move(a, key, 2, "User1")
+        _svc().move(b, key, 1, "User1", actor_id=1)
+        _svc().move(a, key, 2, "User1", actor_id=1)
         self.assertEqual(_team_of(_svc().view(self.mgr.get_rollcalls(CHAT_ID)[0]), key), 2)
         self.assertEqual(_team_of(_svc().view(self.mgr.get_rollcalls(CHAT_ID)[1]), key), 1)
 
@@ -614,7 +614,7 @@ class TestParallelRollcalls(_Base):
         self.assertEqual(len(db.get_team_rows(b.id)), 4)
 
         # A guest/member token from game B can't move anyone in game A.
-        _svc().form(a, 2, "Admin")
+        _svc().form(a, 2, "Admin", actor_id=1)
         before_a = db.get_team_rows(a.id)
         await teams_callback(self.call(f"tm:mv:{a.id}:u{USERS[5]['id']}", USERS[0]))
         self.assertEqual(db.get_team_rows(a.id), before_a)
@@ -637,7 +637,7 @@ class TestParallelRollcalls(_Base):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(db.get_team_rows(a.id), [])
         # Moving a game-B player through game A's URL is refused.
-        _svc().form(a, 2, "Admin")
+        _svc().form(a, 2, "Admin", actor_id=1)
         r = client.post(f"/api/v1/web/group/{token}/rollcalls/{a.id}/teams",
                         json={"action": "move", "who_key": f"u{USERS[5]['id']}", "team_no": 1}, headers=hdr)
         self.assertEqual(r.status_code, 409)
@@ -655,9 +655,9 @@ class TestLockedReplacement(_Base):
         rc.save()
         await self.vote_in(USERS[4])  # waitlisted
         rc = self._rc()
-        v = _svc().form(rc, 2, "Admin", rng=random.Random(7))
+        v = _svc().form(rc, 2, "Admin", actor_id=1, rng=random.Random(7))
         gap_team = _team_of(v, f"u{USERS[2]['id']}")
-        _svc().set_locked(rc, True, is_admin=True)
+        _svc().set_locked(rc, True, is_admin=True, actor="Admin", actor_id=1)
 
         await self.vote_out(USERS[2])
         v = _svc().view(self._rc())
@@ -675,7 +675,7 @@ class TestEndSummary(_Base):
 
     async def test_teams_replace_the_in_list(self):
         rc = await self._game_with(4, guest="Ann")
-        _svc().form(rc, 2, "Admin")
+        _svc().form(rc, 2, "Admin", actor_id=1)
         await self.vote_out(USERS[5])
         get_mock_bot().reset_mock()
         await self.end_roll_call(self.msg("/erc", ADMIN_USER))
@@ -697,7 +697,7 @@ class TestEndSummary(_Base):
 
     async def test_teams_turned_off_keeps_the_usual_summary(self):
         rc = await self._game_with(3)
-        _svc().form(rc, 2, "Admin")
+        _svc().form(rc, 2, "Admin", actor_id=1)
         db.update_chat_settings(CHAT_ID, teams_enabled=0)
         get_mock_bot().reset_mock()
         await self.end_roll_call(self.msg("/erc", ADMIN_USER))
@@ -712,17 +712,17 @@ class TestVacancies(_Base):
         # A deliberately uneven sheet (5 v 2) made by hand, so "smallest
         # team" and "the team that lost a player" are different answers.
         rc = await self._game_with(7)
-        _svc().form(rc, 2, "Admin", rng=random.Random(1))
+        _svc().form(rc, 2, "Admin", actor_id=1, rng=random.Random(1))
         for u in USERS[:7]:
-            _svc().move(self._rc(), f"u{u['id']}", 1, "Admin")
+            _svc().move(self._rc(), f"u{u['id']}", 1, "Admin", actor_id=1)
         for u in USERS[5:7]:
-            _svc().move(self._rc(), f"u{u['id']}", 2, "Admin")
+            _svc().move(self._rc(), f"u{u['id']}", 2, "Admin", actor_id=1)
         self.assertEqual(_sizes(_svc().view(self._rc())), [5, 2])
 
     async def test_later_in_vote_fills_the_dropped_players_team(self):
         await self._uneven()
         await self.vote_out(USERS[0])            # leaves Team A
-        _svc().move(self._rc(), f"u{USERS[1]['id']}", 1, "Admin")  # an unrelated change in between
+        _svc().move(self._rc(), f"u{USERS[1]['id']}", 1, "Admin", actor_id=1)  # an unrelated change in between
         await self.vote_in(USERS[8])             # much later
         v = _svc().view(self._rc())
         self.assertEqual(_team_of(v, f"u{USERS[8]['id']}"), 1, "fills A's empty spot, not the smaller B")
@@ -752,7 +752,7 @@ class TestVacancies(_Base):
 
     async def test_works_while_locked(self):
         await self._uneven()
-        _svc().set_locked(self._rc(), True, is_admin=True)
+        _svc().set_locked(self._rc(), True, is_admin=True, actor="Admin", actor_id=1)
         await self.vote_out(USERS[2])
         await self.vote_in(USERS[8])
         v = _svc().view(self._rc())
@@ -762,7 +762,7 @@ class TestVacancies(_Base):
     async def test_reshuffle_clears_old_spots(self):
         await self._uneven()
         await self.vote_out(USERS[0])
-        _svc().reshuffle(self._rc(), "Admin", rng=random.Random(2))
+        _svc().reshuffle(self._rc(), "Admin", actor_id=1, rng=random.Random(2))
         keys = [r["who_key"] for r in db.get_team_rows(self._rc().id)]
         self.assertNotIn(f"u{USERS[0]['id']}", keys)
 
@@ -781,3 +781,265 @@ def test_team_sheet_numbers_players_per_team():
     assert "Team B · 1 player\n1. Sam" in text       # numbering restarts per team
     assert "Team C · 0 players\n—" in text
     assert "•" not in text
+
+
+from exceptions import incorrectParameter, insufficientPermissions  # noqa: E402
+
+
+class TestPublishedVersions(_Base):
+    """Each publish is saved; anyone who may edit restores one while the
+    teams are unlocked (the undo for a mistaken reshuffle or a prank). At
+    most db.TEAM_VERSIONS_KEPT are kept, admins clear them, and they go when
+    the rollcall ends. Every team change is in the activity log."""
+
+    def _pub(self, rc, who="Admin", uid=1):
+        return _svc().publish(rc, True, who, actor_id=uid)
+
+    def _sheet(self):
+        v = _svc().view(self._rc())
+        return {p["key"]: t["no"] for t in v["teams"] for p in t["players"]}
+
+    def _log(self):
+        with db._cursor() as c:
+            c.execute(f"SELECT admin_id, admin_name, details FROM admin_actions "
+                      f"WHERE chat_id = {db.ph()} AND action_type = 'teams' ORDER BY id", (CHAT_ID,))
+            return [(int(r["admin_id"]), r["admin_name"], r["details"]) for r in c.fetchall()]
+
+    async def test_restore_undoes_a_reshuffle(self):
+        rc = await self._game_with(8)
+        _svc().form(rc, 2, "Admin", actor_id=1, rng=random.Random(1))
+        v, text = self._pub(self._rc())
+        self.assertEqual(v["published"]["no"], 1)
+        self.assertIn("📌 Version 1", text)
+        published = self._sheet()
+        _svc().reshuffle(self._rc(), "Prankster", actor_id=7, rng=random.Random(99))
+        self.assertNotEqual(self._sheet(), published, "the reshuffle changed the teams")
+        saved = _svc().versions(self._rc())
+        self.assertEqual([s["no"] for s in saved], [1])
+        self.assertTrue(saved[0]["changes"], "the picker says what restoring would change")
+        v = _svc().restore(self._rc(), 1, "User2", actor_id=USERS[1]["id"])
+        self.assertEqual(v["restored"], 1)
+        self.assertEqual(self._sheet(), published)
+        self.assertEqual(_svc().versions(self._rc())[0]["changes"], [], "now the same as v1")
+        log = self._log()
+        self.assertIn((7, "Prankster", "reshuffled the teams"), log)
+        self.assertIn((USERS[1]["id"], "User2", "restored the teams to v1"), log)
+        self.assertIn((1, "Admin", "published the teams (v1)"), log)
+        from services import activity
+        feed = [e["text"] for e in activity.feed(CHAT_ID)]
+        self.assertIn("👥 Prankster reshuffled the teams for 'Sunday Game'", feed)
+
+    async def test_republish_says_what_changed(self):
+        rc = await self._game_with(4)
+        _svc().form(rc, 2, "Admin", actor_id=1, rng=random.Random(1))
+        self._pub(self._rc())
+        v, text = self._pub(self._rc())
+        self.assertIn("📌 Version 2 — no changes since the last one", text)
+        key = f"u{USERS[0]['id']}"
+        start = _team_of(_svc().view(self._rc()), key)
+        _svc().move(self._rc(), key, start % 2 + 1, "Admin", actor_id=1)
+        v, text = self._pub(self._rc())
+        self.assertEqual(v["published"]["no"], 3)
+        self.assertIn(f"📌 Version 3 — changes: User1 {'AB'[start - 1]} → {'AB'[start % 2]}", text)
+
+    async def test_only_the_newest_are_kept(self):
+        rc = await self._game_with(4)
+        _svc().form(rc, 2, "Admin", actor_id=1)
+        for _ in range(db.TEAM_VERSIONS_KEPT + 3):
+            self._pub(self._rc())
+        nos = [s["no"] for s in _svc().versions(self._rc())]
+        self.assertEqual(len(nos), db.TEAM_VERSIONS_KEPT)
+        self.assertEqual(nos[0], db.TEAM_VERSIONS_KEPT + 3, "newest first, numbering carries on")
+        with self.assertRaises(incorrectParameter):
+            _svc().restore(self._rc(), 1, "Admin", actor_id=1)     # pruned
+
+    async def test_locked_teams_cannot_be_restored(self):
+        rc = await self._game_with(4)
+        _svc().form(rc, 2, "Admin", actor_id=1)
+        self._pub(self._rc())
+        _svc().set_locked(self._rc(), True, True, "Admin", actor_id=1)
+        with self.assertRaises(incorrectParameter):
+            _svc().restore(self._rc(), 1, "User1", actor_id=USERS[0]["id"])
+        with self.assertRaises(incorrectParameter):
+            _svc().restore(self._rc(), "x", "User1", actor_id=USERS[0]["id"])
+
+    async def test_clearing_is_for_admins(self):
+        rc = await self._game_with(4)
+        _svc().form(rc, 2, "Admin", actor_id=1)
+        self._pub(self._rc())
+        self._pub(self._rc())
+        with self.assertRaises(insufficientPermissions):
+            _svc().clear_versions(self._rc(), False, "User1", actor_id=USERS[0]["id"])
+        self.assertEqual(_svc().clear_versions(self._rc(), True, "Admin", actor_id=1), 2)
+        self.assertEqual(_svc().versions(self._rc()), [])
+        self.assertEqual(_svc().view(self._rc())["versions_saved"], 0)
+        self.assertEqual(self._pub(self._rc())[0]["published"]["no"], 3,
+                         "numbers never restart, so the chat never gets a second 'Version 1'")
+
+    async def test_versions_go_when_the_rollcall_ends(self):
+        rc = await self._game_with(4)
+        _svc().form(rc, 2, "Admin", actor_id=1)
+        self._pub(self._rc())
+        rid = self._rc().id
+        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        self.assertEqual(db.list_team_versions(rid), [])
+
+    async def test_restore_with_someone_gone_and_someone_new(self):
+        """A player who left IN since the publish leaves an empty spot; the
+        one IN since fills it — the usual vacancy rule, nobody stranded."""
+        rc = await self._game_with(6)
+        _svc().form(rc, 2, "Admin", actor_id=1, rng=random.Random(3))
+        self._pub(self._rc())
+        gone = f"u{USERS[0]['id']}"
+        gone_team = _team_of(_svc().view(self._rc()), gone)
+        await self.vote_out(USERS[0])
+        await self.vote_in(USERS[6])
+        _svc().reshuffle(self._rc(), "User3", actor_id=USERS[2]["id"], rng=random.Random(4))
+        v = _svc().restore(self._rc(), 1, "User3", actor_id=USERS[2]["id"])
+        keys = _keys(v)
+        self.assertNotIn(gone, keys)
+        self.assertIn(f"u{USERS[6]['id']}", keys)
+        self.assertEqual(_team_of(v, f"u{USERS[6]['id']}"), gone_team, "the newcomer takes the empty spot")
+        self.assertEqual(sorted(_sizes(v)), [3, 3])
+
+    async def test_restore_brings_back_pitch_spots_and_formation(self):
+        db.update_chat_settings(CHAT_ID, sport="football")
+        rc = await self._game_with(10)
+        _svc().form(rc, 2, "Admin", actor_id=1, rng=random.Random(1))
+        from services import lineup
+        lv = lineup.view(self._rc())
+        formation = lv["teams"][0]["formation"]
+        spots = {r["who_key"]: r["position"] for r in db.get_team_rows(self._rc().id)}
+        self._pub(self._rc())
+        lineup.clear(self._rc(), "Prankster")
+        other = [f for f in lineup.formations_for("football", lv["side"]) if f != formation][0]
+        lineup.set_formation(self._rc(), 1, other, "Prankster")
+        _svc().restore(self._rc(), 1, "Admin", actor_id=1)
+        self.assertEqual({r["who_key"]: r["position"] for r in db.get_team_rows(self._rc().id)}, spots)
+        self.assertEqual(lineup.view(self._rc())["teams"][0]["formation"], formation)
+
+
+class TestPublishedVersionsSurfaces(_Base):
+    _hdr, _post = TestWebTeams._hdr, TestWebTeams._post
+
+    def setUp(self):
+        super().setUp()
+        from api.main import app
+        from api.rate_limit import reset_buckets_for_tests
+        from services.web import get_group_web_token
+        reset_buckets_for_tests()
+        self.client = TestClient(app)
+        self.enterContext(patch.dict(os.environ, {"TELEGRAM_TOKEN": BOT_TOKEN}))
+        self.token = get_group_web_token(CHAT_ID)
+
+    async def test_telegram_versions_screen_restore_and_clear(self):
+        rc = await self._game_with(6)
+        tg = TestTelegramSheet
+        await tg._tap(self, f"tm:form:{rc.id}:2", USERS[0])
+        self.assertNotIn("🕘 Versions (1)", tg._buttons(self), "nothing saved yet")
+        await tg._tap(self, f"tm:pub:{rc.id}", USERS[0])
+        published = {p["key"]: t["no"] for t in _svc().view(self._rc())["teams"] for p in t["players"]}
+        await tg._tap(self, f"tm:shuf:{rc.id}", USERS[1])
+        self.assertEqual(tg._buttons(self)["🕘 Versions (1)"], f"tm:vers:{rc.id}")
+        await tg._tap(self, f"tm:vers:{rc.id}", USERS[1])
+        self.assertIn("v1 · User1", tg._edited_text(self))
+        self.assertEqual(tg._buttons(self)["↩ Restore v1"], f"tm:rv:{rc.id}:1")
+        await tg._tap(self, f"tm:rv:{rc.id}:1", USERS[2])
+        now = {p["key"]: t["no"] for t in _svc().view(self._rc())["teams"] for p in t["players"]}
+        self.assertEqual(now, published)
+        self.assertFalse(get_mock_bot().send_message.called, "a restore is silent, like a move")
+        self._non_admin_group()
+        await tg._tap(self, f"tm:vclr:{rc.id}", USERS[3])
+        self.assertTrue(get_mock_bot().answer_callback_query.call_args.kwargs.get("show_alert"))
+        self.assertEqual(len(db.list_team_versions(rc.id)), 1, "a member can't clear")
+
+    async def test_web_lists_restores_and_clears(self):
+        rc = await self._game_with(6)
+        self._post(rc.id, {"action": "form", "count": 2}, USERS[0]["id"])
+        r = self._post(rc.id, {"action": "publish"}, USERS[0]["id"])
+        self.assertIn("version 1", r.json()["message"])
+        r = self._post(rc.id, {"action": "reshuffle"}, USERS[1]["id"])
+        vs = r.json()["versions"]
+        self.assertEqual([v["no"] for v in vs], [1])
+        page = self.client.get(f"/api/v1/web/group/{self.token}").json()
+        self.assertEqual(page["rollcalls"][0]["teams"]["versions"][0]["no"], 1)
+        r = self._post(rc.id, {"action": "restore", "version": 1}, USERS[2]["id"])
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["versions"][0]["changes"], [])
+        self.assertEqual(self._post(rc.id, {"action": "restore", "version": 9}, USERS[2]["id"]).status_code, 409)
+        r = self._post(rc.id, {"action": "clear_versions"}, USERS[0]["id"])
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["versions"], [])
+
+
+class TestPublishedVersionsReview(TestPublishedVersions.__bases__[0]):
+    """Review follow-ups (2026-12-12)."""
+
+    def _pub(self, rc):
+        return _svc().publish(rc, True, "Admin", actor_id=1)
+
+    async def test_lineup_only_change_is_a_change_and_restorable(self):
+        db.update_chat_settings(CHAT_ID, sport="football")
+        rc = await self._game_with(10)
+        _svc().form(rc, 2, "Admin", actor_id=1, rng=random.Random(1))
+        self._pub(self._rc())
+        from services import lineup
+        lineup.clear(self._rc(), "Prankster")               # nobody changes team
+        ch = _svc().versions(self._rc())[0]["changes"]
+        self.assertTrue(any("moved on the pitch" in c for c in ch), ch)
+        v, text = self._pub(self._rc())
+        self.assertNotIn("no changes", text)
+        _svc().restore(self._rc(), 1, "Admin", actor_id=1)
+        self.assertEqual(_svc().versions(self._rc())[1]["changes"], [], "v1 is now the sheet again")
+
+    async def test_preview_matches_what_restore_does(self):
+        rc = await self._game_with(6)
+        _svc().form(rc, 2, "Admin", actor_id=1, rng=random.Random(3))
+        self._pub(self._rc())
+        await self.vote_out(USERS[0])
+        await self.vote_in(USERS[6])
+        _svc().reshuffle(self._rc(), "User3", actor_id=USERS[2]["id"], rng=random.Random(4))
+        ch = _svc().versions(self._rc())[0]["changes"]
+        self.assertFalse(any(USERS[0]["first_name"] in c for c in ch), f"someone gone isn't coming back: {ch}")
+        _svc().restore(self._rc(), 1, "Admin", actor_id=1)
+        self.assertEqual(_svc().versions(self._rc())[0]["changes"], [], "after the restore: same as now")
+
+    async def test_team_log_is_not_the_admin_audit_log_and_is_pruned(self):
+        rc = await self._game_with(4)
+        _svc().form(rc, 2, "Admin", actor_id=1)
+        _svc().reshuffle(self._rc(), "User1", actor_id=USERS[0]["id"])
+        audit = [r.get("action_type") for r in db.get_admin_audit_log(CHAT_ID, limit=100)]
+        self.assertNotIn("teams", audit)
+        self.assertEqual(db.count_admin_audit_log(CHAT_ID), len(audit))
+        with db._cursor(commit=True) as c:
+            c.execute(f"UPDATE admin_actions SET created_at = {db.ph()} WHERE action_type = 'teams'",
+                      ("2020-01-01 00:00:00",))
+        self.assertGreaterEqual(db.prune_vote_log(90), 2)
+        with db._cursor() as c:
+            c.execute("SELECT COUNT(*) AS n FROM admin_actions WHERE action_type = 'teams'")
+            self.assertEqual(int(c.fetchone()["n"]), 0)
+
+    async def test_account_merge_rekeys_saved_versions(self):
+        rc = await self._game_with(4)
+        _svc().form(rc, 2, "Admin", actor_id=1)
+        self._pub(self._rc())
+        old, new = USERS[0]["id"], 987654321
+        from services import account_merge
+        with db._cursor(commit=True) as c:
+            account_merge._merge_rows(c, old, new)
+        sheet = db.list_team_versions(self._rc().id)[0]["sheet"]
+        keys = {r["who_key"] for r in sheet}
+        self.assertIn(f"u{new}", keys)
+        self.assertNotIn(f"u{old}", keys)
+
+    async def test_locked_teams_still_show_versions_in_telegram(self):
+        rc = await self._game_with(4)
+        tg = TestTelegramSheet
+        await tg._tap(self, f"tm:form:{rc.id}:2", USERS[0])
+        await tg._tap(self, f"tm:pub:{rc.id}", USERS[0])
+        await tg._tap(self, f"tm:lock:{rc.id}", USERS[0])
+        self.assertEqual(tg._buttons(self)["🕘 Versions (1)"], f"tm:vers:{rc.id}")
+        await tg._tap(self, f"tm:vers:{rc.id}", USERS[0])
+        self.assertIn("Unlock the teams to restore", tg._edited_text(self))
+        self.assertFalse(any(k.startswith("↩ Restore") for k in tg._buttons(self)))
+        self.assertIn("🗑 Clear versions (admin)", tg._buttons(self))

@@ -108,14 +108,19 @@ def teams_keyboard(rc_id: int, v: dict, lv: dict | None = None, web_url: str = "
         nxt_count = v["count"] % teams_svc.MAX_TEAMS + 1
         if nxt_count < teams_svc.MIN_TEAMS:
             nxt_count = teams_svc.MIN_TEAMS
-        markup.row(
-            InlineKeyboardButton(f"🔢 {nxt_count} teams", callback_data=_cb("form", rc_id, str(nxt_count))),
-            InlineKeyboardButton("🔙 Back", callback_data=_cb("back", rc_id)),
-        )
+        last = [InlineKeyboardButton(f"🔢 {nxt_count} teams", callback_data=_cb("form", rc_id, str(nxt_count)))]
+        if v.get("versions_saved"):
+            last.append(InlineKeyboardButton(f"🕘 Versions ({v['versions_saved']})", callback_data=_cb("vers", rc_id)))
+        last.append(InlineKeyboardButton("🔙 Back", callback_data=_cb("back", rc_id)))
+        markup.row(*last)
         return markup
     else:
         markup.row(*_publish_buttons(rc_id, lv))
-        markup.row(InlineKeyboardButton("🔓 Unlock", callback_data=_cb("unlock", rc_id)))
+        locked_row = [InlineKeyboardButton("🔓 Unlock", callback_data=_cb("unlock", rc_id))]
+        if v.get("versions_saved"):
+            locked_row.append(InlineKeyboardButton(f"🕘 Versions ({v['versions_saved']})",
+                                                   callback_data=_cb("vers", rc_id)))
+        markup.row(*locked_row)
     markup.add(InlineKeyboardButton("🔙 Back", callback_data=_cb("back", rc_id)))
     return markup
 
@@ -192,6 +197,32 @@ def partner_screen(rc, v: dict, key: str, team_no=None) -> tuple[str, InlineKeyb
     return (teams_svc.render_text(rc, v)
             + f"\n\n🔁 Swap {name} ({own['emoji']} Team {own['label']}) with… "
               f"a player from {target['emoji']} Team {target['label']}."), markup
+
+
+def versions_screen(rc, v: dict) -> tuple[str, InlineKeyboardMarkup]:
+    """Saved (published) versions, newest first, each with a Restore button;
+    admins can clear them all. What restoring would change is spelled out."""
+    saved = teams_svc.versions(rc, v)
+    lines = [teams_svc.render_text(rc, v), "", "🕘 Published versions (newest first):"]
+    markup = InlineKeyboardMarkup()
+    for s in saved:
+        if s["changes"]:
+            shown = ", ".join(s["changes"][:4]) + (f" +{len(s['changes']) - 4} more" if len(s["changes"]) > 4 else "")
+            what = f"restoring: {shown}"
+        else:
+            what = "same as now"
+        lines.append(f"v{s['no']} · {s['by']} · {s['ago']} · {s['sizes']} — {what}")
+    if v["locked"]:
+        lines.append("🔒 Unlock the teams to restore a version.")
+    else:
+        _rows(markup, [InlineKeyboardButton(f"↩ Restore v{s['no']}", callback_data=_cb("rv", rc.id, str(s["no"])))
+                       for s in saved if s["changes"]])
+    if not saved:
+        lines.append("None saved — each Publish saves one.")
+    else:
+        markup.row(InlineKeyboardButton("🗑 Clear versions (admin)", callback_data=_cb("vclr", rc.id)))
+    markup.row(_cancel(rc.id))
+    return "\n".join(lines), markup
 
 
 async def show_teams(call, cid: int, rc) -> None:
@@ -297,8 +328,8 @@ async def teams_callback(call):
             await bot.answer_callback_query(call.id, teams_svc.OFF_MESSAGE, show_alert=True)
             return
 
-        is_admin = await _is_admin(call) if op in ("lock", "unlock", "pub", "pubpic") else False
-        actor = _actor(call)
+        is_admin = await _is_admin(call) if op in ("lock", "unlock", "pub", "pubpic", "vclr") else False
+        actor, actor_id = _actor(call), call.from_user.id
         toast, post, screen = "", None, None
         async with manager.get_chat_write_lock(cid):
             idx = find_rollcall_index(cid, rc_id, manager)
@@ -325,33 +356,48 @@ async def teams_callback(call):
                         toast = "The teams changed — pick again."
                         screen = ("pick", str(_team_of(v, a)["no"]))
                     else:
-                        v = teams_svc.swap(rc, a, b, actor)
+                        v = teams_svc.swap(rc, a, b, actor, actor_id=actor_id)
                         toast = "{} ⇄ {}".format(*v["swapped"])
                 elif op == "mt":
-                    v = teams_svc.move(rc, _player(v, toks[0]), toks[1] or None, actor)
+                    v = teams_svc.move(rc, _player(v, toks[0]), toks[1] or None, actor, actor_id=actor_id)
                     toast = f"{v['moved']['name']} → Team {v['moved']['team']}"
                 elif op == "form":
-                    v = teams_svc.form(rc, arg, actor)
+                    v = teams_svc.form(rc, arg, actor, actor_id=actor_id)
                     toast = f"{v['count']} teams made"
                 elif op == "shuf":
-                    v = teams_svc.reshuffle(rc, actor)
+                    v = teams_svc.reshuffle(rc, actor, actor_id=actor_id)
                     toast = "Reshuffled"
                 elif op == "mv":
-                    v = teams_svc.move(rc, _player(teams_svc.view(rc), arg), None, actor)
+                    v = teams_svc.move(rc, _player(teams_svc.view(rc), arg), None, actor, actor_id=actor_id)
                     toast = f"{v['moved']['name']} → Team {v['moved']['team']}"
                 elif op in ("lock", "unlock"):
-                    v = teams_svc.set_locked(rc, op == "lock", is_admin)
+                    v = teams_svc.set_locked(rc, op == "lock", is_admin, actor, actor_id=actor_id)
                     toast = "Teams locked" if op == "lock" else "Teams unlocked"
                 elif op in ("pub", "pubpic"):
-                    v, post = teams_svc.publish(rc, is_admin)
-                    toast = "Published"
+                    v, post = teams_svc.publish(rc, is_admin, actor, actor_id=actor_id)
+                    toast = f"Published v{v['published']['no']}"
+                elif op == "vers":
+                    # Viewable (and clearable) while locked; restore() refuses then.
+                    v = teams_svc.view(rc)
+                    if not v["formed"]:
+                        raise incorrectParameter("No teams yet — make teams first.")
+                    screen = ("versions",)
+                elif op == "rv":
+                    v = teams_svc.restore(rc, arg, actor, actor_id=actor_id)
+                    toast = f"Restored v{v['restored']}"
+                elif op == "vclr":
+                    n = teams_svc.clear_versions(rc, is_admin, actor, actor_id=actor_id)
+                    v = teams_svc.view(rc)
+                    toast = f"Cleared {n} saved version(s)" if n else "Nothing to clear"
                 else:
                     v = teams_svc.view(rc)
         if rc is None:
             await bot.answer_callback_query(call.id, "That rollcall has ended.", show_alert=True)
             return
 
-        if screen and screen[0] == "pick":
+        if screen and screen[0] == "versions":
+            text, markup = versions_screen(rc, v)
+        elif screen and screen[0] == "pick":
             text, markup = pick_screen(rc, v, screen[1])
         elif screen:
             text, markup = partner_screen(rc, v, screen[1], screen[2])

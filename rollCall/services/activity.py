@@ -28,6 +28,9 @@ _ACTIONS = {
     "set_rollcall_time": "🗓 {who} set the time{rc}: {details}",
     "set_title": "✏️ {who} renamed a game to {target}",
     "cancel_rollcall": "❌ {who} cancelled {target}",
+    # Team changes (services/teams._log): "reshuffled the teams",
+    # "moved Ravi to Team B", "restored the teams to v2", …
+    "teams": "👥 {who} {details}{rc}",
 }
 _VOTE = {"in": "✅ {name} is IN for {rc}", "out": "❌ {name} is OUT of {rc}",
          "maybe": "🤔 {name} is MAYBE for {rc}", "waitlist": "⏳ {name} is waiting for {rc}"}

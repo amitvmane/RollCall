@@ -16,7 +16,7 @@ both — keep the Telegram row):
   ghost_records        ghost counts summed
   ghost_events, late_drops, push_subscriptions, identity_links,
   proxy_users, collector fields, scheduled_rollcalls      re-keyed
-  rollcall_teams       re-keyed (who_key u<id>)
+  rollcall_teams       re-keyed (who_key u<id>), and inside saved team versions' sheets
   chat_members         re-keyed; the Telegram row wins where both exist
   web_admins           re-keyed; the higher role wins, so no group loses an owner
   dues_entries         NEVER updated (append-only ledger): each group's balance
@@ -118,6 +118,10 @@ def _merge_rows(cursor, L: int, T: int) -> None:
        f"(SELECT rollcall_id FROM (SELECT rollcall_id FROM rollcall_teams WHERE who_key = {ph}) t)",
        (f"u{L}", f"u{T}"))
     ex(f"UPDATE rollcall_teams SET who_key = {ph} WHERE who_key = {ph}", (f"u{T}", f"u{L}"))
+    # Saved (published) team versions hold the same key inside their JSON
+    # sheet — the quoted token is exact, so another id can't match.
+    ex(f"UPDATE rollcall_team_versions SET sheet = REPLACE(sheet, {ph}, {ph}) WHERE sheet LIKE {ph}",
+       (f'"u{L}"', f'"u{T}"', f'%"u{L}"%'))
 
     # Admin grants: the higher role survives, so an owner stays an owner.
     ex(f"SELECT chat_id, role FROM web_admins WHERE tg_user_id = {ph}", (L,))

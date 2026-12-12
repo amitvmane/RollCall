@@ -59,7 +59,7 @@ class _Base(IntegrationBase):
         for u in USERS[:n]:
             await self.vote_in(u)
         rc = self._rc()
-        _teams().form(rc, teams, "Admin", rng=random.Random(seed))
+        _teams().form(rc, teams, "Admin", actor_id=1, rng=random.Random(seed))
         return self._rc()
 
 
@@ -78,14 +78,14 @@ class TestLineupRules(_Base):
     async def test_no_sport_means_no_pitch(self):
         await self._game(9)
         db.update_chat_settings(CHAT_ID, sport=None)
-        _teams().form(self._rc(), 2, "Admin")
+        _teams().form(self._rc(), 2, "Admin", actor_id=1)
         self.assertFalse(_lu().view(self._rc())["available"])
 
     async def test_two_teams_face_off_three_or_four_get_a_board_each(self):
         rc = await self._game(10)
         self.assertEqual(_lu().view(rc)["layout"], "faceoff")
         for count in (3, 4):
-            _teams().form(self._rc(), count, "Admin", rng=random.Random(2))
+            _teams().form(self._rc(), count, "Admin", actor_id=1, rng=random.Random(2))
             lv = _lu().view(self._rc())
             self.assertTrue(lv["available"], count)
             self.assertEqual(lv["layout"], "boards")
@@ -122,7 +122,7 @@ class TestLineupRules(_Base):
         from PIL import Image
         img = Image.open(_lu().render_png(self._rc(), lv))
         self.assertGreater(img.width, 1200, "three boards side by side")
-        _teams().form(self._rc(), 4, "Admin")
+        _teams().form(self._rc(), 4, "Admin", actor_id=1)
         img = Image.open(_lu().render_png(self._rc(), _lu().view(self._rc())))
         self.assertGreater(img.height, img.width, "four boards in a 2×2 grid")
 
@@ -191,15 +191,15 @@ class TestLineupRules(_Base):
         rc = await self._game(8)
         lv = _lu().view(rc)
         a, b = _spots(lv, 1)["0:0"], _spots(lv, 2)["2:1"]
-        _teams().swap(rc, a, b, "Admin")
+        _teams().swap(rc, a, b, "Admin", actor_id=1)
         lv = _lu().view(self._rc())
         self.assertEqual((_where(lv, a), _where(lv, b)), ((2, "2:1"), (1, "0:0")))
-        _teams().move(self._rc(), a, 1, "Admin")
+        _teams().move(self._rc(), a, 1, "Admin", actor_id=1)
         self.assertEqual(_where(_lu().view(self._rc()), a), (1, None))
 
     async def test_locked_teams_refuse_lineup_changes(self):
         rc = await self._game(8)
-        _teams().set_locked(rc, True, is_admin=True)
+        _teams().set_locked(rc, True, is_admin=True, actor="Admin", actor_id=1)
         with self.assertRaises(Exception):
             _lu().set_side(self._rc(), 5, "x")
         with self.assertRaises(Exception):
@@ -357,7 +357,7 @@ class TestLineupSurfaces(_Base):
         self.assertEqual(self._rc().title, "<Empty>")
         for u in USERS[:8]:
             await self.vote_in(u)
-        _teams().form(self._rc(), 2, "Admin", rng=random.Random(1))
+        _teams().form(self._rc(), 2, "Admin", actor_id=1, rng=random.Random(1))
         get_mock_bot().reset_mock()
         await lineup_cmd(self.msg("/lineup pic", USERS[0]))
         cap = get_mock_bot().send_photo.call_args.kwargs["caption"]
@@ -525,7 +525,7 @@ class TestLineupSurfaces(_Base):
         with patch("services.webhooks._kick"):
             webhooks.create_endpoint(CHAT_ID, "https://partner.example.com/h", ["lineup.published"], ADMIN_USER["id"])
             webhooks._hooked_chats = None
-            _teams().publish(self._rc(), is_admin=True)
+            _teams().publish(self._rc(), is_admin=True, actor="Admin", actor_id=1)
             _lu().publish_content(self._rc(), _teams().view(self._rc()), "", as_picture=False)
         with db._cursor() as c:
             c.execute("SELECT event, payload FROM webhook_deliveries")
@@ -684,7 +684,7 @@ class TestBasketball(_Base):
         self.assertNotIn("(2-2)", text)
         for layout_teams in (2, 3):
             if layout_teams == 3:
-                _teams().form(self._rc(), 3, "Admin")
+                _teams().form(self._rc(), 3, "Admin", actor_id=1)
             png = _lu().render_png(self._rc(), _lu().view(self._rc())).getvalue()
             self.assertEqual(png[:4], b"\x89PNG")
         self.assertEqual(_lu().parse_activity("hoops"), "basketball")

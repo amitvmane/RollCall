@@ -114,7 +114,7 @@ class LegacyGroup(IntegrationBase):
             await self.vote_in(u)
         await self.vote_out(D)                       # E is promoted
         from services import teams as teams_svc
-        teams_svc.form(self.rc(), 2, actor="Admin")
+        teams_svc.form(self.rc(), 2, actor="Admin", actor_id=1)
         await self.vote_out(B)                       # a vacancy on the sheet
         await self.vote_in(F)                        # fills it
         # An owner, and a group that trusts only its own admin list.

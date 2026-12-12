@@ -44,7 +44,7 @@ class _Web(IntegrationBase):
             await self.vote_in(u)
         rc = self.mgr.get_rollcalls(CHAT_ID)[0]
         from services import teams
-        teams.form(rc, 2, "Admin", rng=random.Random(1))
+        teams.form(rc, 2, "Admin", actor_id=1, rng=random.Random(1))
         return self.mgr.get_rollcalls(CHAT_ID)[0]
 
 

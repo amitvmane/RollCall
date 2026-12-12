@@ -1017,6 +1017,10 @@ body.tg-mode .brand-group-sel{background:rgba(127,127,127,.16);color:var(--text)
 .team-move{flex-shrink:0;padding:2px 4px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.78rem}
 .teams-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .teams-btn{padding:6px 12px;font-size:.8rem}
+.team-versions{margin-top:12px;border-top:1px solid var(--border);padding-top:8px}
+.team-versions summary{cursor:pointer;font-weight:600;font-size:.86rem;min-height:32px;display:flex;align-items:center}
+.team-version{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0;font-size:.84rem;border-bottom:1px solid var(--border)}
+.team-version:last-of-type{border-bottom:0}
 
 /* Cloudflare Turnstile host (human check, HUMAN_CHECK=turnstile) */
 .human-check-box{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:400;background:var(--card);border:1.5px solid var(--border);border-radius:12px;padding:12px 14px;box-shadow:0 8px 24px rgba(0,0,0,.18)}

@@ -1051,12 +1051,13 @@ def publish_content(rc, tv: dict, teams_text: str, as_picture: bool = False) -> 
     if not lv["available"]:
         return {"text": teams_text, "photo": None, "caption": None}
     emit_published(rc, lv)
-    text = render_text(rc, lv)
+    note = teams_svc.published_note(tv)          # "📌 Version 2 — changes: …"
+    text = render_text(rc, lv) + note
     if not as_picture:
         return {"text": text, "photo": None, "caption": None}
     try:
         photo, caption = picture(rc, lv)
-        return {"text": text, "photo": photo, "caption": caption}
+        return {"text": text, "photo": photo, "caption": caption + note}
     except Exception:
         logging.exception("lineup picture failed for rollcall %s — posting text", rc_db_id(rc))
         return {"text": text, "photo": None, "caption": None}

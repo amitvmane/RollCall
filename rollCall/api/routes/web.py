@@ -2018,7 +2018,7 @@ async def web_rollcall_teams(
     if find_rollcall_index(chat_id, rollcall_id, _mgr) is None:
         raise HTTPException(status_code=404, detail="That rollcall isn't open in this group.")
     is_admin = (await check_web_admin_live(chat_id, uid)
-                if body.action in ("lock", "unlock", "publish") else False)
+                if body.action in ("lock", "unlock", "publish", "clear_versions") else False)
     actor = await _actor_display_name(chat_id, uid)
     if actor == "(web admin)":
         actor = "a member"
@@ -2030,32 +2030,35 @@ async def web_rollcall_teams(
                 raise HTTPException(status_code=404, detail="That rollcall isn't open in this group.")
             rc = _mgr.get_rollcall(chat_id, idx)
             if body.action == "form":
-                v = teams_svc.form(rc, body.count or teams_svc.DEFAULT_TEAMS, actor)
+                v = teams_svc.form(rc, body.count or teams_svc.DEFAULT_TEAMS, actor, actor_id=uid)
                 message = f"{v['count']} teams made."
             elif body.action == "reshuffle":
-                v = teams_svc.reshuffle(rc, actor)
+                v = teams_svc.reshuffle(rc, actor, actor_id=uid)
                 message = "Reshuffled."
             elif body.action == "move":
                 if not body.who_key or not body.team_no:
                     raise incorrectParameter("Pick a player and a team.")
-                v = teams_svc.move(rc, body.who_key, body.team_no, actor)
+                v = teams_svc.move(rc, body.who_key, body.team_no, actor, actor_id=uid)
                 message = f"{v['moved']['name']} → Team {v['moved']['team']}."
             elif body.action == "swap":
                 if not body.who_key or not body.with_key:
                     raise incorrectParameter("Pick two players.")
-                v = teams_svc.swap(rc, body.who_key, body.with_key, actor)
+                v = teams_svc.swap(rc, body.who_key, body.with_key, actor, actor_id=uid)
                 message = "{} ⇄ {}.".format(*v.pop("swapped"))
             elif body.action in ("lock", "unlock"):
-                v = teams_svc.set_locked(rc, body.action == "lock", is_admin)
+                v = teams_svc.set_locked(rc, body.action == "lock", is_admin, actor, actor_id=uid)
                 message = "Teams locked." if body.action == "lock" else "Teams unlocked."
             elif body.action == "lineup_side":
                 lineup_svc.set_side(rc, body.side, actor)
                 v = teams_svc.view(rc)
                 message = f"{body.side}-a-side."
+                teams_svc.log_change(rc, actor, uid, f"set {body.side} players a side")
             elif body.action == "lineup_formation":
                 lineup_svc.set_formation(rc, body.team_no, body.formation or "", actor)
                 v = teams_svc.view(rc)
                 message = f"Formation {body.formation}."
+                teams_svc.log_change(rc, actor, uid, f"set Team {teams_svc.LABELS[body.team_no - 1]}'s "
+                                                     f"formation to {body.formation}")
             elif body.action == "lineup_place":
                 if not body.who_key or not body.team_no:
                     raise incorrectParameter("Pick a player and a spot.")
@@ -2065,24 +2068,38 @@ async def web_rollcall_teams(
                 lineup_svc.fill(rc, actor)
                 v = teams_svc.view(rc)
                 message = "Empty spots filled from the subs."
+                teams_svc.log_change(rc, actor, uid, "filled the empty spots from the subs")
             elif body.action == "lineup_clear":
                 lineup_svc.clear(rc, actor)
                 v = teams_svc.view(rc)
                 message = "Everyone moved to subs."
+                teams_svc.log_change(rc, actor, uid, "moved everyone to the subs")
             elif body.action == "lineup_captain":
                 if not body.team_no or body.position not in ("C", "VC"):
                     raise incorrectParameter("Pick a team and captain (C) or vice-captain (VC).")
                 lineup_svc.set_captain(rc, body.team_no, body.who_key or None, body.position, actor)
                 v = teams_svc.view(rc)
+                teams_svc.log_change(rc, actor, uid, ("cleared" if not body.who_key else "set") +
+                                     f" Team {teams_svc.LABELS[body.team_no - 1]}'s "
+                                     + ("captain" if body.position == "C" else "vice-captain"))
                 message = ("Captain" if body.position == "C" else "Vice-captain") + (" set." if body.who_key else " cleared.")
             elif body.action == "lineup_bat":
                 if not body.who_key or not body.team_no:
                     raise incorrectParameter("Pick a batter.")
                 lineup_svc.move_batter(rc, body.team_no, body.who_key, body.position or "", actor)
                 v = teams_svc.view(rc)
+            elif body.action == "restore":
+                if not body.version:
+                    raise incorrectParameter("Pick a version.")
+                v = teams_svc.restore(rc, body.version, actor, actor_id=uid)
+                message = f"Restored version {v['restored']}."
+            elif body.action == "clear_versions":
+                n = teams_svc.clear_versions(rc, is_admin, actor, actor_id=uid)
+                v = teams_svc.view(rc)
+                message = f"Cleared {n} saved version(s)." if n else "Nothing to clear."
             else:
-                v, post = teams_svc.publish(rc, is_admin)
-                message = "Posted to the group."
+                v, post = teams_svc.publish(rc, is_admin, actor, actor_id=uid)
+                message = f"Posted to the group (version {v['published']['no']})."
     except insufficientPermissions as e:
         raise HTTPException(status_code=403, detail=str(e))
     except incorrectParameter as e:
@@ -2103,7 +2120,8 @@ async def web_rollcall_teams(
         from handlers.teams import refresh_sheets
         from utils.tasks import spawn
         spawn(refresh_sheets(chat_id, rollcall_id))
-    v.pop("moved", None)
+    for k in ("moved", "restored", "published"):
+        v.pop(k, None)
     return WebTeamsResponse(**with_lineup(rc, v), message=message)
 
 

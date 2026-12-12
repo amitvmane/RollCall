@@ -56,10 +56,18 @@ def with_lineup(rc, v: dict) -> dict:
         lv = lineup.view(rc, v)
         if lv["available"]:
             lv["text"] = lineup.render_text(rc, lv)   # Copy text: heading + details built in
-        return {**v, "lineup": lv}
+        out = {**v, "lineup": lv}
     except Exception:
         logging.exception("lineup view failed for rollcall %s", getattr(rc, "id", None))
-        return v
+        out = dict(v)
+    try:
+        # Its own try: a bad saved version must not take the pitch view with it.
+        from services import teams as teams_svc
+        out["versions"] = teams_svc.versions(rc, v) if v.get("versions_saved") else []
+    except Exception:
+        logging.exception("team versions failed for rollcall %s", getattr(rc, "id", None))
+        out["versions"] = []
+    return out
 
 
 def _teams(rc):

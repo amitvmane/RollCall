@@ -26,7 +26,7 @@ class TestOneDetailsBlock(IntegrationBase):
         rc.finalizeDate = (datetime.now() + timedelta(days=1)).replace(hour=19, minute=0, second=0, microsecond=0)
         rc.save()
         from services import teams
-        teams.form(self.rc(), 2, "Admin", rng=random.Random(1))
+        teams.form(self.rc(), 2, "Admin", actor_id=1, rng=random.Random(1))
         return self.rc()
 
     async def test_every_full_view_carries_the_same_details(self):
@@ -47,7 +47,7 @@ class TestOneDetailsBlock(IntegrationBase):
             "reminder": _reminder_text(rc, 1, 2),
         }
         db.update_chat_settings(CHAT_ID, sport=None)
-        views["plain team publish"] = teams.publish(rc, True)[1]
+        views["plain team publish"] = teams.publish(rc, True, "Admin", actor_id=1)[1]
         for name, text in views.items():
             self.assertIn(block, text, f"{name} is missing the details")
             self.assertTrue("ID: 1" in text, f"{name} doesn't name the rollcall's ID")

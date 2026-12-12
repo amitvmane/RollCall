@@ -1883,7 +1883,7 @@ async def phase_teams_live_sheets():
     v = _teams.view(rc)
     mover = v["teams"][0]["players"][0]
     async with manager.get_chat_write_lock(CHAT_ID):
-        _teams.move(rc, mover["key"], 2, "Web user")
+        _teams.move(rc, mover["key"], 2, "Web user", actor_id=1)
     _outbound.clear()
     await ht.refresh_sheets(CHAT_ID, rc.id)
     await _settle()

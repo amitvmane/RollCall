@@ -898,6 +898,27 @@ def create_tables():
             )
         """)
 
+        # Published team sheets, so a mistaken reshuffle or a prank can be
+        # undone by restoring what an admin published (services/teams.py).
+        # Kept small on purpose: the newest TEAM_VERSIONS_KEPT per rollcall,
+        # deleted when the rollcall ends, and an admin can clear them.
+        # sheet = JSON [{who_key, name, team_no, position}]; lineup = the
+        # rollcall's lineup JSON at that moment. Same DDL on both dialects.
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS rollcall_team_versions (
+                rollcall_id INTEGER NOT NULL,
+                version_no INTEGER NOT NULL,
+                teams_count INTEGER NOT NULL,
+                sheet TEXT NOT NULL,
+                lineup TEXT,
+                published_by TEXT,
+                published_by_id BIGINT,
+                published_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (rollcall_id, version_no),
+                FOREIGN KEY (rollcall_id) REFERENCES rollcalls(id) ON DELETE CASCADE
+            )
+        """)
+
         # Identity merge: alias a proxy name to a canonical identity (another
         # proxy name, or a real user) so stats/dues/ghost-tracking treat them
         # as one person. Resolved at read time — never rewrites the historical
@@ -1317,6 +1338,9 @@ _RECONCILE_COLUMNS = {
         # The lineup on the pitch (services/lineup.py): JSON
         # {"side": 7, "formations": {"1": "2-3-1", "2": "3-2-1"}}. NULL = defaults.
         ("lineup",             "lineup TEXT",                          "lineup TEXT"),
+        # Last team version number handed out (rollcall_team_versions): only
+        # goes up, so clearing the saved versions never re-issues a "v1".
+        ("team_version_seq",   "team_version_seq INTEGER DEFAULT 0",   "team_version_seq INTEGER DEFAULT 0"),
     ],
     "chats": [
         # 1 = joining from the group link needs an admin's OK, and web votes
@@ -2880,6 +2904,10 @@ def end_rollcall(rollcall_id: int) -> bool:
                     (rollcall_id,)
                 )
         
+            # Published team versions are only for undoing changes while the
+            # game is open (services/teams.py) — nothing to restore after.
+            cursor.execute(f"DELETE FROM rollcall_team_versions WHERE rollcall_id = {ph()}",
+                           (rollcall_id,))
             logging.info(f"Ended rollcall {rollcall_id}")
         _webhook_rollcall_closed(rollcall_id)
         return True
@@ -2974,12 +3002,14 @@ def _log_vote(cursor, rollcall_id: int, user_id, name: str, old: Optional[str], 
 
 
 def prune_vote_log(days: int = 90) -> int:
-    """Delete vote rows of the activity log older than `days`."""
+    """Delete vote and team-change rows of the activity log older than `days`
+    (members' everyday actions — the admin audit log never shows them)."""
     from datetime import datetime as _dt, timedelta as _td, timezone as _tz
     cutoff = (_dt.now(_tz.utc) - _td(days=days)).strftime("%Y-%m-%d %H:%M:%S")
     ph = '%s' if db_type == 'postgresql' else '?'
     with _cursor(commit=True) as cursor:
-        cursor.execute(f"DELETE FROM admin_actions WHERE action_type = 'vote' AND created_at < {ph}", (cutoff,))
+        cursor.execute(f"DELETE FROM admin_actions WHERE action_type IN ('vote', 'teams') AND created_at < {ph}",
+                       (cutoff,))
         return cursor.rowcount or 0
 
 
@@ -5770,7 +5800,7 @@ def get_admin_audit_log(chat_id: int, limit: int = 15, offset: int = 0) -> List[
             ph = '%s' if db_type == 'postgresql' else '?'
             cursor.execute(
                 f"SELECT id, admin_name, action_type, target_name, rollcall_id, details, created_at "
-                f"FROM admin_actions WHERE chat_id = {ph} AND action_type <> 'vote' "
+                f"FROM admin_actions WHERE chat_id = {ph} AND action_type NOT IN ('vote', 'teams') "
                 f"ORDER BY created_at DESC LIMIT {ph} OFFSET {ph}",
                 (chat_id, limit, offset),
             )
@@ -5786,7 +5816,7 @@ def count_admin_audit_log(chat_id: int) -> int:
         with _cursor() as cursor:
             ph = '%s' if db_type == 'postgresql' else '?'
             cursor.execute(
-                f"SELECT COUNT(*) FROM admin_actions WHERE chat_id = {ph} AND action_type <> 'vote'",
+                f"SELECT COUNT(*) FROM admin_actions WHERE chat_id = {ph} AND action_type NOT IN ('vote', 'teams')",
                 (chat_id,),
             )
             row = cursor.fetchone()
@@ -8045,7 +8075,7 @@ def get_last_admin_actor(chat_id: int) -> Optional[Dict]:
             ph = "%s" if db_type == "postgresql" else "?"
             cursor.execute(
                 f"""SELECT admin_id, admin_name FROM admin_actions
-                    WHERE chat_id = {ph} AND action_type <> 'vote' ORDER BY id DESC LIMIT 1""",
+                    WHERE chat_id = {ph} AND action_type NOT IN ('vote', 'teams') ORDER BY id DESC LIMIT 1""",
                 (chat_id,),
             )
             row = cursor.fetchone()
@@ -8245,6 +8275,79 @@ def remove_team_players(rollcall_id: int, who_keys) -> None:
             f"DELETE FROM rollcall_teams WHERE rollcall_id = {ph} "
             f"AND who_key IN ({','.join([ph] * len(keys))})",
             (rollcall_id, *keys))
+
+
+TEAM_VERSIONS_KEPT = 5
+
+
+def add_team_version(rollcall_id: int, teams_count: int, sheet: List[Dict], lineup: Optional[str],
+                     published_by: str, published_by_id: int) -> int:
+    """Save a published sheet as the next version; keeps only the newest
+    TEAM_VERSIONS_KEPT for the rollcall. Returns its version number."""
+    with _cursor(commit=True) as cursor:
+        p = ph()
+        cursor.execute(f"SELECT COALESCE(team_version_seq, 0) AS n FROM rollcalls WHERE id = {p}", (rollcall_id,))
+        row = cursor.fetchone()
+        cursor.execute(f"SELECT COALESCE(MAX(version_no), 0) AS n FROM rollcall_team_versions "
+                       f"WHERE rollcall_id = {p}", (rollcall_id,))
+        no = max(int((row or {"n": 0})["n"] or 0), int(cursor.fetchone()["n"] or 0)) + 1
+        cursor.execute(f"UPDATE rollcalls SET team_version_seq = {p} WHERE id = {p}", (no, rollcall_id))
+        cursor.execute(
+            f"INSERT INTO rollcall_team_versions (rollcall_id, version_no, teams_count, sheet, lineup, "
+            f"published_by, published_by_id) VALUES ({p}, {p}, {p}, {p}, {p}, {p}, {p})",
+            (rollcall_id, no, int(teams_count), json.dumps(sheet), lineup, published_by, published_by_id))
+        cursor.execute(f"DELETE FROM rollcall_team_versions WHERE rollcall_id = {p} AND version_no <= {p}",
+                       (rollcall_id, no - TEAM_VERSIONS_KEPT))
+        return no
+
+
+def list_team_versions(rollcall_id: int) -> List[Dict]:
+    """Saved versions, newest first: version_no, teams_count, sheet (parsed),
+    lineup (raw JSON text), published_by, published_at."""
+    with _cursor() as cursor:
+        cursor.execute(
+            f"SELECT version_no, teams_count, sheet, lineup, published_by, published_at "
+            f"FROM rollcall_team_versions WHERE rollcall_id = {ph()} ORDER BY version_no DESC",
+            (rollcall_id,))
+        out = []
+        for r in cursor.fetchall():
+            d = dict(r)
+            try:
+                d["sheet"] = json.loads(d["sheet"] or "[]")
+            except (TypeError, ValueError):
+                d["sheet"] = []
+            out.append(d)
+        return out
+
+
+def count_team_versions(rollcall_id: int) -> int:
+    with _cursor() as cursor:
+        cursor.execute(f"SELECT COUNT(*) AS n FROM rollcall_team_versions WHERE rollcall_id = {ph()}",
+                       (rollcall_id,))
+        return int(cursor.fetchone()["n"] or 0)
+
+
+def clear_team_versions(rollcall_id: int) -> int:
+    """Delete every saved version of this rollcall; returns how many."""
+    with _cursor(commit=True) as cursor:
+        cursor.execute(f"DELETE FROM rollcall_team_versions WHERE rollcall_id = {ph()}", (rollcall_id,))
+        return int(cursor.rowcount or 0)
+
+
+def restore_team_sheet(rollcall_id: int, teams_count: int, sheet: List[Dict], lineup: Optional[str],
+                       moved_by: str) -> None:
+    """Put a saved sheet back in one transaction: rows with their pitch
+    spots, the number of teams and the lineup settings."""
+    with _cursor(commit=True) as cursor:
+        p = ph()
+        cursor.execute(f"DELETE FROM rollcall_teams WHERE rollcall_id = {p}", (rollcall_id,))
+        for r in sheet:
+            cursor.execute(
+                f"INSERT INTO rollcall_teams (rollcall_id, who_key, name, team_no, moved_by, position) "
+                f"VALUES ({p}, {p}, {p}, {p}, {p}, {p})",
+                (rollcall_id, r["who_key"], r.get("name"), int(r["team_no"]), moved_by, r.get("position")))
+        cursor.execute(f"UPDATE rollcalls SET teams_count = {p}, lineup = {p} WHERE id = {p}",
+                       (int(teams_count), lineup, rollcall_id))
 
 
 # Initialize database on import

@@ -81,6 +81,24 @@ after any change — web route, a sheet's buttons, `_update_panel` (votes) —
 never re-sent, so nobody is pinged. Published posts and open swap pickers are
 never edited. Call it outside the chat lock.
 
+## Team versions and the team log
+
+`teams.publish` saves the published sheet (rows with pitch spots, team
+count, lineup JSON) in `rollcall_team_versions`; a republish posts what
+changed since the previous version (`teams.changes`, `published_note` — also
+under lineup posts). `teams.restore` puts one back for anyone who may edit,
+while unlocked, then reconciles with the IN list (vacancy rule). Kept small:
+`db.TEAM_VERSIONS_KEPT` (5) per rollcall, `clear_versions` (admin), deleted in
+`db.end_rollcall`; numbers come from `rollcalls.team_version_seq` (never
+re-issued after a clear). The restore preview (`teams.versions`) reconciles
+the saved sheet with today's IN list, exactly as `restore` will, and counts
+spots/roles/formation/captains/batting order as changes. Logged as
+`admin_actions` rows (`action_type 'teams'`, Recent activity; pruned with
+votes after 90 days, hidden from the admin audit log): the teams.py
+mutations (each takes `actor_id`, keyword, required) and the web route's
+lineup side/formation/captain/fill/clear. Single drags and batting-order
+taps are not logged — a restore puts them back.
+
 ## Partner webhooks
 
 `services/webhooks.py` is fed by hooks in the db.py writers every surface uses

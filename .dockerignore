@@ -18,6 +18,8 @@ ENV/
 # Database and logs (don't copy to container, use volumes)
 *.db
 *.db-journal
+*.db-wal
+*.db-shm
 *.log
 data/
 logs/
@@ -47,3 +49,12 @@ README.md
 node_modules/
 package.json
 package-lock.json
+
+# Local scratch that must never be baked into the image: make deploy-diff's
+# per-member number dumps (and old-commit worktree), make ux-walk's
+# transcript and screenshots, test caches, the assistant's local settings.
+.deploy-diff/
+ux-walk/
+.pytest_cache/
+.coverage
+.claude/

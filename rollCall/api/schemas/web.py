@@ -141,7 +141,7 @@ class WebGroupResponse(BaseModel):
     absent_limit: int = 1
     vote_digest_hours: int = 0
     weather_alerts: bool = False
-    late_tagging: bool = False    # tag late players / no-shows after the review
+    late_tagging: bool = True     # tag late players / no-shows after the review (on unless switched off)
     teams_enabled: bool = False
     sport: Optional[str] = None   # services/lineup.SPORTS key; None = plain team lists
     activity: str = "event"       # services/lineup.ACTIVITIES: event | game | football | hockey | futsal | basketball | cricket

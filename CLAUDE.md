@@ -110,8 +110,12 @@ who_key `u<id>`/`p<lower name>`), read by `identity_stats` (`late_arrivals`),
 `/stats`, the web Stats card and the reviews. Dues groups mark lateness with
 the penalty panel's late tiers, which write the same record. The web review
 (`/ghost/review`) takes `late_user_ids` / `late_proxy_names`. Done (Telegram
-or web) posts the opt-in tag message (`chats.late_tagging`, `/late_tags`, web
-toggle; off by default; HTML; never in shh) — nothing before Done. Distinct
+or web) posts the tag message (on for every group; `/late_tags off` or the web
+toggle sets `chats.late_tags_off`; HTML; never in shh; nothing when nobody was
+late or a no-show) — nothing before Done. For 2 hours after Done the summary's
+"✏️ Fix late marks" (`latefix_*`) corrects late marks and EDITS the tag post;
+no-show marks stay final (Done already applied the counters). The web route
+and the Telegram review only accept IN players, never a no-show. Distinct
 from "late drops" (switched to OUT near game time).
 
 ## Partner webhooks

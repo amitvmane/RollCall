@@ -1,8 +1,8 @@
 """
 Late arrivals: the post-game review marks each IN player ✅ on time (the
 default), ⏰ late or 👻 a no-show. One record per player per game, read by
-/stats and the reviews; an opt-in tag post after Done (off by default, never
-before Done). In dues groups the penalty panel's late tiers write the same
+/stats and the reviews; an tag post after Done (on unless an admin switches it
+off; never before Done). In dues groups the penalty panel's late tiers write the same
 record. Real handlers, real SQLite, mocked Telegram.
 """
 import db
@@ -86,7 +86,17 @@ class TestReviewPanel(_Review):
         self.assertEqual(stats_svc.personal_stats(CHAT_ID, B["id"])["late_arrivals"], 1)
         self.assertEqual(stats_svc.personal_stats(CHAT_ID, A["id"])["late_arrivals"], 0)
 
-    async def test_no_tag_post_unless_the_group_opted_in(self):
+    async def test_tags_post_by_default(self):
+        db.upsert_chat_member(CHAT_ID, ADMIN_USER["id"], ADMIN_USER["first_name"], ADMIN_USER["username"])
+        await self._game()
+        await self._tap(f"ghost_yes_{self.rc_id}")
+        await self._tap(f"ghost_late_{self.rc_id}_{B['id']}")
+        await self._tap(f"ghost_done_{self.rc_id}")
+        self.assertEqual(len(self._tag_posts()), 1)
+
+    async def test_no_tag_post_when_switched_off(self):
+        from handlers.ghost import late_tags_cmd
+        await late_tags_cmd(self.msg("/late_tags off", ADMIN_USER))
         await self._game()
         await self._tap(f"ghost_yes_{self.rc_id}")
         await self._tap(f"ghost_late_{self.rc_id}_{B['id']}")
@@ -174,3 +184,87 @@ class TestWebReview(_Review):
         self.assertEqual(res.json()["late"], 1)
         self.assertEqual(late_svc.late_keys(self.rc_id), {f"u{A['id']}"})
         self.assertEqual(stats_svc.personal_stats(CHAT_ID, A["id"])["late_arrivals"], 1)
+
+
+class TestFixWindow(_Review):
+    """After Done, late marks can be fixed for 2 hours; the tag post is
+    edited, not re-sent. No-show marks stay final (counters applied)."""
+
+    async def _fix(self, data, user=ADMIN_USER):
+        from handlers.ghost import late_fix_callback
+        await late_fix_callback(self.call(data, user))
+
+    async def _reviewed_with_tags(self):
+        from handlers.ghost import late_tags_cmd
+        await late_tags_cmd(self.msg("/late_tags on", ADMIN_USER))
+        await self._game()
+        await self._tap(f"ghost_yes_{self.rc_id}")
+        await self._tap(f"ghost_late_{self.rc_id}_{A['id']}")
+        await self._tap(f"ghost_tog_{self.rc_id}_{C['id']}")
+        await self._tap(f"ghost_done_{self.rc_id}")
+
+    async def test_fix_edits_the_tag_post(self):
+        await self._reviewed_with_tags()
+        self.assertEqual(len(self._tag_posts()), 1)
+        await self._fix(f"latefix_o_{self.rc_id}")
+        kb = get_mock_bot().edit_message_text.call_args.kwargs["reply_markup"]
+        datas = [b.callback_data for b in kb.keyboard]
+        self.assertNotIn(f"latefix_t_{self.rc_id}_{C['id']}", datas, "a no-show isn't offered")
+        await self._fix(f"latefix_t_{self.rc_id}_{A['id']}")      # A was not late after all
+        await self._fix(f"latefix_t_{self.rc_id}_{B['id']}")      # B was
+        await self._fix(f"latefix_d_{self.rc_id}")
+        self.assertEqual(late_svc.late_keys(self.rc_id), {f"u{B['id']}"})
+        self.assertEqual(len(self._tag_posts()), 1, "edited, not posted again")
+        edits = [str(c.args[0]) for c in get_mock_bot().edit_message_text.call_args_list
+                 if c.args and str(c.args[0]).startswith("📋 After")]
+        self.assertTrue(edits and f"@{B['username']}" in edits[-1] and f"@{A['username']}" not in edits[-1],
+                        edits)
+
+    async def test_a_no_show_cant_be_marked_late_in_the_fix(self):
+        await self._reviewed_with_tags()
+        await self._fix(f"latefix_t_{self.rc_id}_{C['id']}")
+        self.assertNotIn(f"u{C['id']}", late_svc.late_keys(self.rc_id))
+
+    async def test_window_closes_after_two_hours(self):
+        import handlers.ghost as g
+        await self._reviewed_with_tags()
+        g._late_fix[(CHAT_ID, self.rc_id)]["at"] -= g.LATE_FIX_WINDOW_S + 1
+        await self._fix(f"latefix_t_{self.rc_id}_{B['id']}")
+        self.assertNotIn(f"u{B['id']}", late_svc.late_keys(self.rc_id))
+
+
+class TestAccountMerge(_Review):
+
+    async def test_late_marks_follow_a_merged_account(self):
+        from services.account_merge import _merge_rows
+        await self._game()
+        g1 = self.rc_id
+        await self._game()
+        g2 = self.rc_id
+        L, T = 2 ** 52 + 7, A["id"]
+        late_svc.set_late(CHAT_ID, g1, user_id=L, late=True, marked_by=1)
+        late_svc.set_late(CHAT_ID, g2, user_id=L, late=True, marked_by=1)
+        late_svc.set_late(CHAT_ID, g2, user_id=T, late=True, marked_by=1)
+        with db._cursor(commit=True) as cur:
+            _merge_rows(cur, L, T)
+        self.assertEqual(late_svc.late_keys(g1), {f"u{T}"})
+        self.assertEqual(late_svc.late_keys(g2), {f"u{T}"}, "one mark per game, the Telegram one wins")
+        rows = db.get_late_arrivals(g1)
+        self.assertEqual(rows[0]["user_id"], T)
+
+
+class TestAuditGuardsLateArrivals(_Review):
+
+    async def test_clean_marks_pass_and_impossible_ones_are_caught(self):
+        import data_audit
+        await self._game()
+        await self._tap(f"ghost_yes_{self.rc_id}")
+        await self._tap(f"ghost_late_{self.rc_id}_{A['id']}")
+        await self._tap(f"ghost_tog_{self.rc_id}_{C['id']}")
+        await self._tap(f"ghost_done_{self.rc_id}")
+        self.assertEqual(data_audit.run_chat(CHAT_ID, only=("stats",)), {"stats": []})
+        late_svc.set_late(CHAT_ID, self.rc_id, user_id=C["id"], late=True, marked_by=1)   # a no-show
+        late_svc.set_late(CHAT_ID, self.rc_id, user_id=424242, late=True, marked_by=1)   # not in the game
+        found = data_audit.run_chat(CHAT_ID, only=("stats",))["stats"]
+        self.assertTrue(any("both late and a no-show" in f for f in found), found)
+        self.assertTrue(any("wasn't IN" in f for f in found), found)

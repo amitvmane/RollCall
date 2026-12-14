@@ -1328,9 +1328,11 @@ async def phase_late_arrivals():
     from services import late_arrivals as late_svc
     chat = -1001999000810
     out = await feed("/late_tags", ALICE, chat_id=chat)
-    record("/late_tags shows the setting (off)", "off" in text_of(out), text_of(out)[:100])
+    record("/late_tags shows the setting (on by default)", "are on" in text_of(out), text_of(out)[:100])
+    out = await feed("/late_tags off", ALICE, chat_id=chat)
+    record("/late_tags off turns it off", not late_svc.tagging_on(chat), text_of(out)[:100])
     out = await feed("/late_tags on", ALICE, chat_id=chat)
-    record("/late_tags on turns it on", late_svc.tagging_on(chat), text_of(out)[:100])
+    record("/late_tags on turns it back on", late_svc.tagging_on(chat), text_of(out)[:100])
     await feed("/toggle_ghost_tracking on", ALICE, chat_id=chat)
     await feed("/src Late test", ALICE, chat_id=chat)
     for v in _VOTERS[:2]:

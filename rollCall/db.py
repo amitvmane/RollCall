@@ -1393,9 +1393,10 @@ _RECONCILE_COLUMNS = {
         # money.py: the group's currency (ISO code). INR = whole rupees, as
         # every amount was before; it can change only while no money is on record.
         ("currency",               "currency TEXT DEFAULT 'INR'",              "currency VARCHAR(8) DEFAULT 'INR'"),
-        # Opt-in post tagging late arrivals and no-shows after the post-game
-        # review (services/late_arrivals). Off for every existing group.
-        ("late_tagging",           "late_tagging INTEGER DEFAULT 0",           "late_tagging INTEGER DEFAULT 0"),
+        # The post tagging late arrivals and no-shows after the post-game
+        # review (services/late_arrivals) is ON for every group; admins can
+        # switch it off (/late_tags off) — 1 = off.
+        ("late_tags_off",          "late_tags_off INTEGER DEFAULT 0",          "late_tags_off INTEGER DEFAULT 0"),
         ("penalty_late_t1",        "penalty_late_t1 INTEGER DEFAULT 50",       "penalty_late_t1 INTEGER DEFAULT 50"),
         ("penalty_late_t2",        "penalty_late_t2 INTEGER DEFAULT 75",       "penalty_late_t2 INTEGER DEFAULT 75"),
         ("penalty_late_t3",        "penalty_late_t3 INTEGER DEFAULT 100",      "penalty_late_t3 INTEGER DEFAULT 100"),
@@ -2508,7 +2509,7 @@ def get_chat_by_group_web_token(token: str) -> Optional[Dict]:
 _VALID_CHAT_FIELDS = {
     'shh_mode', 'admin_rights', 'timezone', 'absent_limit',
     'ghost_tracking_enabled', 'group_name', 'group_web_token',
-    'upi_vpa', 'treasury_upi', 'dues_round_step', 'currency', 'late_tagging',
+    'upi_vpa', 'treasury_upi', 'dues_round_step', 'currency', 'late_tags_off',
     'penalty_late_t1', 'penalty_late_t2', 'penalty_late_t3', 'penalty_ditch',
     'dues_enabled', 'dues_self_paid_mode',
     'auto_buzz_hours', 'dues_weekly_nudge', 'dues_report_enabled', 'last_idle_nudge',

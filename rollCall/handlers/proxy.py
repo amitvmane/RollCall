@@ -99,7 +99,7 @@ async def set_in_for(message):
 
         result = await proxy_svc.set_in_for(
             cid, message.from_user.id, message.from_user.first_name,
-            proxy_name, comment, rc_number
+            proxy_name, comment, rc_number, allow_member=True,   # admin-only command
         )
 
         if result["action"] == "waitlisted" and result.get("note_only"):
@@ -134,7 +134,7 @@ async def set_out_for(message):
 
         result = await proxy_svc.set_out_for(
             cid, message.from_user.id, message.from_user.first_name,
-            proxy_name, comment, rc_number
+            proxy_name, comment, rc_number, allow_member=True,   # admin-only command
         )
 
         rc_title = result["rollcall"]["title"]
@@ -171,7 +171,7 @@ async def set_maybe_for(message):
 
         result = await proxy_svc.set_maybe_for(
             cid, message.from_user.id, message.from_user.first_name,
-            proxy_name, comment, rc_number
+            proxy_name, comment, rc_number, allow_member=True,   # admin-only command
         )
 
         rc_title = result["rollcall"]["title"]

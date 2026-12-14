@@ -80,3 +80,29 @@ class TestSifAtUsername(IntegrationBase):
         with app_usage._lock:
             votes = sum(v[1] for k, v in app_usage._pending.items() if k[0] == CHAT_ID)
         self.assertEqual(votes, 1)
+
+
+class TestAnonymousGuestCantImpersonate(IntegrationBase):
+    """Review 2026-12-14: the group link's guest vote (no sign-in) goes through
+    the same proxy service. Typing "@user1" as the name must not cast
+    member User1's vote — only an admin's /sif may stand in for a member."""
+
+    async def test_guest_vote_named_after_a_member_handle_is_refused(self):
+        from exceptions import incorrectParameter
+        from services import web as web_svc
+        await self.start_rc("Sunday")
+        db.upsert_chat_member(CHAT_ID, A["id"], A["first_name"], A["username"])
+        rc = self.mgr.get_rollcall(CHAT_ID, 0)
+        with self.assertRaises(incorrectParameter):
+            await web_svc.vote_by_token(rc.web_token, f"@{A['username']}", "in")
+        self.assertEqual(self.mgr.get_rollcall(CHAT_ID, 0).inList, [])
+
+    async def test_the_service_never_stands_in_for_a_member_unless_asked(self):
+        """Defence in depth: any caller that isn't an admin path (no
+        allow_member) gets a guest, never the member's vote."""
+        from services import proxy as proxy_svc
+        await self.start_rc("Sunday")
+        db.upsert_chat_member(CHAT_ID, A["id"], A["first_name"], A["username"])
+        await proxy_svc.set_in_for(CHAT_ID, 0, "web", f"@{A['username']}")
+        ins = self.mgr.get_rollcall(CHAT_ID, 0).inList
+        self.assertEqual([u.user_id for u in ins], [A["username"]])

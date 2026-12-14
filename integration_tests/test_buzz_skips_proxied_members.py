@@ -39,7 +39,8 @@ class BuzzSkipsProxied(unittest.IsolatedAsyncioTestCase):
         await self.rc.start_rollcall(CHAT, "Match", *ADMIN)
 
     async def _sif(self, name):
-        await self.proxy.set_in_for(CHAT, *ADMIN, name)
+        # An admin's /sif (handlers/proxy passes allow_member=True).
+        await self.proxy.set_in_for(CHAT, *ADMIN, name, allow_member=True)
 
     def _pinged(self):
         return {u["user_id"] for u in self.lists.get_non_responders(CHAT)["candidates"]}

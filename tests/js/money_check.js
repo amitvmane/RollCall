@@ -1,0 +1,17 @@
+const fs=require("fs");
+const src=fs.readFileSync(process.argv[2],"utf8");
+const start=src.indexOf("let _cur={code:\"INR\"");
+const end=src.indexOf("function _upiOk()");
+eval(src.slice(start,end).replace("let _cur","var _cur"));
+let bad=0;const eq=(a,b,m)=>{if(a!==b&&!(Number.isNaN(a)&&Number.isNaN(b))){bad++;console.log("FAIL",m,JSON.stringify(a),"!=",JSON.stringify(b));}};
+_setCurrency({code:"INR",symbol:"₹",decimals:0});
+eq(_money(300),"₹300","inr fmt");eq(_money(-50),"₹-50","inr neg");
+eq(_moneyIn("1,200"),1200,"inr commas");eq(_moneyIn("₹300"),300,"inr symbol");eq(_moneyIn("300.50"),NaN,"inr decimals refused");
+eq(_moneyIn("300.00"),300,"inr .00");eq(_moneyIn("-50"),-50,"inr neg in");eq(_moneyIn("abc"),NaN,"junk");eq(_moneyIn(""),NaN,"empty");
+_setCurrency({code:"USD",symbol:"$",decimals:2});
+eq(_money(1250),"$12.50","usd");eq(_money(5),"$0.05","usd cents");eq(_money(-75),"$-0.75","usd neg");
+eq(_moneyIn("12.5"),1250,"usd 12.5");eq(_moneyIn("$12.50"),1250,"usd sym");eq(_moneyIn("12.505"),NaN,"usd 3dp");
+eq(_moneyIn("1,200.05"),120005,"usd commas");eq(_moneyNum(3100),"31.00","usd num");eq(_moneyIn("0.1"),10,"usd .1");
+eq(_moneyIn("19.99"),1999,"float trap 19.99");eq(_moneyIn("1.15"),115,"float trap 1.15");
+_setCurrency({code:"JPY",symbol:"¥",decimals:0});eq(_money(500),"¥500","jpy");
+console.log(bad?`${bad} failure(s)`:"all web money checks passed");

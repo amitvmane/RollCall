@@ -8,9 +8,10 @@ existing ghost record). In dues groups the penalty panel's late tiers
 
 Kept apart from "late drops" (switched to OUT close to game time — a vote).
 
-When the admin presses Done, a group that opted in (`chats.late_tagging`,
-off by default) gets one playful post tagging the late players and the
-no-shows; a guest tags whoever added them. Nothing is posted before Done.
+When the admin presses Done, the group gets one playful post tagging the
+late players and the no-shows (on for every group; `/late_tags off` sets
+`chats.late_tags_off`); a guest tags whoever added them. Nothing is posted
+before Done, and nothing when nobody was late or a no-show.
 """
 from __future__ import annotations
 
@@ -46,11 +47,11 @@ def set_late(chat_id: int, rollcall_id: int, *, user_id=None, proxy_name=None,
 
 
 def tagging_on(chat_id: int) -> bool:
-    return bool((db.get_or_create_chat(chat_id) or {}).get("late_tagging"))
+    return not int((db.get_or_create_chat(chat_id) or {}).get("late_tags_off") or 0)
 
 
 def set_tagging(chat_id: int, on: bool, admin_uid: int, admin_name: str) -> str:
-    db.update_chat_settings(chat_id, late_tagging=1 if on else 0)
+    db.update_chat_settings(chat_id, late_tags_off=0 if on else 1)
     db.log_admin_action(chat_id, admin_uid, admin_name, "late_tagging", details="on" if on else "off")
     return ("⏰ Late tags on: after the post-game review, late players and no-shows get a "
             "friendly tag in the group." if on else "⏰ Late tags off — marks are still recorded.")
@@ -87,9 +88,9 @@ def _who(chat_id: int, u: dict) -> str:
 
 
 def tag_post(chat_id: int, rollcall_id: int, title: str, ghost_ids: set) -> str | None:
-    """The opt-in post (HTML) after the review: late players and no-shows,
-    each with a meme emoji (stable per game and person). None when the group
-    hasn't opted in or nobody was late or a no-show."""
+    """The post (HTML) after the review: late players and no-shows, each
+    with a meme emoji (stable per game and person). None when the group
+    switched it off or nobody was late or a no-show."""
     if not tagging_on(chat_id):
         return None
     late = late_keys(rollcall_id)

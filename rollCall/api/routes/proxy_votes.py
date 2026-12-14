@@ -37,6 +37,7 @@ async def cast_proxy_vote(
         proxy_name=body.proxy_name,
         comment=body.comment,
         rollcall_id=ref.rollcall_id,   # resolved inside the chat lock
+        allow_member=True,             # admin-scope key only (require_scope("admin"))
     )
 
     if body.vote == "in":

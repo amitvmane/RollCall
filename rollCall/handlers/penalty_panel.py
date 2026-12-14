@@ -377,7 +377,9 @@ async def penalty_panel_callback(call):
                     from services import late_arrivals as late_svc
                     for i in applied_idx:
                         ident = session.members[i]["_identity"]
-                        if ident is None:
+                        # A late drop-out (was OUT) never arrived — a late
+                        # tier on them is a penalty, not a late arrival.
+                        if ident is None or session.members[i].get("was_out"):
                             continue
                         late_svc.set_late(
                             cid, rc, user_id=ident if isinstance(ident, int) else None,

@@ -701,8 +701,9 @@ COMMANDS = [
             "After a game, admins mark who came late (⏰) and who didn't show (👻) in the "
             "post-game review — everyone else counts as on time. With late tags on, pressing "
             "Done posts one playful message tagging the late players and the no-shows (a guest "
-            "tags whoever added them). Off by default; the marks are recorded either way and "
-            "show in /stats. In dues groups the penalty panel's late tiers mark lateness.\n\n"
+            "tags whoever added them). On for every group unless switched off; the marks are "
+            "recorded either way and show in /stats. In dues groups the penalty panel's late "
+            "tiers mark lateness.\n\n"
             "/late_tags — show the setting · /late_tags on · /late_tags off"
         ),
         "menu": False,

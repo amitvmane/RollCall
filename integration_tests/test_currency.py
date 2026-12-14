@@ -165,3 +165,27 @@ class TestWebCurrency(_Dollars):
             token = get_group_web_token(CHAT_ID)
         page = TestClient(app).get(f"/api/v1/web/group/{token}").json()
         self.assertEqual(page["currency"], {"code": "GBP", "symbol": "£", "decimals": 2})
+
+
+class TestDollarPanels(_Dollars):
+
+    async def test_payment_and_penalty_panels_show_dollars(self):
+        await self._usd_group_with_a_closed_game()
+        from handlers.payment_panel import send_payment_panel
+        bot = get_mock_bot()
+        bot.send_message.reset_mock()
+        await send_payment_panel(CHAT_ID)
+        kb = bot.send_message.call_args.kwargs["reply_markup"]
+        labels = [b.text for b in kb.keyboard]
+        self.assertIn(f"{A['first_name']} — $31.00", labels)
+        from handlers.penalty_panel import _tier_view, _PenaltySession
+        import inspect
+        tiers = db.get_penalty_tiers(CHAT_ID)
+        fields = inspect.signature(_PenaltySession).parameters
+        session = _PenaltySession(**{k: v for k, v in dict(
+            chat_id=CHAT_ID, rollcall_id=1, title="Sunday 5s", members=[], ghost_eligible=False,
+        ).items() if k in fields})
+        _text, kb = _tier_view(session, tiers)
+        tier_labels = " ".join(b.text for b in kb.keyboard)
+        self.assertIn("$5.00", tier_labels)
+        self.assertNotIn("₹", tier_labels)

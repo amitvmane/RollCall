@@ -888,6 +888,7 @@ async def web_proxy_vote(
         # lock, 409 if closed) — the tab number shifts when an earlier
         # rollcall closes. rollcall_num stays for pages cached before this.
         rollcall_id=body.rollcall_id,
+        allow_member=True,          # a verified web admin (checked above)
     )
     if body.vote == "in":
         proxy_result = await proxy_svc.set_in_for(**common)

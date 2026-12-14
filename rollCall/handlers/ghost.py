@@ -92,17 +92,52 @@ def _late_summary(rc_db_id: int) -> str:
     return f"\n⏰ Late: {', '.join(names)}" if names else ""
 
 
+# After Done, late marks can be fixed for a while (no-show marks are final:
+# Done already applied the attendance counters). Fixing edits the tag post
+# rather than posting again. (cid, rollcall id) → {at, mid, ghosts}.
+LATE_FIX_WINDOW_S = 2 * 3600
+_late_fix: dict = {}
+
+
+def _late_fix_open(cid: int, rc_db_id: int) -> bool:
+    entry = _late_fix.get((cid, rc_db_id))
+    return bool(entry) and datetime.now().timestamp() - entry["at"] < LATE_FIX_WINDOW_S
+
+
+def _fix_markup(rc_db_id: int):
+    kb = InlineKeyboardMarkup()
+    kb.add(InlineKeyboardButton("✏️ Fix late marks", callback_data=f"latefix_o_{rc_db_id}"))
+    return kb
+
+
 async def _post_late_tags(cid: int, rc_db_id: int, ghost_ids: set) -> None:
     """The opt-in tag post (late players and no-shows) — only after Done,
-    only when the group turned it on, never in shh mode. Best effort."""
+    only when the group turned it on, never in shh mode. Best effort.
+    Opens the fix window either way."""
+    for key in [k for k, v in _late_fix.items()
+                if datetime.now().timestamp() - v["at"] >= LATE_FIX_WINDOW_S]:
+        _late_fix.pop(key, None)
+    entry = _late_fix.setdefault((cid, rc_db_id), {"mid": None})
+    entry.update(at=datetime.now().timestamp(), ghosts=set(ghost_ids))
+    await _send_or_edit_tags(cid, rc_db_id)
+
+
+async def _send_or_edit_tags(cid: int, rc_db_id: int) -> None:
     try:
         if manager.get_shh_mode(cid):
             return
         from services import late_arrivals as late_svc
+        entry = _late_fix.get((cid, rc_db_id)) or {"mid": None, "ghosts": set()}
         row = db.get_rollcall(rc_db_id) or {}
-        text = late_svc.tag_post(cid, rc_db_id, row.get("title") or "", set(ghost_ids))
-        if text:
-            await bot.send_message(cid, text, parse_mode="HTML")
+        text = late_svc.tag_post(cid, rc_db_id, row.get("title") or "", set(entry.get("ghosts") or ()))
+        if entry.get("mid"):
+            if text is None and late_svc.tagging_on(cid):
+                text = f"📋 After '{row.get('title') or 'the game'}': nobody late — marks fixed."
+            if text:
+                await safe_edit_text(cid, entry["mid"], text, parse_mode="HTML")
+        elif text:
+            sent = await bot.send_message(cid, text, parse_mode="HTML")
+            entry["mid"] = getattr(sent, "message_id", None)
     except Exception:
         logging.exception("late tag post failed")
 
@@ -246,6 +281,95 @@ async def mark_absent(message):
         await bot.send_message(cid, "Which session do you want to review?", reply_markup=markup)
     except Exception as e:
         await reply_error(message, e)
+
+
+def _fix_keyboard(cid: int, rc_db_id: int):
+    """⏰ toggles for the IN players who weren't no-shows, then Done."""
+    from services import late_arrivals as late_svc
+    from utils.text import callback_key
+    late = late_svc.late_keys(rc_db_id)
+    ghosts = (_late_fix.get((cid, rc_db_id)) or {}).get("ghosts") or set()
+    kb = InlineKeyboardMarkup(row_width=2)
+    for u in get_rollcall_in_users(rc_db_id):
+        pname = u.get("proxy_name")
+        ident = pname if u.get("user_id") is None else u.get("user_id")
+        if ident in ghosts:
+            continue
+        data = (f"latefix_tp_{rc_db_id}_{callback_key(pname)}" if pname is not None
+                else f"latefix_t_{rc_db_id}_{u['user_id']}")
+        marked = late_svc.who_key(u.get("user_id"), pname) in late
+        kb.row(InlineKeyboardButton(u.get("first_name") or pname or "?", callback_data=data),
+               InlineKeyboardButton("⏰ late ✓" if marked else "⏰", callback_data=data))
+    kb.add(InlineKeyboardButton("✅ Done", callback_data=f"latefix_d_{rc_db_id}"))
+    return kb
+
+
+@bot.callback_query_handler(func=lambda call: call.data and call.data.startswith("latefix_"))
+async def late_fix_callback(call):
+    """Fix late marks for a while after the review's Done (admins only, this
+    chat's game only); Done re-renders the summary and edits the tag post."""
+    try:
+        cid = call.message.chat.id
+        data = call.data
+        if manager.get_admin_rights(cid):
+            member = await bot.get_chat_member(cid, call.from_user.id)
+            if member.status not in ("administrator", "creator"):
+                await bot.answer_callback_query(call.id, "⛔ Only admins can change marks", show_alert=True)
+                return
+        parts = data.split("_", 3)
+        try:
+            rc_db_id = int(parts[2])
+        except (IndexError, ValueError):
+            await bot.answer_callback_query(call.id)
+            return
+        if get_rollcall_in_chat(rc_db_id, cid) is None:
+            await bot.answer_callback_query(call.id, "That session isn't part of this group.", show_alert=True)
+            return
+        if not _late_fix_open(cid, rc_db_id):
+            await bot.answer_callback_query(call.id, "Marks can only be fixed for 2 hours after Done.",
+                                            show_alert=True)
+            await safe_edit_markup(cid, call.message.message_id, reply_markup=None)
+            return
+        from services import late_arrivals as late_svc
+        kind = parts[1]
+        if kind == "o":
+            await bot.answer_callback_query(call.id)
+            await safe_edit_text(cid, call.message.message_id,
+                                 "✏️ Tap ⏰ to fix who came late, then Done.",
+                                 reply_markup=_fix_keyboard(cid, rc_db_id))
+            return
+        if kind in ("t", "tp"):
+            in_users = get_rollcall_in_users(rc_db_id)
+            ghosts = (_late_fix.get((cid, rc_db_id)) or {}).get("ghosts") or set()
+            if kind == "tp":
+                pname = match_callback_name(parts[3], (u["proxy_name"] for u in in_users
+                                                        if u.get("proxy_name") is not None))
+                uid, ident = None, pname
+            else:
+                uid = int(parts[3])
+                pname = None
+                ident = uid if any(u.get("user_id") == uid for u in in_users) else None
+            if ident is None or ident in ghosts:
+                await bot.answer_callback_query(call.id, "That player can't be marked late here.",
+                                                show_alert=True)
+                return
+            now_late = late_svc.who_key(uid, pname) not in late_svc.late_keys(rc_db_id)
+            late_svc.set_late(cid, rc_db_id, user_id=uid, proxy_name=pname,
+                              late=now_late, marked_by=call.from_user.id)
+            await bot.answer_callback_query(call.id, "⏰ Late" if now_late else "✅ On time")
+            await safe_edit_markup(cid, call.message.message_id, reply_markup=_fix_keyboard(cid, rc_db_id))
+            return
+        if kind == "d":
+            await _send_or_edit_tags(cid, rc_db_id)
+            await bot.answer_callback_query(call.id, "✅ Fixed")
+            await safe_edit_text(cid, call.message.message_id,
+                                 "✅ Late marks updated." + _late_summary(rc_db_id),
+                                 reply_markup=_fix_markup(rc_db_id))
+            return
+        await bot.answer_callback_query(call.id)
+    except Exception as e:
+        logging.exception("late fix callback failed")
+        await reply_error(call.message, e)
 
 
 @bot.callback_query_handler(func=lambda call: call.data and (
@@ -476,9 +600,10 @@ async def ghost_callback_handler(call):
                 # Selection canvas opened but no one tapped → everyone IN attended.
                 _decrement_attended(cid, get_rollcall_in_users(rc_db_id), set())
                 await bot.answer_callback_query(call.id, "No no-shows — all marked as attended.")
-                await safe_edit_text(cid, call.message.message_id,
-                                     "✅ No no-shows — all marked as attended." + late_line)
                 await _post_late_tags(cid, rc_db_id, set())
+                await safe_edit_text(cid, call.message.message_id,
+                                     "✅ No no-shows — all marked as attended." + late_line,
+                                     reply_markup=_fix_markup(rc_db_id))
                 return
 
             candidates = _ghost_candidates(rc_db_id)
@@ -493,9 +618,10 @@ async def ghost_callback_handler(call):
 
             summary = "\n".join(lines)
             await bot.answer_callback_query(call.id, f"{len(selected)} ghost(s) recorded.")
-            await safe_edit_text(cid, call.message.message_id,
-                                 f"👻 Ghost session recorded!\n\n{summary}{late_line}")
             await _post_late_tags(cid, rc_db_id, selected)
+            await safe_edit_text(cid, call.message.message_id,
+                                 f"👻 Ghost session recorded!\n\n{summary}{late_line}",
+                                 reply_markup=_fix_markup(rc_db_id))
             return
 
         # ── reconf_in / reconf_out ───────────────────────────────────────────
@@ -574,6 +700,7 @@ async def ghost_callback_handler(call):
                     cid, proxy_owner_id, call.from_user.first_name, proxy_name,
                     pending.get('comment', ''), rc_number,
                     rollcall_id=pending.get('rc_db_id'),
+                    allow_member=True,      # confirming the admin's own /sif
                 )
             except (rollCallNotStarted, incorrectParameter):
                 await bot.answer_callback_query(call.id, "Rollcall not found")

@@ -196,6 +196,28 @@ def check_stats(chat_id: int, names: bool = False) -> list[str]:
     for key, e in on_board.items():
         if key not in in_review and e["total_sessions_voted"]:
             fails.append(f"{_who(e, names)}: on the leaderboard, missing from the review")
+
+    # A late arrival (services/late_arrivals) is someone who was IN on that
+    # game — never a no-show on it too.
+    for r in _rows(f"""SELECT la.rollcall_id, la.who_key, la.user_id, la.proxy_name FROM late_arrivals la
+                       WHERE la.chat_id = {ph}""", chat_id):
+        if r["user_id"] is not None:
+            was_in = _one(f"SELECT COUNT(*) FROM users WHERE rollcall_id = {ph} AND user_id = {ph} "
+                          f"AND status = 'in'", r["rollcall_id"], r["user_id"])
+            ghosted = _one(f"SELECT COUNT(*) FROM ghost_events WHERE rollcall_id = {ph} AND user_id = {ph}",
+                           r["rollcall_id"], r["user_id"])
+            who = _who({"user_id": r["user_id"]}, names)
+        else:
+            was_in = _one(f"SELECT COUNT(*) FROM proxy_users WHERE rollcall_id = {ph} "
+                          f"AND LOWER(name) = LOWER({ph}) AND status = 'in'",
+                          r["rollcall_id"], r["proxy_name"])
+            ghosted = _one(f"SELECT COUNT(*) FROM ghost_events WHERE rollcall_id = {ph} AND user_id IS NULL "
+                           f"AND LOWER(proxy_name) = LOWER({ph})", r["rollcall_id"], r["proxy_name"])
+            who = _who({"display_name": r["proxy_name"]}, names)
+        if not was_in:
+            fails.append(f"{who}: marked late for game {r['rollcall_id']} but wasn't IN")
+        elif ghosted:
+            fails.append(f"{who}: marked both late and a no-show for game {r['rollcall_id']}")
     return fails
 
 

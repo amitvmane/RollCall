@@ -130,6 +130,8 @@ async def set_in_for(
     comment: str | None = None,
     rc_number: int = 0,
     rollcall_id: int | None = None,
+    *,
+    allow_member: bool = False,
 ) -> dict:
     """
     Admin adds a proxy user to the IN list. Returns same shape as
@@ -144,14 +146,17 @@ async def set_in_for(
 
     async with manager.get_chat_write_lock(chat_id):
         return set_in_for_locked(chat_id, admin_user_id, admin_name, proxy_name,
-                                 comment, rc_number, rollcall_id)
+                                 comment, rc_number, rollcall_id, allow_member=allow_member)
 
 
 @_app_usage.counts_vote
 def set_in_for_locked(chat_id, admin_user_id, admin_name, proxy_name, comment=None,
-                      rc_number: int = 0, rollcall_id: int | None = None) -> dict:
+                      rc_number: int = 0, rollcall_id: int | None = None, *, allow_member: bool = False) -> dict:
     """set_in_for's body for a caller already holding the chat write lock."""
-    member = _member_for_handle(chat_id, (proxy_name or "").strip())
+    # Only an admin's /sif|/sof|/smf may stand in for a member: an anonymous
+    # guest vote on the group link (services/web) typing "@ravi" must never
+    # cast Ravi's vote — it becomes a guest called "ravi".
+    member = _member_for_handle(chat_id, (proxy_name or "").strip()) if allow_member else None
     if member is not None:
         from services import voting as _voting
         return _as_member(_voting.vote_in_locked, chat_id, admin_user_id, admin_name, member,
@@ -212,6 +217,8 @@ async def set_out_for(
     comment: str | None = None,
     rc_number: int = 0,
     rollcall_id: int | None = None,
+    *,
+    allow_member: bool = False,
 ) -> dict:
     """
     Admin moves a proxy to the OUT list (or adds them there fresh).
@@ -225,14 +232,17 @@ async def set_out_for(
 
     async with manager.get_chat_write_lock(chat_id):
         return set_out_for_locked(chat_id, admin_user_id, admin_name, proxy_name,
-                                  comment, rc_number, rollcall_id)
+                                  comment, rc_number, rollcall_id, allow_member=allow_member)
 
 
 @_app_usage.counts_vote
 def set_out_for_locked(chat_id, admin_user_id, admin_name, proxy_name, comment=None,
-                       rc_number: int = 0, rollcall_id: int | None = None) -> dict:
+                       rc_number: int = 0, rollcall_id: int | None = None, *, allow_member: bool = False) -> dict:
     """set_out_for's body for a caller already holding the chat write lock."""
-    member = _member_for_handle(chat_id, (proxy_name or "").strip())
+    # Only an admin's /sif|/sof|/smf may stand in for a member: an anonymous
+    # guest vote on the group link (services/web) typing "@ravi" must never
+    # cast Ravi's vote — it becomes a guest called "ravi".
+    member = _member_for_handle(chat_id, (proxy_name or "").strip()) if allow_member else None
     if member is not None:
         from services import voting as _voting
         return _as_member(_voting.vote_out_locked, chat_id, admin_user_id, admin_name, member,
@@ -294,20 +304,25 @@ async def set_maybe_for(
     comment: str | None = None,
     rc_number: int = 0,
     rollcall_id: int | None = None,
+    *,
+    allow_member: bool = False,
 ) -> dict:
     """Admin moves a proxy to MAYBE. Same promotion semantics as set_out_for."""
     proxy_name = (proxy_name or "").strip()
 
     async with manager.get_chat_write_lock(chat_id):
         return set_maybe_for_locked(chat_id, admin_user_id, admin_name, proxy_name,
-                                    comment, rc_number, rollcall_id)
+                                    comment, rc_number, rollcall_id, allow_member=allow_member)
 
 
 @_app_usage.counts_vote
 def set_maybe_for_locked(chat_id, admin_user_id, admin_name, proxy_name, comment=None,
-                         rc_number: int = 0, rollcall_id: int | None = None) -> dict:
+                         rc_number: int = 0, rollcall_id: int | None = None, *, allow_member: bool = False) -> dict:
     """set_maybe_for's body for a caller already holding the chat write lock."""
-    member = _member_for_handle(chat_id, (proxy_name or "").strip())
+    # Only an admin's /sif|/sof|/smf may stand in for a member: an anonymous
+    # guest vote on the group link (services/web) typing "@ravi" must never
+    # cast Ravi's vote — it becomes a guest called "ravi".
+    member = _member_for_handle(chat_id, (proxy_name or "").strip()) if allow_member else None
     if member is not None:
         from services import voting as _voting
         return _as_member(_voting.vote_maybe_locked, chat_id, admin_user_id, admin_name, member,

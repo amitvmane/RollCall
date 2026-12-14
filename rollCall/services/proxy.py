@@ -23,6 +23,7 @@ from exceptions import (
 )
 from models import User
 from rollcall_manager import manager
+import db
 from db import (
     log_admin_action,
 )
@@ -44,6 +45,11 @@ def _rc_db_id(rc) -> int | None:
 
 def _validate_proxy_name(name: str) -> str:
     name = (name or "").strip()
+    if name.startswith("@"):
+        # A guest's name is shown in group messages, where "@x" becomes a
+        # mention that pings x on every update. Known members never get
+        # here (_member_for_handle); anyone else is a guest called "x".
+        name = name.lstrip("@").strip()
     if not name:
         raise parameterMissing("Proxy name is required")
     if len(name) > _MAX_PROXY_NAME_LEN:
@@ -54,17 +60,59 @@ def _validate_proxy_name(name: str) -> str:
     return name
 
 
+def _member_for_handle(chat_id: int, name: str):
+    """'/sif @ravi' where @ravi is a current member of this group → that
+    member {user_id, first_name, username}, else None.
+
+    Such an entry is recorded as the MEMBER's own vote, under their name:
+    stored as the text "@ravi", every announcement and panel redraw printed
+    "@ravi" and Telegram turned it into a mention — a ping each time. As the
+    member, they also can't end up listed twice once they vote themselves.
+    An @name the bot doesn't know stays a guest, without the "@" (see
+    _validate_proxy_name)."""
+    if not name.startswith("@") or len(name) < 2:
+        return None
+    wanted = name[1:].strip().lower()
+    hits = [m for m in (db.get_active_members(chat_id) or [])
+            if (m.get("username") or "").strip().lstrip("@").lower() == wanted
+            and isinstance(m.get("user_id"), int) and not isinstance(m.get("user_id"), bool)
+            and m["user_id"] > 0]
+    if len(hits) != 1:
+        return None
+    m = hits[0]
+    return {"user_id": m["user_id"], "username": (m.get("username") or "").lstrip("@") or None,
+            "first_name": m.get("first_name") or (m.get("username") or "").lstrip("@")}
+
+
+def _as_member(vote_fn, chat_id, admin_user_id, admin_name, member, comment,
+               rc_number, rollcall_id, action_type: str) -> dict:
+    """Record an admin's /sif|/sof|/smf @member as that member's own vote.
+    The undecorated vote function: the caller is already counted once."""
+    fn = getattr(vote_fn, "__wrapped__", vote_fn)
+    result = fn(chat_id, member["user_id"], member["first_name"], member["username"],
+                comment, rc_number, rollcall_id)
+    log_admin_action(chat_id, admin_user_id, admin_name, action_type,
+                     target_name=member["first_name"],
+                     rollcall_id=(result.get("rollcall") or {}).get("rollcall_id"),
+                     details=f"as member {member['user_id']}")
+    result["display_name"] = result.get("user", {}).get("name") or member["first_name"]
+    result["as_member"] = member["user_id"]
+    return result
+
+
 def check_proxy_ghost_reconfirmation_needed(chat_id: int, proxy_name: str) -> dict:
     """
     Mirror of voting.check_ghost_reconfirmation_needed but for proxies.
     Returns:
       {"needed": bool, "ghost_count": int, "absent_limit": int, "proxy_name": str}
     """
-    proxy_name = _validate_proxy_name(proxy_name)
+    member = _member_for_handle(chat_id, (proxy_name or "").strip())
+    proxy_name = member["first_name"] if member else _validate_proxy_name(proxy_name)
     if not manager.get_ghost_tracking_enabled(chat_id):
         return {"needed": False, "ghost_count": 0, "absent_limit": 0, "proxy_name": proxy_name}
     from services.identity import combined_ghost_count
-    ghost_count = combined_ghost_count(chat_id, proxy_name=proxy_name)
+    ghost_count = (combined_ghost_count(chat_id, user_id=member["user_id"]) if member
+                   else combined_ghost_count(chat_id, proxy_name=proxy_name))
     absent_limit = manager.get_absent_limit(chat_id)
     return {
         "needed": ghost_count >= absent_limit and ghost_count > 0,
@@ -92,7 +140,7 @@ async def set_in_for(
       duplicateProxy (already in/waiting), repeatlyName (collides
       with a different proxy already on the lists).
     """
-    proxy_name = _validate_proxy_name(proxy_name)
+    proxy_name = (proxy_name or "").strip()
 
     async with manager.get_chat_write_lock(chat_id):
         return set_in_for_locked(chat_id, admin_user_id, admin_name, proxy_name,
@@ -103,6 +151,11 @@ async def set_in_for(
 def set_in_for_locked(chat_id, admin_user_id, admin_name, proxy_name, comment=None,
                       rc_number: int = 0, rollcall_id: int | None = None) -> dict:
     """set_in_for's body for a caller already holding the chat write lock."""
+    member = _member_for_handle(chat_id, (proxy_name or "").strip())
+    if member is not None:
+        from services import voting as _voting
+        return _as_member(_voting.vote_in_locked, chat_id, admin_user_id, admin_name, member,
+                          comment, rc_number, rollcall_id, "sif")
     proxy_name = _validate_proxy_name(proxy_name)
     rc_number, rc = resolve_rollcall_ref(chat_id, rc_number, rollcall_id)
 
@@ -168,7 +221,7 @@ async def set_out_for(
 
     Returns the same shape as `voting.vote_out`.
     """
-    proxy_name = _validate_proxy_name(proxy_name)
+    proxy_name = (proxy_name or "").strip()
 
     async with manager.get_chat_write_lock(chat_id):
         return set_out_for_locked(chat_id, admin_user_id, admin_name, proxy_name,
@@ -179,6 +232,11 @@ async def set_out_for(
 def set_out_for_locked(chat_id, admin_user_id, admin_name, proxy_name, comment=None,
                        rc_number: int = 0, rollcall_id: int | None = None) -> dict:
     """set_out_for's body for a caller already holding the chat write lock."""
+    member = _member_for_handle(chat_id, (proxy_name or "").strip())
+    if member is not None:
+        from services import voting as _voting
+        return _as_member(_voting.vote_out_locked, chat_id, admin_user_id, admin_name, member,
+                          comment, rc_number, rollcall_id, "sof")
     proxy_name = _validate_proxy_name(proxy_name)
     rc_number, rc = resolve_rollcall_ref(chat_id, rc_number, rollcall_id)
     user = User(proxy_name, None, proxy_name, rc.allNames)
@@ -238,7 +296,7 @@ async def set_maybe_for(
     rollcall_id: int | None = None,
 ) -> dict:
     """Admin moves a proxy to MAYBE. Same promotion semantics as set_out_for."""
-    proxy_name = _validate_proxy_name(proxy_name)
+    proxy_name = (proxy_name or "").strip()
 
     async with manager.get_chat_write_lock(chat_id):
         return set_maybe_for_locked(chat_id, admin_user_id, admin_name, proxy_name,
@@ -249,6 +307,11 @@ async def set_maybe_for(
 def set_maybe_for_locked(chat_id, admin_user_id, admin_name, proxy_name, comment=None,
                          rc_number: int = 0, rollcall_id: int | None = None) -> dict:
     """set_maybe_for's body for a caller already holding the chat write lock."""
+    member = _member_for_handle(chat_id, (proxy_name or "").strip())
+    if member is not None:
+        from services import voting as _voting
+        return _as_member(_voting.vote_maybe_locked, chat_id, admin_user_id, admin_name, member,
+                          comment, rc_number, rollcall_id, "smf")
     proxy_name = _validate_proxy_name(proxy_name)
     rc_number, rc = resolve_rollcall_ref(chat_id, rc_number, rollcall_id)
     user = User(proxy_name, None, proxy_name, rc.allNames)

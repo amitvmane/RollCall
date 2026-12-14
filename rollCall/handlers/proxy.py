@@ -34,6 +34,13 @@ def _proxy_line(name: str, label: str, result: dict) -> str:
     return f"{name} → {label} for '{result['rollcall']['title']}' (ID: {result['rc_number_1based']})"
 
 
+def _shown(proxy_name: str, result: dict) -> str:
+    """The name to announce: a member's name when '/sif @user' resolved to
+    them, else the guest name without a leading '@' — "@x" in a group
+    message is a mention, i.e. a ping on every announcement."""
+    return result.get("display_name") or proxy_name.lstrip("@") or proxy_name
+
+
 def _parse_proxy_args(text: str) -> tuple[int, str, str]:
     """Return (rc_number_0based, proxy_name, comment)."""
     parts = text.split()
@@ -97,14 +104,14 @@ async def set_in_for(message):
 
         if result["action"] == "waitlisted" and result.get("note_only"):
             if not manager.get_shh_mode(cid):
-                await bot.send_message(cid, _proxy_line(proxy_name, "WAITING", result))
+                await bot.send_message(cid, _proxy_line(_shown(proxy_name, result), "WAITING", result))
         elif result["action"] == "waitlisted":
             if not manager.get_shh_mode(cid):
                 from handlers.voting import _waitlisted_text
-                await bot.send_message(cid, _waitlisted_text(cid, proxy_name, result))
+                await bot.send_message(cid, _waitlisted_text(cid, _shown(proxy_name, result), result))
         elif result["action"] == "added":
             if not manager.get_shh_mode(cid):
-                await bot.send_message(cid, _proxy_line(proxy_name, "IN", result))
+                await bot.send_message(cid, _proxy_line(_shown(proxy_name, result), "IN", result))
 
         from handlers.lifecycle import show_panel_for_rollcall
         await show_panel_for_rollcall(cid, result["rc_number_1based"])
@@ -137,7 +144,7 @@ async def set_out_for(message):
         # handlers/voting.py. A proxy going OUT and freeing a slot used to
         # announce only whoever moved up.
         if not manager.get_shh_mode(cid):
-            await bot.send_message(cid, _proxy_line(proxy_name, "OUT", result))
+            await bot.send_message(cid, _proxy_line(_shown(proxy_name, result), "OUT", result))
 
         if result["promoted"]:
             await announce_one(cid, result["promoted"], rc_title, rc_number_1based,
@@ -174,7 +181,7 @@ async def set_maybe_for(message):
         # handlers/voting.py. A proxy going OUT and freeing a slot used to
         # announce only whoever moved up.
         if not manager.get_shh_mode(cid):
-            await bot.send_message(cid, _proxy_line(proxy_name, "MAYBE", result))
+            await bot.send_message(cid, _proxy_line(_shown(proxy_name, result), "MAYBE", result))
 
         if result["promoted"]:
             await announce_one(cid, result["promoted"], rc_title, rc_number_1based,

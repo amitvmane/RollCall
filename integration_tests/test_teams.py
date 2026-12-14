@@ -939,7 +939,14 @@ class TestPublishedVersionsSurfaces(_Base):
         self.assertNotIn("🕘 Versions (1)", tg._buttons(self), "nothing saved yet")
         await tg._tap(self, f"tm:pub:{rc.id}", USERS[0])
         published = {p["key"]: t["no"] for t in _svc().view(self._rc())["teams"] for p in t["players"]}
-        await tg._tap(self, f"tm:shuf:{rc.id}", USERS[1])
+
+        def split():
+            return sorted(sorted(p["key"] for p in t["players"]) for t in _svc().view(self._rc())["teams"])
+        before = split()
+        for _ in range(20):      # a reshuffle can land on the published split (1 in 20)
+            await tg._tap(self, f"tm:shuf:{rc.id}", USERS[1])
+            if split() != before:
+                break
         self.assertEqual(tg._buttons(self)["🕘 Versions (1)"], f"tm:vers:{rc.id}")
         await tg._tap(self, f"tm:vers:{rc.id}", USERS[1])
         self.assertIn("v1 · User1", tg._edited_text(self))

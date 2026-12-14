@@ -177,6 +177,9 @@ Every stat is counted from game rows, never from the `user_stats` /
 `proxy_stats` counters (they began mid-2026; reading one showed "Played 53,
 Voted in 43" in prod). `tests/test_no_counter_reads.py` fails on a new read;
 the only one shown is waitlist promotions (`db.get_waitlist_promotions`).
+A person with several names (a member plus merged guest names) counts each
+game once (`db.get_person_game_breakdown`) — two of their names on one game
+is still one game; list slots ("Total IN slots") still count rows.
 
 Fresh test data can't show this kind of bug — a counter and history always
 agree on it. So the rules that must hold for ANY group live in

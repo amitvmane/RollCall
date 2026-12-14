@@ -775,34 +775,37 @@ def identity_stats(chat_id: int, *, user_id: Optional[int] = None,
     members.extend(("proxy", alias) for alias in group["aliases"])  # already sorted
 
     total_rollcalls = db.get_chat_ended_rollcall_count(chat_id)
-    sessions_attended = 0
-    total_in = total_out = total_maybe = total_waiting = 0
-    total_sessions_voted = 0
+    total_waiting = 0
     ghost_count = 0
 
-    total_waitlist = 0
     for kind, ident in members:
-        # Every count from game history, one rule for members and guest
-        # names alike (db.get_user_game_breakdown / get_proxy_stats): the
-        # final answer in each completed game. The user_stats counters only
-        # began in 2026 and counted taps, so they showed e.g. "Played 53,
-        # Voted in 43". Only waitlist promotions stay a counter — nothing in
-        # a game's history records them.
         if kind == "user":
-            games = db.get_user_game_breakdown(chat_id, ident)
             total_waiting += db.get_waitlist_promotions(chat_id, ident)
-            ghost = db.get_ghost_count(chat_id, ident)
+            ghost_count += db.get_ghost_count(chat_id, ident)
         else:
-            games = db.get_proxy_stats(chat_id, ident)
-            ghost = db.get_ghost_count_by_proxy_name(chat_id, ident)
+            ghost_count += db.get_ghost_count_by_proxy_name(chat_id, ident)
 
-        sessions_attended += games["attended"]
-        total_in += games["total_in"]
-        total_out += games["total_out"]
-        total_maybe += games["total_maybe"]
-        total_waitlist += games.get("total_waitlist", 0)
-        total_sessions_voted += games["total_rollcalls"]
-        ghost_count += ghost
+    # Every count from game history, one rule for members and guest names
+    # alike: the final answer in each completed game. The user_stats counters
+    # only began in 2026 and counted taps, so they showed e.g. "Played 53,
+    # Voted in 43". Only waitlist promotions stay a counter — nothing in a
+    # game's history records them. Several names (a member plus merged guest
+    # names) count each game ONCE: an admin's guest add and their own vote on
+    # the same game is one game (db.get_person_game_breakdown).
+    if len(members) > 1:
+        games = db.get_person_game_breakdown(
+            chat_id,
+            [ident for kind, ident in members if kind == "user"],
+            [ident for kind, ident in members if kind == "proxy"],
+        )
+    elif members[0][0] == "user":
+        games = db.get_user_game_breakdown(chat_id, members[0][1])
+    else:
+        games = db.get_proxy_stats(chat_id, members[0][1])
+    sessions_attended = games["attended"]
+    total_in, total_out = games["total_in"], games["total_out"]
+    total_maybe, total_waitlist = games["total_maybe"], games.get("total_waitlist", 0)
+    total_sessions_voted = games["total_rollcalls"]
 
     streaks = db.get_streaks_for(
         chat_id,

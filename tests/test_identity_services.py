@@ -813,27 +813,27 @@ class TestIdentityStats(unittest.TestCase):
         self.assertEqual(s["current_streak"], 2)
         self.assertEqual(s["ghost_count"], 1)
 
-    def test_merged_group_sums_counters_across_real_and_proxy(self):
+    def test_merged_group_counts_each_game_once_across_real_and_proxy(self):
+        """Games come from one person-wide count over every name (a game with
+        two of their names on it is one game); ghosts still add up per name."""
         with patch("services.identity.db.get_links_by_canonical",
                    return_value=[{"alias_proxy_name": "Rex"}]), \
              patch("services.identity.db.get_chat_ended_rollcall_count", return_value=10), \
-             patch("services.identity.db.get_user_game_breakdown",
-                   return_value={"total_rollcalls": 6, "attended": 5, "total_in": 5, "total_out": 1,
-                                 "total_maybe": 0, "total_waitlist": 0}), \
+             patch("services.identity.db.get_person_game_breakdown",
+                   return_value={"total_rollcalls": 7, "attended": 6, "total_in": 6, "total_out": 1,
+                                 "total_maybe": 0, "total_waitlist": 0}) as person, \
              patch("services.identity.db.get_waitlist_promotions", return_value=0), \
              patch("services.identity.db.get_ghost_count", return_value=1), \
-             patch("services.identity.db.get_proxy_stats",
-                   return_value={"total_in": 2, "total_out": 0, "total_maybe": 0, "total_rollcalls": 2,
-                                 "attended": 2, "total_waitlist": 0}), \
              patch("services.identity.db.get_ghost_count_by_proxy_name", return_value=3), \
              patch("services.identity.db.get_streaks_for",
                    return_value={"best_streak": 5, "current_streak": 1}), \
              patch("services.identity.manager") as mock_mgr:
             mock_mgr.get_absent_limit.return_value = 1
             s = identity.identity_stats(1, user_id=999)
-        self.assertEqual(s["sessions_attended"], 7)  # 5 + 2
-        self.assertEqual(s["total_in_votes"], 7)      # 5 + 2
-        self.assertEqual(s["total_sessions_voted"], 8)  # 6 + 2, from history
+        person.assert_called_once_with(1, [999], ["Rex"])
+        self.assertEqual(s["sessions_attended"], 6)
+        self.assertEqual(s["total_in_votes"], 6)
+        self.assertEqual(s["total_sessions_voted"], 7)
         self.assertEqual(s["ghost_count"], 4)          # 1 + 3
         self.assertEqual(s["best_streak"], 5)
 

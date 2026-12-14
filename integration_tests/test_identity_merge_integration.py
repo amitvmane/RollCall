@@ -132,14 +132,10 @@ def test_leaderboard_combines_proxy_into_real_user():
     db.increment_user_stat(chat, 555, "total_in")
     db.increment_user_stat(chat, 555, "total_rollcalls")
 
-    conn = db.get_connection()
-    cur = conn.cursor()
-    cur.execute(
-        "INSERT INTO proxy_users (rollcall_id, name, status) VALUES (?, ?, ?)",
-        (rid, "P5", "in"),
-    )
-    conn.commit()
-    cur.close()
+    # The guest name played a different game: two of one person's names on
+    # the SAME game count once (test_stats_history_counts).
+    rid2 = _mk_rollcall(chat, "Game 2")
+    _proxy(chat, rid2, "P5")
 
     before = db.get_leaderboard_by_attendance(chat)
     assert len(before) == 2
@@ -346,14 +342,10 @@ def test_multi_alias_merge_folds_identically_across_all_three_aggregators():
     db.increment_user_stat(chat, 777, "total_rollcalls")
     db.increment_ghost_count(chat, 777, "Real7")
 
-    conn = db.get_connection()
-    cur = conn.cursor()
     for alias in ("Alias1", "Alias2", "Alias3"):
-        cur.execute("INSERT INTO proxy_users (rollcall_id, name, status) VALUES (?, ?, ?)",
-                    (rid, alias, "in"))
+        # Each alias on a game of its own — one game is counted once per person.
+        _proxy(chat, _mk_rollcall(chat, f"Game {alias}"), alias)
         db.increment_ghost_count(chat, -1, alias, proxy_name=alias)
-    conn.commit()
-    cur.close()
     for alias in ("Alias1", "Alias2", "Alias3"):
         db.add_dues_entry(chat, None, None, alias, "game_share", 10, None, 1, "Admin")
 

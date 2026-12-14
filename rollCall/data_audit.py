@@ -107,8 +107,11 @@ def check_stats(chat_id: int, names: bool = False) -> list[str]:
     n_players = gs["real_participants"] + gs["proxy_participants"]
     if n_players != len(players):
         fails.append(f"Players {n_players} ≠ {len(players)} people on the board who played")
-    if gs["total_attendance_slots"] != sum(e["sessions_attended"] for e in board):
-        fails.append(f"turn-outs {gs['total_attendance_slots']} ≠ sum of played "
+    # Turn-outs count IN rows on game lists; Played counts each person's
+    # games once. They differ only when one person was listed twice in a game
+    # (a guest add and their own vote, merged later), so played ≤ turn-outs.
+    if sum(e["sessions_attended"] for e in board) > gs["total_attendance_slots"]:
+        fails.append(f"turn-outs {gs['total_attendance_slots']} < sum of played "
                      f"{sum(e['sessions_attended'] for e in board)}")
 
     completed = f"r.is_active = {f} AND COALESCE(r.is_cancelled, {f}) = {f}"
@@ -133,23 +136,29 @@ def check_stats(chat_id: int, names: bool = False) -> list[str]:
         if e["kind"] != "real":
             continue
         uid = e["user_id"]
-        # An independent recount, straight from the game rows.
-        own = _one(f"""SELECT COUNT(*) FROM users u JOIN rollcalls r ON r.id = u.rollcall_id
+        # An independent recount, straight from the game rows: distinct games
+        # they played under their own id or any guest name merged into them.
+        aliases = [a["alias_proxy_name"] for a in _rows(
+            f"""SELECT alias_proxy_name FROM identity_links
+                WHERE chat_id = {ph} AND canonical_user_id = {ph} AND status = 'linked'
+                  AND alias_proxy_name IS NOT NULL""", chat_id, uid)]
+        alias_sql = ""
+        if aliases:
+            alias_sql = f"""
+                UNION
+                SELECT r.id FROM proxy_users p JOIN rollcalls r ON r.id = p.rollcall_id
+                WHERE r.chat_id = {ph} AND {completed} AND p.status = 'in'
+                  AND LOWER(p.name) IN ({",".join([f"LOWER({ph})"] * len(aliases))})
+                  AND NOT EXISTS (SELECT 1 FROM ghost_events g WHERE g.rollcall_id = r.id
+                                  AND g.user_id IS NULL AND LOWER(g.proxy_name) = LOWER(p.name))"""
+        own = _one(f"""SELECT COUNT(*) FROM (
+                       SELECT r.id FROM users u JOIN rollcalls r ON r.id = u.rollcall_id
                        WHERE r.chat_id = {ph} AND u.user_id = {ph} AND {completed}
                          AND u.status = 'in'
                          AND NOT EXISTS (SELECT 1 FROM ghost_events g
-                                         WHERE g.rollcall_id = r.id AND g.user_id = u.user_id)""",
-                   chat_id, uid)
-        for a in _rows(f"""SELECT alias_proxy_name FROM identity_links
-                           WHERE chat_id = {ph} AND canonical_user_id = {ph} AND status = 'linked'
-                             AND alias_proxy_name IS NOT NULL""", chat_id, uid):
-            own += _one(f"""SELECT COUNT(*) FROM proxy_users p JOIN rollcalls r ON r.id = p.rollcall_id
-                            WHERE r.chat_id = {ph} AND LOWER(p.name) = LOWER({ph}) AND {completed}
-                              AND p.status = 'in'
-                              AND NOT EXISTS (SELECT 1 FROM ghost_events g WHERE g.rollcall_id = r.id
-                                              AND g.user_id IS NULL
-                                              AND LOWER(g.proxy_name) = LOWER(p.name))""",
-                        chat_id, a["alias_proxy_name"])
+                                         WHERE g.rollcall_id = r.id AND g.user_id = u.user_id)
+                       {alias_sql}) played_games""",
+                   chat_id, uid, *([chat_id, *aliases] if aliases else []))
         if own != played:
             fails.append(f"{w}: played {played} ≠ independent recount {own}")
         if played:

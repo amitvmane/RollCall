@@ -32,7 +32,6 @@ Legend: **you** = needs the owner (server, accounts, decisions) · **code** = ca
 | Ground suggestions / booking monitoring (admin-driven grounds list first). | Parked 2026-11-17 |
 | Late drops: a penalty ("teeth"). Late drops are recorded and shown since 738dfed, deliberately with no charge. | Watch the data first |
 | Embeddable voting widget and SDK for other sites. | After #7 |
-| Stats: a member and a guest name later merged into them who were BOTH on one game count it twice (Played, Voted in). No guard on the merge; rare (needs a double add). Fix = count distinct games per person across their names, or refuse/warn on such a merge. | Found 2026-12-13 review — decide in 2027 planning |
 
 ## Dropped — don't resurrect
 
@@ -41,6 +40,7 @@ Legend: **you** = needs the owner (server, accounts, decisions) · **code** = ca
 
 ## Recently done
 
+- 2026-12-14 — A game with two of one person's names on it (a guest add and their own vote, merged later; or two merged guest names) counts once: /stats, the leaderboard, the portal and the web person view summed each name's games ("Played 4, Voted in 5" over 3 games). One rule, `db.get_person_game_breakdown` (per game: played if any row played, answer = strongest row); the nightly audit's independent recount counts distinct games, and turn-outs (list rows) may now exceed the sum of Played. Old dead helpers `_proxy_voted_count` / `_proxy_attendance_count` removed. Test fails on the old code.
 - 2026-12-13 — Deep review of everything not yet deployed (562d2b5..1998a0e: note-keeping votes, stats from history, data audit + deploy-diff, team versions). No correctness defects; verified: every end path deletes saved team versions, restore runs under the chat lock and redraws sheets outside it, team/version text is plain (no Markdown) and escaped on the web, the nightly audit and deploy-diff run in the bot image with a dummy token and on temp copies. Hardening: `.dockerignore` keeps `make deploy-diff`'s per-member dumps, `ux-walk/`, SQLite -wal/-shm files, test caches and `.claude/` out of the image (`tests/test_dockerignore.py`). One rare stats edge parked above (member + merged guest on one game).
 - 2026-12-12 — Team versions and log: every Publish is saved (`rollcall_team_versions`, newest 5 per rollcall, deleted at end, admin can clear); anyone who may edit restores one while unlocked (Telegram 🕘 Versions, web Teams card); a republish posts what changed since the last version; every team change is in `admin_actions` ('teams') with who did it, shown in Recent activity. Lineup posts lost their 'Made with RollCall · host' credit (3716959).
 

@@ -106,6 +106,35 @@ class TestStatsFromHistory(IntegrationBase):
         # The CSV export still lists everyone who voted.
         self.assertIn(B["first_name"], stats_svc.export_stats_csv(CHAT_ID))
 
+    async def test_a_game_with_two_of_your_names_counts_once(self):
+        """An admin added "Ghosty" as a guest and A also voted IN on the same
+        game; Ghosty is later merged into A. That is one game for A, not two
+        — every screen summed each name's games (Played 3 of 2 games)."""
+        await self.start_rc("Both names")
+        await self.set_in_for(self.msg("/sif Ghosty", ADMIN_USER))
+        await self.vote_in(A)
+        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.start_rc("Guest only")
+        await self.set_in_for(self.msg("/sif Ghosty", ADMIN_USER))
+        await self.vote_out(A)
+        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self._game(ins=[A])
+        identity_svc.link_identities(CHAT_ID, "Ghosty", canonical_user_id=A["id"],
+                                     admin_user_id=ADMIN_USER["id"], admin_name="Admin")
+        p = stats_svc.personal_stats(CHAT_ID, A["id"])
+        self.assertEqual((p["sessions_attended"], p["total_sessions_voted"]), (3, 3))
+        # Game 2: A said OUT but played as Ghosty — the answer is IN.
+        self.assertEqual((p["total_in_votes"], p["total_out_votes"]), (3, 0))
+        board = {e["user_id"]: e for e in stats_svc.leaderboard(CHAT_ID)["entries"]}
+        self.assertEqual((board[A["id"]]["sessions_attended"], board[A["id"]]["total_sessions_voted"]),
+                         (3, 3))
+        row = {r["chat_id"]: r for r in db.get_user_voted_chats(A["id"])}[CHAT_ID]
+        self.assertEqual((int(row["sessions_attended"]), int(row["total_voted"])), (3, 3))
+        # List slots still count rows: Ghosty and A both held one in game 1.
+        self.assertEqual(stats_svc.group_stats(CHAT_ID)["total_attendance_slots"], 4)
+        import data_audit
+        self.assertEqual(data_audit.run_chat(CHAT_ID, only=("stats",)), {"stats": []})
+
     async def test_ending_on_the_waitlist_is_an_answer_too(self):
         await self.start_rc("Full")
         await self.wait_limit(self.msg("/set_limit 1", ADMIN_USER))

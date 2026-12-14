@@ -399,6 +399,6 @@
         "Version": 11.3,
         "Description": "11.3 — Enhanced stats, any currency 🎉\n\n📊 Enhanced stats for D/W/M cards, plus your year in review on 1 Jan.\n⏰ Late arrivals: after a game admins mark who came late, and the group gets a \"you're late\" GIF tagging them.\n💱 /currency: dues in $, €, £ and more, with cents (₹ stays the default).\n🧾 Money commands accept ₹, Rs and commas (e.g. ₹1,200).\n\nFixes:\n🔕 /sif @username no longer pings that person on every update.\n🎖 Games ended from the web or the API announce milestones too.\n🏆 The monthly card counts each game once per person.\n\nDetails: github.com/amitvmane/RollCall/commits/main\n\nType /help for all commands · /weblink for the group web page",
         "DeployedOnProd": "Y",
-        "DeployedDatetime": "14-12-2026 IST (set the time at deploy)"
+        "DeployedDatetime": "14-12-2026 16:40 IST"
     }
 ]

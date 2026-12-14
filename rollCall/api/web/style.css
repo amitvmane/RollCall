@@ -1110,3 +1110,8 @@ body.tg-mode .brand-group-sel{background:rgba(127,127,127,.16);color:var(--text)
 .review-btns{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
 .review-text{white-space:pre-wrap;font-size:.85rem;line-height:1.45;padding:10px 12px;margin-top:6px;
   border-radius:10px;background:var(--card-bg2,rgba(127,127,127,.08));overflow-wrap:anywhere}
+
+/* ⏰ "came late" beside a player in the no-show review */
+.gr-late{margin-left:auto;border:1px solid var(--border,rgba(127,127,127,.3));background:transparent;
+  border-radius:999px;padding:2px 10px;font-size:.8rem;cursor:pointer;color:inherit}
+.gr-late.on{background:rgba(245,158,11,.18);border-color:rgba(245,158,11,.6)}

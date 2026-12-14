@@ -689,6 +689,16 @@
         </div>
         <div class="adm-row">
           <div>
+            <div class="adm-row-t">⏰ Late tags</div>
+            <div class="adm-row-s">After the post-game review, tag the late players and no-shows with a fun emoji</div>
+          </div>
+          <label class="admin-toggle">
+            <input type="checkbox" id="late-tags-toggle" data-on-change="toggleLateTags" data-args='[{"$": "checked"}]'/>
+            <span class="admin-toggle-slider"></span>
+          </label>
+        </div>
+        <div class="adm-row">
+          <div>
             <div class="adm-row-t">🔕 Skip people who ignore buzzes</div>
             <div class="adm-row-s">After this many unanswered buzzes in a row, /buzz, auto-buzz and reminders leave them out. Any vote brings them back.</div>
             <div id="buzz-muted-list" class="adm-row-s"></div>

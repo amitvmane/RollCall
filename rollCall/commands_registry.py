@@ -694,6 +694,20 @@ COMMANDS = [
         "details": "Ghost tracking flags IN-list users who didn't show. After enough misses, the bot asks them to reconfirm next time they vote IN.",
     },
     {
+        "name": "late_tags", "aliases": [], "scope": "admin", "category": "Ghost Tracking",
+        "args": "[on|off]", "sample": "/late_tags on",
+        "summary": "Tag late players and no-shows after the review",
+        "details": (
+            "After a game, admins mark who came late (⏰) and who didn't show (👻) in the "
+            "post-game review — everyone else counts as on time. With late tags on, pressing "
+            "Done posts one playful message tagging the late players and the no-shows (a guest "
+            "tags whoever added them). Off by default; the marks are recorded either way and "
+            "show in /stats. In dues groups the penalty panel's late tiers mark lateness.\n\n"
+            "/late_tags — show the setting · /late_tags on · /late_tags off"
+        ),
+        "menu": False,
+    },
+    {
         "name": "set_absent_limit", "aliases": [], "scope": "admin", "category": "Ghost Tracking",
         "args": "N", "sample": "/set_absent_limit 2",
         "summary": "Missed sessions before reconfirmation",

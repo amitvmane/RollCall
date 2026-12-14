@@ -371,6 +371,19 @@ async def penalty_panel_callback(call):
                             )
                             errors.append(f"{m['member_name']}: {_GENERIC_ERROR_MSG}")
 
+                # A late tier (time-based, money) is also the late-arrival
+                # record stats read (services/late_arrivals) — one mark.
+                if not is_ditch and tier.get("late_minutes_threshold") is not None:
+                    from services import late_arrivals as late_svc
+                    for i in applied_idx:
+                        ident = session.members[i]["_identity"]
+                        if ident is None:
+                            continue
+                        late_svc.set_late(
+                            cid, rc, user_id=ident if isinstance(ident, int) else None,
+                            proxy_name=None if isinstance(ident, int) else ident,
+                            late=True, marked_by=actor.id)
+
                 # Ghost tracking side-effects for ditch tier
                 if is_ditch and session.ghost_eligible:
                     ghost_identities = {
@@ -426,8 +439,13 @@ async def penalty_panel_callback(call):
                     mark_rollcall_absent_done(rc)
 
             title = session.title
+            ghosts = set(session.ghost_marked)
             _sessions.pop((cid, mid), None)
             await bot.answer_callback_query(call.id)
+            # The opt-in late/no-show tag post — after Done, as in the
+            # no-dues review (handlers/ghost._post_late_tags).
+            from handlers.ghost import _post_late_tags
+            await _post_late_tags(cid, rc, ghosts)
             # Penalty/ghost marking is done — hand off to the financial
             # confirm/subsidy card in the same message (/settle_dues flow).
             from handlers.dues import show_settle_confirm

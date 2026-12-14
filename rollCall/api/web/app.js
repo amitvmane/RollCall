@@ -2315,6 +2315,7 @@ function renderStats(d){
         <span class="sp-pill sp-maybe">🤔 ${n(me.total_maybe_votes)} MAYBE</span>
         ${me.ghost_count?`<span class="sp-pill sp-ghost">👻 ${me.ghost_count} ghost</span>`:""}
         ${me.late_drops?`<span class="sp-pill sp-ghost" title="IN → OUT/MAYBE within ${n(d.late_drop_hours)}h of game time">⏰ ${n(me.late_drops)} late drop${me.late_drops===1?"":"s"}</span>`:""}
+        ${me.late_arrivals?`<span class="sp-pill sp-ghost" title="Came after the start — marked after the game">🐢 ${n(me.late_arrivals)} late</span>`:""}
       </div>
       ${(me.recent_sessions||[]).length>=3?`
       <div class="sp-spark-label">Last ${me.recent_sessions.length} sessions</div>
@@ -3618,6 +3619,8 @@ function _syncShhToggle(){
   if(hrs)hrs.value=groupData.vote_digest_hours||6;
   const wx=document.getElementById("weather-toggle");
   if(wx)wx.checked=!!groupData.weather_alerts;
+  const lt=document.getElementById("late-tags-toggle");
+  if(lt)lt.checked=!!groupData.late_tagging;
   const act=document.getElementById("activity-select");
   if(act)act.value=groupData.activity||(groupData.teams_enabled?(groupData.sport||"game"):"event");
   const bm=document.getElementById("buzz-mute-select");
@@ -4242,6 +4245,14 @@ window.toggleWeatherAlerts=async function(enabled){
     if(tog)tog.checked=!enabled;
   });
   if(ok)toast(enabled?"🌦 Weather alerts ON":"🌦 Weather alerts OFF",2000);
+};
+
+window.toggleLateTags=async function(enabled){
+  const ok=await _patchGroupSetting({late_tagging:enabled},()=>{
+    const tog=document.getElementById("late-tags-toggle");
+    if(tog)tog.checked=!enabled;
+  });
+  if(ok){if(groupData)groupData.late_tagging=enabled;toast(enabled?"⏰ Late tags ON":"⏰ Late tags OFF",2000);}
 };
 
 window.setActivity=async function(value){
@@ -6522,7 +6533,7 @@ if(URL_TOKEN&&(URL_MODE==="join"||URL_MODE==="group")){
 // The prompt only ever existed in Telegram. Answering it is what FORGIVES
 // everyone who turned up, so an admin who lives on this page had no way to
 // clear absences and the reconfirm prompt slowly followed people around.
-let _ghostSessions=null,_ghostSel={},_ghostShowOut={};
+let _ghostSessions=null,_ghostSel={},_ghostShowOut={},_lateSel={};
 
 async function loadGhostReview(){
   const body=document.getElementById("ghost-review-body");
@@ -6534,7 +6545,7 @@ async function loadGhostReview(){
     if(!res.ok)throw new Error((await res.json().catch(()=>({}))).detail||"Failed to load");
     const d=await res.json();
     _ghostSessions=d;
-    _ghostSel={};_ghostShowOut={};
+    _ghostSel={};_ghostShowOut={};_lateSel={};
     renderGhostReview();
   }catch(e){
     body.innerHTML=`<div class="sched-empty">${esc(e.message||"Could not load")}</div>`;
@@ -6560,7 +6571,8 @@ function renderGhostReview(){
   }
 
   body.innerHTML=`<div class="adm-row-s" style="margin-bottom:12px">
-    Tick anyone who didn't turn up. Everyone you leave unticked gets one past
+    Tick anyone who didn't turn up, or tap ⏰ for anyone who came late — everyone
+    else counts as on time. Everyone you leave unticked gets one past
     absence forgiven — that's what answering this actually does, so it's worth
     doing even when nobody ghosted.${autoforgive_days?` Unreviewed games are treated as "everyone attended" after ${autoforgive_days} days.`:""}
   </div>`+sessions.map(s=>_ghostSessionHtml(s)).join("");
@@ -6568,6 +6580,7 @@ function renderGhostReview(){
 
 function _ghostSessionHtml(s){
   const sel=_ghostSel[s.rollcall_id]||(_ghostSel[s.rollcall_id]=new Set());
+  const late=_lateSel[s.rollcall_id]||(_lateSel[s.rollcall_id]=new Set());
   const showOut=!!_ghostShowOut[s.rollcall_id];
   const stayed=s.candidates.filter(c=>!c.was_out);
   const dropped=s.candidates.filter(c=>c.was_out);
@@ -6581,7 +6594,9 @@ function _ghostSessionHtml(s){
       <input type="checkbox" ${on?"checked":""}
              data-on-change="toggleGhostPick" data-args="${rcArgs(s.rollcall_id,k)}"/>
       <span class="gr-name">${esc(c.name)}</span>
-      ${c.was_out?'<span class="gr-tag">was OUT</span>':""}
+      ${c.was_out?'<span class="gr-tag">was OUT</span>'
+        :`<button type="button" class="gr-late${late.has(k)?" on":""}" title="Came late"
+                  data-on-click="toggleLatePick" data-args="${rcArgs(s.rollcall_id,k)}">⏰${late.has(k)?" late":""}</button>`}
     </label>`;
   };
 
@@ -6604,7 +6619,7 @@ function _ghostSessionHtml(s){
     ${dropHtml}
     <div class="gr-actions">
       <button class="btn btn-primary" style="flex:1" data-on-click="submitGhostReview" data-args="${rcArgs(s.rollcall_id)}">
-        ${sel.size?`Record ${sel.size} no-show${sel.size>1?"s":""}`:"Everyone showed up"}
+        ${sel.size||late.size?[sel.size?`${sel.size} no-show${sel.size>1?"s":""}`:"",late.size?`${late.size} late`:""].filter(Boolean).join(" · ")+" — save":"Everyone on time"}
       </button>
     </div>
   </div>`;
@@ -6612,7 +6627,15 @@ function _ghostSessionHtml(s){
 
 window.toggleGhostPick=function(rcId,key){
   const sel=_ghostSel[rcId]||(_ghostSel[rcId]=new Set());
-  if(sel.has(key))sel.delete(key);else sel.add(key);
+  if(sel.has(key))sel.delete(key);else{sel.add(key);(_lateSel[rcId]||new Set()).delete(key);}
+  renderGhostReview();
+};
+
+// ⏰ beside a player: came late (services/late_arrivals). Late and a no-show
+// exclude each other, as in the Telegram review.
+window.toggleLatePick=function(rcId,key){
+  const late=_lateSel[rcId]||(_lateSel[rcId]=new Set());
+  if(late.has(key))late.delete(key);else{late.add(key);(_ghostSel[rcId]||new Set()).delete(key);}
   renderGhostReview();
 };
 
@@ -6626,6 +6649,9 @@ window.submitGhostReview=async function(rcId){
   const sel=[..._ghostSel[rcId]||[]];
   const names=sel.filter(k=>k.startsWith("p:")).map(k=>k.slice(2));
   const ids=sel.filter(k=>k.startsWith("u:")).map(k=>parseInt(k.slice(2),10)).filter(n=>!isNaN(n));
+  const late=[..._lateSel[rcId]||[]];
+  const lateNames=late.filter(k=>k.startsWith("p:")).map(k=>k.slice(2));
+  const lateIds=late.filter(k=>k.startsWith("u:")).map(k=>parseInt(k.slice(2),10)).filter(n=>!isNaN(n));
   const msg=sel.length
     ? `Record ${sel.length} no-show${sel.length>1?"s":""}? Everyone else gets one past absence forgiven.`
     : "Mark everyone as having turned up? Each of them gets one past absence forgiven.";
@@ -6634,13 +6660,14 @@ window.submitGhostReview=async function(rcId){
     const res=await fetch(`/api/v1/web/group/${URL_TOKEN}/ghost/review`,{
       method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({id_token:_idToken,rollcall_id:rcId,
-                           ghost_user_ids:ids,ghost_proxy_names:names}),
+                           ghost_user_ids:ids,ghost_proxy_names:names,
+                           late_user_ids:lateIds,late_proxy_names:lateNames}),
       signal:AbortSignal.timeout(10000),
     });
     if(!res.ok){const d=await res.json().catch(()=>({}));throw new Error(d.detail||"Failed");}
     const d=await res.json();
-    toast(d.ghosts?`👻 ${d.ghosts} recorded · ${d.forgiven} forgiven`
-                  :`✅ All present · ${d.forgiven} forgiven`,3500);
+    toast((d.ghosts?`👻 ${d.ghosts} recorded · ${d.forgiven} forgiven`
+                   :`✅ All present · ${d.forgiven} forgiven`)+(d.late?` · ⏰ ${d.late} late`:""),3500);
     await loadGhostReview();
   }catch(e){toast(e.message||"Could not save the review",4000);}
 };

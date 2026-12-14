@@ -22,6 +22,7 @@ class PersonalStatsResponse(BaseModel):
     current_streak: int = 0
     ghost_count: int = 0
     late_drops: int = 0
+    late_arrivals: int = 0
 
 
 class TopAttendee(BaseModel):

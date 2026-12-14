@@ -777,6 +777,17 @@ def _ghost_row(rc_db_id: int, u: dict, selected_ids: set, suffix: str = "") -> I
     )
 
 
+def _late_button(rc_db_id: int, u: dict, late: set) -> InlineKeyboardButton:
+    """The ⏰ toggle beside a player in the post-game review."""
+    from services.late_arrivals import who_key
+    proxy_name = u.get('proxy_name')
+    marked = who_key(u.get('user_id'), proxy_name) in late
+    label = "⏰ late ✓" if marked else "⏰"
+    if proxy_name is not None:
+        return InlineKeyboardButton(label, callback_data=f"ghost_latep_{rc_db_id}_{callback_key(proxy_name)}")
+    return InlineKeyboardButton(label, callback_data=f"ghost_late_{rc_db_id}_{u['user_id']}")
+
+
 def _build_ghost_select_keyboard(rc_db_id: int, in_users: list, selected_ids: set,
                                  out_users: list = None, show_out: bool = False) -> InlineKeyboardMarkup:
     """Build the ghost selection keyboard. Handles both real users and proxy users.
@@ -789,8 +800,13 @@ def _build_ghost_select_keyboard(rc_db_id: int, in_users: list, selected_ids: se
     callbacks, so a selected OUT member survives a keyboard rebuild.
     """
     markup = InlineKeyboardMarkup(row_width=2)
+    # Each IN player: the name button marks a no-show (👻, as always) and
+    # the ⏰ beside it marks them late (services/late_arrivals). On time is
+    # the default; the two marks exclude each other.
+    from services.late_arrivals import late_keys
+    late = late_keys(rc_db_id)
     for u in in_users:
-        markup.add(_ghost_row(rc_db_id, u, selected_ids))
+        markup.row(_ghost_row(rc_db_id, u, selected_ids), _late_button(rc_db_id, u, late))
 
     out_users = out_users or []
     if out_users:

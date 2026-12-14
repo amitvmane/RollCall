@@ -234,6 +234,7 @@ def _fmt_personal_stats(data: dict, first_name: str) -> str:
         f"🗳 Voted in: {voted} of {total_rcs} games ({_pct_str(data['voting_rate'])})",
         f"👻 Absences on record: {ghost_count} (limit {absent_limit}){ghost_warn}",
         f"⏰ Late drops: {data.get('late_drops', 0)} _(IN → OUT/MAYBE within {LATE_DROP_HOURS}h of game time)_",
+        f"🐢 Late arrivals: {data.get('late_arrivals', 0)} _(came after the start — marked after the game)_",
         _answers_line(data),
         f"⏫ Promoted from waitlist: {data['total_waiting_to_in']}", "",
         f"🔥 Current streak: {data['current_streak']} game(s) in a row",

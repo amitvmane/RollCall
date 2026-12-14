@@ -219,7 +219,7 @@ class TestErcGhostPrompt(GhostTestBase):
         self.assertGreaterEqual(self._sent_count(), 2)
         texts = [self.bot_state.bot.send_message.call_args_list[i][0][1]
                  for i in range(self._sent_count())]
-        self.assertTrue(any("ghost" in t.lower() or "👻" in t for t in texts))
+        self.assertTrue(any("no-show" in t.lower() for t in texts))
 
     async def test_no_ghost_prompt_when_tracking_disabled(self):
         from unittest.mock import MagicMock as MM
@@ -237,7 +237,7 @@ class TestErcGhostPrompt(GhostTestBase):
 
         texts = [self.bot_state.bot.send_message.call_args_list[i][0][1]
                  for i in range(self._sent_count())]
-        self.assertFalse(any("👻" in t for t in texts))
+        self.assertFalse(any("no-show" in t.lower() for t in texts))
 
     async def test_no_ghost_prompt_when_in_list_empty(self):
         self.rc.inList = []
@@ -251,7 +251,7 @@ class TestErcGhostPrompt(GhostTestBase):
 
         texts = [self.bot_state.bot.send_message.call_args_list[i][0][1]
                  for i in range(self._sent_count())]
-        self.assertFalse(any("👻" in t for t in texts))
+        self.assertFalse(any("no-show" in t.lower() for t in texts))
 
     async def test_no_ghost_prompt_for_pre_deployment_rollcall(self):
         """Rollcalls that existed before deployment have absent_marked=True
@@ -271,7 +271,7 @@ class TestErcGhostPrompt(GhostTestBase):
 
         texts = [self.bot_state.bot.send_message.call_args_list[i][0][1]
                  for i in range(self._sent_count())]
-        self.assertFalse(any("👻" in t for t in texts))
+        self.assertFalse(any("no-show" in t.lower() for t in texts))
 
 
 # ===========================================================================

@@ -171,7 +171,7 @@ class TestAutoCloseLifecycle(IntegrationBase):
         rollcalls = self.mgr.get_rollcalls(CHAT_ID)
         await check(rollcalls, "Asia/Kolkata", CHAT_ID)
         texts = self.sent_texts()
-        self.assertTrue(any("ghost" in t.lower() for t in texts))
+        self.assertTrue(any("no-show" in t.lower() for t in texts))
 
     async def test_auto_close_no_ghost_prompt_when_tracking_disabled(self):
         from check_reminders import check
@@ -182,7 +182,7 @@ class TestAutoCloseLifecycle(IntegrationBase):
         rollcalls = self.mgr.get_rollcalls(CHAT_ID)
         await check(rollcalls, "Asia/Kolkata", CHAT_ID)
         texts = self.sent_texts()
-        self.assertFalse(any("ghost" in t.lower() for t in texts))
+        self.assertFalse(any("no-show" in t.lower() for t in texts))
 
     async def test_auto_close_marks_rollcall_inactive_in_db(self):
         from check_reminders import check

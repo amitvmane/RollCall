@@ -529,6 +529,15 @@ async def update_group_settings(
             f"🌦 Weather alerts {'on' if body.weather_alerts else 'off'} (by {actor_name}, via web)",
         )
 
+    if body.late_tagging is not None:
+        actor_name = await _actor_display_name(chat_id, actor_user_id)
+        from services import late_arrivals as late_svc
+        late_svc.set_tagging(chat_id, body.late_tagging, actor_user_id, actor_name)
+        await _send_event_notification(
+            chat_id,
+            f"⏰ Late tags {'on' if body.late_tagging else 'off'} (by {actor_name}, via web)",
+        )
+
     if body.buzz_mute_after is not None:
         actor_name = await _actor_display_name(chat_id, actor_user_id)
         from services import buzz_mute
@@ -1846,11 +1855,28 @@ async def web_ghost_review(
     selected = set(body.ghost_user_ids) | {str(n) for n in body.ghost_proxy_names}
 
     from services import ghost as ghost_svc
+    from services import late_arrivals as late_svc
     from rollcall_manager import manager as _mgr
+    # Late marks only for people on the IN list, never also a no-show — the
+    # same rules as the Telegram review (handlers/ghost.py).
+    in_users = _db.get_rollcall_in_users(body.rollcall_id)
+    in_ids = {u["user_id"] for u in in_users if u.get("user_id") is not None}
+    in_names = {u["proxy_name"] for u in in_users if u.get("proxy_name") is not None}
+    late_ids = [u for u in dict.fromkeys(body.late_user_ids) if u in in_ids and u not in selected]
+    late_names = [n for n in dict.fromkeys(body.late_proxy_names) if n in in_names and n not in selected]
     # Reviewing rewrites attendance counters and streaks; serialise it with
     # votes and /erc the same way every other mutating web route does.
     async with _mgr.get_chat_write_lock(chat_id):
         result = ghost_svc.review_session(chat_id, body.rollcall_id, selected)
+        for uid in late_ids:
+            late_svc.set_late(chat_id, body.rollcall_id, user_id=uid, late=True, marked_by=actor_user_id)
+        for name in late_names:
+            late_svc.set_late(chat_id, body.rollcall_id, proxy_name=name, late=True, marked_by=actor_user_id)
+    result["late"] = len(late_ids) + len(late_names)
+    # The opt-in tag post, after the review is saved (outside the lock).
+    from handlers.ghost import _post_late_tags
+    await _post_late_tags(chat_id, body.rollcall_id,
+                          set(body.ghost_user_ids) | set(body.ghost_proxy_names))
 
     actor_name = await _actor_display_name(chat_id, actor_user_id)
     _db.log_admin_action(

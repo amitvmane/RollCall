@@ -836,4 +836,10 @@ def identity_stats(chat_id: int, *, user_id: Optional[int] = None,
         # guest name never votes for itself.
         "late_drops": (db.get_late_drop_count(chat_id, group["user_id"])
                        if group["kind"] == "user" else 0),
+        # Came after the start, marked in the post-game review
+        # (services/late_arrivals) — every name of this person, each game once.
+        "late_arrivals": db.count_late_arrivals(
+            chat_id,
+            [ident for kind, ident in members if kind == "user"],
+            [ident for kind, ident in members if kind == "proxy"]),
     }

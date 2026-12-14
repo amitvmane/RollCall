@@ -28,6 +28,7 @@ from db import (
     log_admin_action, upsert_chat_member,
     increment_user_stat, increment_rollcall_stat,
 )
+import db
 from services import admin as admin_svc
 from services import ghost as ghost_svc
 from services import voting as voting_svc
@@ -47,8 +48,9 @@ def _ts() -> str:
 
 
 _GHOST_PROMPT = (
-    "👻 Who ghosted? Tap to select, then tap Done.\n"
-    "Someone who dropped to OUT too late to be replaced counts too — "
+    "📋 Tap a name for a no-show (👻), or ⏰ beside it if they came late. "
+    "Everyone else counts as on time. Then tap Done.\n"
+    "Someone who dropped to OUT too late to be replaced can be a no-show too — "
     "use the ＋ button to add them."
 )
 
@@ -81,6 +83,30 @@ def _decrement_attended(cid: int, in_users: list, selected: set) -> int:
     return n
 
 
+def _late_summary(rc_db_id: int) -> str:
+    """'\n⏰ Late: A, B' for the review's closing message ('' if nobody)."""
+    from services import late_arrivals as late_svc
+    late = late_svc.late_keys(rc_db_id)
+    names = [u.get("first_name") or u.get("proxy_name") or "?" for u in get_rollcall_in_users(rc_db_id)
+             if late_svc.who_key(u.get("user_id"), u.get("proxy_name")) in late]
+    return f"\n⏰ Late: {', '.join(names)}" if names else ""
+
+
+async def _post_late_tags(cid: int, rc_db_id: int, ghost_ids: set) -> None:
+    """The opt-in tag post (late players and no-shows) — only after Done,
+    only when the group turned it on, never in shh mode. Best effort."""
+    try:
+        if manager.get_shh_mode(cid):
+            return
+        from services import late_arrivals as late_svc
+        row = db.get_rollcall(rc_db_id) or {}
+        text = late_svc.tag_post(cid, rc_db_id, row.get("title") or "", set(ghost_ids))
+        if text:
+            await bot.send_message(cid, text, parse_mode="HTML")
+    except Exception:
+        logging.exception("late tag post failed")
+
+
 @bot.message_handler(func=lambda message: message.text.split("@")[0].split(" ")[0].lower() == "/toggle_ghost_tracking")
 async def toggle_ghost_tracking(message):
     try:
@@ -104,6 +130,28 @@ async def toggle_ghost_tracking(message):
             from handlers.lifecycle import _update_panel
             for i, rc in enumerate(rollcalls):
                 await _update_panel(cid, i + 1, rc)
+    except Exception as e:
+        await reply_error(message, e)
+
+
+@bot.message_handler(func=lambda message: message.text.split("@")[0].split(" ")[0].lower() == "/late_tags")
+async def late_tags_cmd(message):
+    """/late_tags [on|off] — the opt-in tag post after the post-game review."""
+    try:
+        from services import late_arrivals as late_svc
+        cid = message.chat.id
+        parts = message.text.split()
+        if len(parts) < 2:
+            state = "on" if late_svc.tagging_on(cid) else "off"
+            await bot.send_message(cid, f"⏰ Late tags are {state}. Admins: /late_tags on or /late_tags off")
+            return
+        if await admin_rights(message, manager) is False:
+            raise insufficientPermissions("Only an admin can do that.")
+        choice = parts[1].lower()
+        if choice not in ("on", "off"):
+            raise incorrectParameter("Use /late_tags on or /late_tags off")
+        await bot.send_message(cid, late_svc.set_tagging(
+            cid, choice == "on", message.from_user.id, message.from_user.first_name or "Admin"))
     except Exception as e:
         await reply_error(message, e)
 
@@ -271,7 +319,7 @@ async def ghost_callback_handler(call):
             # Everyone IN attended → forgive 1 absence each.
             _decrement_attended(cid, get_rollcall_in_users(rc_db_id), set())
             await bot.answer_callback_query(call.id, "✅ Got it!")
-            await safe_edit_text(cid, call.message.message_id, "✅ No ghosts — everyone showed up! Great session! 🎉")
+            await safe_edit_text(cid, call.message.message_id, "✅ Everyone on time — no late arrivals, no no-shows. Great session! 🎉")
             return
 
         # ── ghost_yes ────────────────────────────────────────────────────────
@@ -331,12 +379,54 @@ async def ghost_callback_handler(call):
                 _ghost_selections[key].discard(proxy_name)
             else:
                 _ghost_selections[key].add(proxy_name)
+                from services import late_arrivals as late_svc
+                late_svc.set_late(cid, rc_db_id, proxy_name=proxy_name, late=False,
+                                  marked_by=call.from_user.id)
             logging.info(f"[{_ts()}] ghost_togp: {proxy_name}, key={key}, selected now={_ghost_selections[key]}")
             save_ghost_selections(cid, rc_db_id, _ghost_selections[key])
             markup = _build_ghost_select_keyboard(
                 rc_db_id, get_rollcall_in_users(rc_db_id), _ghost_selections[key],
                 out_users=get_rollcall_out_users(rc_db_id), show_out=key in _ghost_show_out)
             await bot.answer_callback_query(call.id)
+            await safe_edit_markup(cid, call.message.message_id, reply_markup=markup)
+            return
+
+        # ── ghost_late / ghost_latep — ⏰ late (services/late_arrivals) ──────
+        if data.startswith("ghost_late_") or data.startswith("ghost_latep_"):
+            from services import late_arrivals as late_svc
+            parts = data.split("_", 3)
+            if len(parts) < 4:
+                await bot.answer_callback_query(call.id)
+                return
+            rc_db_id = int(parts[2])
+            in_users = get_rollcall_in_users(rc_db_id)
+            if parts[1] == "latep":
+                ident = match_callback_name(parts[3], (u["proxy_name"] for u in in_users
+                                                         if u.get("proxy_name") is not None))
+                uid, pname = None, ident
+            else:
+                uid = int(parts[3])
+                ident = uid if any(u.get("user_id") == uid for u in in_users) else None
+                pname = None
+            if ident is None:
+                await bot.answer_callback_query(
+                    call.id, "That player isn't on this game's IN list.", show_alert=True)
+                return
+            key = (cid, rc_db_id)
+            if key not in _ghost_selections:
+                saved = load_ghost_selections(cid, rc_db_id)
+                _ghost_selections[key] = saved if saved else set()
+            now_late = late_svc.who_key(uid, pname) not in late_svc.late_keys(rc_db_id)
+            late_svc.set_late(cid, rc_db_id, user_id=uid, proxy_name=pname,
+                              late=now_late, marked_by=call.from_user.id)
+            if now_late and ident in _ghost_selections[key]:
+                # Late and a no-show exclude each other.
+                _ghost_selections[key].discard(ident)
+                save_ghost_selections(cid, rc_db_id, _ghost_selections[key])
+            markup = _build_ghost_select_keyboard(
+                rc_db_id, in_users, _ghost_selections[key],
+                out_users=get_rollcall_out_users(rc_db_id), show_out=key in _ghost_show_out)
+            await bot.answer_callback_query(call.id, "⏰ Late" if now_late else "✅ On time")
             await safe_edit_markup(cid, call.message.message_id, reply_markup=markup)
             return
 
@@ -356,6 +446,9 @@ async def ghost_callback_handler(call):
                 _ghost_selections[key].discard(user_id)
             else:
                 _ghost_selections[key].add(user_id)
+                from services import late_arrivals as late_svc
+                late_svc.set_late(cid, rc_db_id, user_id=user_id, late=False,
+                                  marked_by=call.from_user.id)
             save_ghost_selections(cid, rc_db_id, _ghost_selections[key])
             markup = _build_ghost_select_keyboard(
                 rc_db_id, get_rollcall_in_users(rc_db_id), _ghost_selections[key],
@@ -378,11 +471,14 @@ async def ghost_callback_handler(call):
 
             logging.info(f"[{_ts()}] ghost_done: key={key}, selected from map={selected}")
 
+            late_line = _late_summary(rc_db_id)
             if not selected:
                 # Selection canvas opened but no one tapped → everyone IN attended.
                 _decrement_attended(cid, get_rollcall_in_users(rc_db_id), set())
-                await bot.answer_callback_query(call.id, "No ghosts selected — marking all as attended.")
-                await safe_edit_text(cid, call.message.message_id, "✅ No ghosts selected — all marked as attended.")
+                await bot.answer_callback_query(call.id, "No no-shows — all marked as attended.")
+                await safe_edit_text(cid, call.message.message_id,
+                                     "✅ No no-shows — all marked as attended." + late_line)
+                await _post_late_tags(cid, rc_db_id, set())
                 return
 
             candidates = _ghost_candidates(rc_db_id)
@@ -397,7 +493,9 @@ async def ghost_callback_handler(call):
 
             summary = "\n".join(lines)
             await bot.answer_callback_query(call.id, f"{len(selected)} ghost(s) recorded.")
-            await safe_edit_text(cid, call.message.message_id, f"👻 Ghost session recorded!\n\n{summary}")
+            await safe_edit_text(cid, call.message.message_id,
+                                 f"👻 Ghost session recorded!\n\n{summary}{late_line}")
+            await _post_late_tags(cid, rc_db_id, selected)
             return
 
         # ── reconf_in / reconf_out ───────────────────────────────────────────

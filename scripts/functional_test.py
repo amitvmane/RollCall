@@ -1322,6 +1322,35 @@ async def phase_currency():
            money.currency_of(chat) == "USD" and "can't change" in text_of(out), text_of(out)[:160])
 
 
+async def phase_late_arrivals():
+    """Post-game review: ⏰ late beside each player, opt-in tags after Done."""
+    print("\n=== Phase: late arrivals ===\n")
+    from services import late_arrivals as late_svc
+    chat = -1001999000810
+    out = await feed("/late_tags", ALICE, chat_id=chat)
+    record("/late_tags shows the setting (off)", "off" in text_of(out), text_of(out)[:100])
+    out = await feed("/late_tags on", ALICE, chat_id=chat)
+    record("/late_tags on turns it on", late_svc.tagging_on(chat), text_of(out)[:100])
+    await feed("/toggle_ghost_tracking on", ALICE, chat_id=chat)
+    await feed("/src Late test", ALICE, chat_id=chat)
+    for v in _VOTERS[:2]:
+        bot_state._rate_limits.clear()
+        await feed("/in", v, chat_id=chat)
+    out = await feed("/erc", ALICE, chat_id=chat)
+    record("the post-game prompt asks about late and no-shows",
+           "Anyone late or a no-show" in text_of(out), text_of(out)[-160:])
+    with _db._cursor() as cur:
+        cur.execute(f"SELECT MAX(id) FROM rollcalls WHERE chat_id = {_db.ph()}", (chat,))
+        row = cur.fetchone()
+    rc_id = list(row.values())[0] if isinstance(row, dict) else row[0]
+    await feed_cb(f"ghost_yes_{rc_id}", ALICE, chat_id=chat)
+    await feed_cb(f"ghost_late_{rc_id}_{_VOTERS[0][0]}", ALICE, chat_id=chat)
+    out = await feed_cb(f"ghost_done_{rc_id}", ALICE, chat_id=chat)
+    record("Done records the late mark and posts the opt-in tag",
+           late_svc.late_keys(rc_id) == {f"u{_VOTERS[0][0]}"} and "⏰ Late:" in text_of(out),
+           text_of(out)[-200:])
+
+
 async def phase_stats_season():
     """Stats checked against an independently kept ledger.
 
@@ -2198,7 +2227,7 @@ async def phase_close_races():
         texts = [str(a[1]) for n, a, _ in out if n == "send_message"]
         record("/erc summary refused: rollcall still closed", not manager.get_rollcalls(CHAT_ID))
         record("/erc summary refused: ghost prompt still posted",
-               any("Did anyone ghost" in t for t in texts), f"{[t[:30] for t in texts]}")
+               any("Anyone late or a no-show" in t for t in texts), f"{[t[:30] for t in texts]}")
         record("/erc summary refused: closed panel's buttons still removed",
                any(n == "edit_message_reply_markup" and a[1] == panel for n, a, _ in out))
         record("/erc summary refused: admin not told it failed", not _no_false_failure(tg))
@@ -2246,7 +2275,7 @@ async def phase_close_races():
             bot_state._rate_limits.clear()
             await feed("/in", v)
         await feed_cb("btn_end_1", ALICE)
-        tg.refuse_if = lambda text: "Did anyone ghost" in text
+        tg.refuse_if = lambda text: "Anyone late or a no-show" in text
         _outbound.clear(); _errors.clear(); tg.attempted.clear()
         await feed_cb("btn_endconfirm_1", ALICE)
         await chat_outbox.drain()
@@ -3399,6 +3428,7 @@ async def run_all():
     await phase_close_races()
     await phase_stats_season()
     await phase_currency()
+    await phase_late_arrivals()
     await phase_insights()
     await phase_teams()
     await phase_teams_live_sheets()

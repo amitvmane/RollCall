@@ -17,6 +17,7 @@ both — keep the Telegram row):
   ghost_events, late_drops, push_subscriptions, identity_links,
   proxy_users, collector fields, scheduled_rollcalls      re-keyed
   rollcall_teams       re-keyed (who_key u<id>), and inside saved team versions' sheets
+  late_arrivals        re-keyed (who_key u<id>, user_id); the Telegram mark wins
   chat_members         re-keyed; the Telegram row wins where both exist
   web_admins           re-keyed; the higher role wins, so no group loses an owner
   dues_entries         NEVER updated (append-only ledger): each group's balance
@@ -118,6 +119,12 @@ def _merge_rows(cursor, L: int, T: int) -> None:
        f"(SELECT rollcall_id FROM (SELECT rollcall_id FROM rollcall_teams WHERE who_key = {ph}) t)",
        (f"u{L}", f"u{T}"))
     ex(f"UPDATE rollcall_teams SET who_key = {ph} WHERE who_key = {ph}", (f"u{T}", f"u{L}"))
+    # Late arrivals: one mark per (game, person) — the Telegram one wins.
+    ex(f"DELETE FROM late_arrivals WHERE who_key = {ph} AND rollcall_id IN "
+       f"(SELECT rollcall_id FROM (SELECT rollcall_id FROM late_arrivals WHERE who_key = {ph}) t)",
+       (f"u{L}", f"u{T}"))
+    ex(f"UPDATE late_arrivals SET who_key = {ph}, user_id = {ph} WHERE who_key = {ph}",
+       (f"u{T}", T, f"u{L}"))
     # Saved (published) team versions hold the same key inside their JSON
     # sheet — the quoted token is exact, so another id can't match.
     ex(f"UPDATE rollcall_team_versions SET sheet = REPLACE(sheet, {ph}, {ph}) WHERE sheet LIKE {ph}",

@@ -141,6 +141,7 @@ class WebGroupResponse(BaseModel):
     absent_limit: int = 1
     vote_digest_hours: int = 0
     weather_alerts: bool = False
+    late_tagging: bool = False    # tag late players / no-shows after the review
     teams_enabled: bool = False
     sport: Optional[str] = None   # services/lineup.SPORTS key; None = plain team lists
     activity: str = "event"       # services/lineup.ACTIVITIES: event | game | football | hockey | futsal | basketball | cricket
@@ -160,6 +161,7 @@ class WebGroupSettingsRequest(BaseModel):
         None, description="One message per vote, a bundled summary every vote_digest_hours, or silent")
     vote_digest_hours: Optional[int] = Field(None, ge=1, le=48, description="Hours between bundled summaries (with vote_notices=bundled)")
     weather_alerts: Optional[bool] = Field(None, description="Forecast heads-up before games with a location")
+    late_tagging: Optional[bool] = Field(None, description="After the post-game review, tag late players and no-shows")
     teams_enabled: Optional[bool] = Field(None, description="Teams on/off for the group (off by default)")
     sport: Optional[Literal["football", "hockey", "futsal", "basketball", "cricket", "none"]] = Field(
         None, description="football: 2–4 teams on a pitch; cricket: a role per player; none: plain lists")
@@ -295,6 +297,7 @@ class WebStatsPersonal(BaseModel):
     current_streak: int = 0
     ghost_count: int = 0
     late_drops: int = 0
+    late_arrivals: int = 0
     total_in_votes: int = 0
     total_out_votes: int = 0
     total_maybe_votes: int = 0
@@ -759,11 +762,14 @@ class WebGhostReviewRequest(BaseModel):
     rollcall_id: int = Field(..., description="Which ended rollcall is being reviewed")
     ghost_user_ids: List[int] = Field(default_factory=list, description="Real members who did not show")
     ghost_proxy_names: List[str] = Field(default_factory=list, description="Proxy/guest names who did not show")
+    late_user_ids: List[int] = Field(default_factory=list, description="Members who came after the start (on the IN list)")
+    late_proxy_names: List[str] = Field(default_factory=list, description="Guests who came after the start")
 
 
 class WebGhostReviewResponse(BaseModel):
     ghosts: int = Field(..., description="How many no-shows were recorded")
     forgiven: int = Field(..., description="How many attendees had one past absence cleared")
+    late: int = Field(0, description="How many were marked late (services/late_arrivals)")
     lines: List[str] = Field(default_factory=list, description="Human-readable summary, one line per no-show")
 
 

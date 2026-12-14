@@ -169,12 +169,14 @@ def period(chat_id: int, start: date, end: date) -> dict:
     _labels(chat_id, people)
 
     late = db.get_late_drop_counts_by_game(chat_id)
+    arrivals = db.get_late_arrival_counts_by_game(chat_id)
     out_games = []
     for g in games:
         out_games.append({
             "id": g["id"], "title": g.get("title") or "", "day": days[g["id"]],
             "players": sum(1 for p in people.values() if p["games"].get(g["id"], {}).get("played")),
             "late_drops": int(late.get(g["id"], 0)),
+            "late_arrivals": int(arrivals.get(g["id"], 0)),
             "finalize_date": g.get("finalize_date"), "created_at": g.get("created_at"),
             "ended_at": g.get("ended_at"),
         })
@@ -216,11 +218,16 @@ def period(chat_id: int, start: date, end: date) -> dict:
         "longest_run": {"n": top_run,
                         "names": [r["name"] for r in players if top_run and r["best_run"] == top_run]},
         "late_drops": sum(g["late_drops"] for g in out_games),
+        "late_arrivals": sum(g["late_arrivals"] for g in out_games),
     }
 
 
 def _late_since(group_tz):
-    when = _as_dt(db.get_late_drops_recorded_since())
+    return _since(db.get_late_drops_recorded_since(), group_tz)
+
+
+def _since(value, group_tz):
+    when = _as_dt(value)
     if when is None:
         return None
     if when.tzinfo is None:
@@ -239,7 +246,8 @@ def year_review(chat_id: int, year: int, now: date | None = None) -> dict:
     from_record = bool(since and first < since < end)
     r["start"] = since if from_record else first
     r.update(kind="year", year=year, so_far=now < date(year + 1, 1, 1),
-             from_record=from_record, late_drops_since=_late_since(_group_tz(chat_id)))
+             from_record=from_record, late_drops_since=_late_since(_group_tz(chat_id)),
+             late_arrivals_since=_since(db.get_late_arrivals_recorded_since(), _group_tz(chat_id)))
     return r
 
 
@@ -253,7 +261,8 @@ def month_review(chat_id: int, year: int, month: int, now: date | None = None) -
     from_record = bool(since and first < since < end)
     r["start"] = since if from_record else first
     r.update(kind="month", year=year, month=month, so_far=now < nxt,
-             from_record=from_record, late_drops_since=_late_since(_group_tz(chat_id)))
+             from_record=from_record, late_drops_since=_late_since(_group_tz(chat_id)),
+             late_arrivals_since=_since(db.get_late_arrivals_recorded_since(), _group_tz(chat_id)))
     return r
 
 
@@ -337,5 +346,9 @@ def text(r: dict, group_name: str) -> str | None:
     if since and since < r["end"]:
         note = f" (recorded from {_d(since, True)})" if since > r["start"] else ""
         lines.append(f"⏱ Late drop-outs: {r['late_drops']}{note}")
+    since = r.get("late_arrivals_since")
+    if since and since < r["end"]:
+        note = f" (marked from {_d(since, True)})" if since > r["start"] else ""
+        lines.append(f"🐢 Late arrivals: {r.get('late_arrivals', 0)}{note}")
     lines += ["", "Full stats: /stats · /stats top"]
     return "\n".join(lines)

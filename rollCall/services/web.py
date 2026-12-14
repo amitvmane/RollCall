@@ -457,6 +457,7 @@ def get_rollcalls_by_group_token(group_token: str) -> dict:
         "absent_limit": int(chat.get("absent_limit") or 1),
         "vote_digest_hours": int(chat.get("vote_digest_hours") or 0),
         "weather_alerts": bool(int(chat.get("weather_alerts") or 0)),
+        "late_tagging": bool(int(chat.get("late_tagging") or 0)),
         "teams_enabled": bool(int(chat.get("teams_enabled") or 0)),
         "sport": chat.get("sport") or None,
         "activity": _activity_of(chat),

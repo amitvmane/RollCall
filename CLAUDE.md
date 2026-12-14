@@ -99,6 +99,21 @@ mutations (each takes `actor_id`, keyword, required) and the web route's
 lineup side/formation/captain/fill/clear. Single drags and batting-order
 taps are not logged — a restore puts them back.
 
+## Late arrivals (post-game review)
+
+After `/erc` (ghost tracking on, no dues) the prompt "📋 Anyone late or a
+no-show?" opens the review: each IN player's name button marks a no-show (👻,
+`ghost_tog_`) and the ⏰ beside it marks them late (`ghost_late_` /
+`ghost_latep_`) — on time is the default, the two exclude each other. One row
+per late player per game in `late_arrivals` (`services/late_arrivals.py`,
+who_key `u<id>`/`p<lower name>`), read by `identity_stats` (`late_arrivals`),
+`/stats`, the web Stats card and the reviews. Dues groups mark lateness with
+the penalty panel's late tiers, which write the same record. The web review
+(`/ghost/review`) takes `late_user_ids` / `late_proxy_names`. Done (Telegram
+or web) posts the opt-in tag message (`chats.late_tagging`, `/late_tags`, web
+toggle; off by default; HTML; never in shh) — nothing before Done. Distinct
+from "late drops" (switched to OUT near game time).
+
 ## Partner webhooks
 
 `services/webhooks.py` is fed by hooks in the db.py writers every surface uses

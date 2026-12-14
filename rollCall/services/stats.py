@@ -80,7 +80,7 @@ _PERSON_KEYS = (
     "total_in_votes", "total_out_votes", "total_maybe_votes", "total_waitlist_finals",
     "total_sessions_voted", "voting_rate", "total_waiting_to_in",
     "best_streak", "current_streak", "ghost_count", "absent_limit",
-    "late_drops",
+    "late_drops", "late_arrivals",
 )
 
 

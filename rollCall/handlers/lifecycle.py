@@ -210,16 +210,16 @@ async def _post_end_cleanup(cid: int, ended_number: int, result: dict, rc_title:
         ghost_markup = InlineKeyboardMarkup(row_width=2)
         ghost_markup.add(
             InlineKeyboardButton(
-                "👻 Yes, select ghosts",
+                "📝 Mark late / no-shows",
                 callback_data=f"ghost_yes_{result['ghost_rc_db_id']}"
             ),
             InlineKeyboardButton(
-                "✅ No, all showed up",
+                "✅ All on time",
                 callback_data=f"ghost_no_{result['ghost_rc_db_id']}"
             ),
         )
-        title_hint = f" '{rc_title}'" if rc_title else ""
-        await best_effort(bot.send_message(cid, f"👻 Did anyone ghost{title_hint}?",
+        title_hint = f" for '{rc_title}'" if rc_title else ""
+        await best_effort(bot.send_message(cid, f"📋 Anyone late or a no-show{title_hint}?",
                                            reply_markup=ghost_markup), "ghost prompt", cid)
 
     updated_rollcalls = manager.get_rollcalls(cid)

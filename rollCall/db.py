@@ -842,6 +842,20 @@ def create_tables():
                     UNIQUE(rollcall_id, user_id)
                 )
             """)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS late_arrivals (
+                    id SERIAL PRIMARY KEY,
+                    rollcall_id INTEGER NOT NULL,
+                    chat_id BIGINT NOT NULL,
+                    who_key TEXT NOT NULL,
+                    user_id BIGINT,
+                    proxy_name TEXT,
+                    marked_by BIGINT,
+                    marked_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (rollcall_id) REFERENCES rollcalls(id) ON DELETE CASCADE,
+                    UNIQUE(rollcall_id, who_key)
+                )
+            """)
         else:
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS ghost_records (
@@ -879,6 +893,20 @@ def create_tables():
                     dropped_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     FOREIGN KEY (rollcall_id) REFERENCES rollcalls(id) ON DELETE CASCADE,
                     UNIQUE(rollcall_id, user_id)
+                )
+            """)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS late_arrivals (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    rollcall_id INTEGER NOT NULL,
+                    chat_id INTEGER NOT NULL,
+                    who_key TEXT NOT NULL,
+                    user_id INTEGER,
+                    proxy_name TEXT,
+                    marked_by INTEGER,
+                    marked_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (rollcall_id) REFERENCES rollcalls(id) ON DELETE CASCADE,
+                    UNIQUE(rollcall_id, who_key)
                 )
             """)
 
@@ -1365,6 +1393,9 @@ _RECONCILE_COLUMNS = {
         # money.py: the group's currency (ISO code). INR = whole rupees, as
         # every amount was before; it can change only while no money is on record.
         ("currency",               "currency TEXT DEFAULT 'INR'",              "currency VARCHAR(8) DEFAULT 'INR'"),
+        # Opt-in post tagging late arrivals and no-shows after the post-game
+        # review (services/late_arrivals). Off for every existing group.
+        ("late_tagging",           "late_tagging INTEGER DEFAULT 0",           "late_tagging INTEGER DEFAULT 0"),
         ("penalty_late_t1",        "penalty_late_t1 INTEGER DEFAULT 50",       "penalty_late_t1 INTEGER DEFAULT 50"),
         ("penalty_late_t2",        "penalty_late_t2 INTEGER DEFAULT 75",       "penalty_late_t2 INTEGER DEFAULT 75"),
         ("penalty_late_t3",        "penalty_late_t3 INTEGER DEFAULT 100",      "penalty_late_t3 INTEGER DEFAULT 100"),
@@ -2477,7 +2508,7 @@ def get_chat_by_group_web_token(token: str) -> Optional[Dict]:
 _VALID_CHAT_FIELDS = {
     'shh_mode', 'admin_rights', 'timezone', 'absent_limit',
     'ghost_tracking_enabled', 'group_name', 'group_web_token',
-    'upi_vpa', 'treasury_upi', 'dues_round_step', 'currency',
+    'upi_vpa', 'treasury_upi', 'dues_round_step', 'currency', 'late_tagging',
     'penalty_late_t1', 'penalty_late_t2', 'penalty_late_t3', 'penalty_ditch',
     'dues_enabled', 'dues_self_paid_mode',
     'auto_buzz_hours', 'dues_weekly_nudge', 'dues_report_enabled', 'last_idle_nudge',
@@ -7857,6 +7888,90 @@ def _currency_fields(chat_id) -> Dict:
         return {"currency": m["code"], "currency_decimals": m["decimals"]}
     except Exception:
         return {"currency": "INR", "currency_decimals": 0}
+
+
+# ── Late arrivals (services/late_arrivals.py) ────────────────────────────────
+
+def set_late_arrival(chat_id: int, rollcall_id: int, who_key: str, user_id, proxy_name,
+                     marked_by: int) -> None:
+    """Record one player as late for one game (idempotent)."""
+    with _cursor(commit=True) as cursor:
+        p = ph()
+        conflict = "ON CONFLICT (rollcall_id, who_key) DO NOTHING"
+        cursor.execute(
+            f"INSERT INTO late_arrivals (rollcall_id, chat_id, who_key, user_id, proxy_name, marked_by) "
+            f"VALUES ({p}, {p}, {p}, {p}, {p}, {p}) {conflict}",
+            (rollcall_id, chat_id, who_key, user_id, proxy_name, marked_by))
+
+
+def clear_late_arrival(rollcall_id: int, who_key: str) -> None:
+    with _cursor(commit=True) as cursor:
+        cursor.execute(f"DELETE FROM late_arrivals WHERE rollcall_id = {ph()} AND who_key = {ph()}",
+                       (rollcall_id, who_key))
+
+
+def get_late_arrivals(rollcall_id: int) -> List[Dict]:
+    """[{who_key, user_id, proxy_name}] marked late for this game."""
+    try:
+        with _cursor() as cursor:
+            cursor.execute(f"SELECT who_key, user_id, proxy_name FROM late_arrivals "
+                           f"WHERE rollcall_id = {ph()} ORDER BY id", (rollcall_id,))
+            return [dict(r) for r in cursor.fetchall()]
+    except Exception:
+        logging.exception("get_late_arrivals failed")
+        return []
+
+
+def count_late_arrivals(chat_id: int, user_ids=(), proxy_names=()) -> int:
+    """Completed games a person (all their names) was marked late for —
+    each game once, like every per-person count."""
+    user_ids = [u for u in user_ids if isinstance(u, int)]
+    proxy_names = [n for n in proxy_names if n]
+    if not user_ids and not proxy_names:
+        return 0
+    try:
+        with _cursor() as cursor:
+            p = ph()
+            conds, params = [], [chat_id]
+            if user_ids:
+                conds.append(f"la.user_id IN ({','.join([p] * len(user_ids))})")
+                params += user_ids
+            if proxy_names:
+                conds.append(f"LOWER(la.proxy_name) IN ({','.join([f'LOWER({p})'] * len(proxy_names))})")
+                params += proxy_names
+            cursor.execute(
+                f"SELECT COUNT(DISTINCT la.rollcall_id) FROM late_arrivals la "
+                f"JOIN rollcalls r ON r.id = la.rollcall_id "
+                f"WHERE la.chat_id = {p} AND {_completed_sql('r')} AND ({' OR '.join(conds)})",
+                params)
+            row = cursor.fetchone()
+            return int((list(row.values())[0] if isinstance(row, dict) else row[0]) or 0)
+    except Exception:
+        logging.exception("count_late_arrivals failed")
+        return 0
+
+
+def get_late_arrival_counts_by_game(chat_id: int) -> Dict[int, int]:
+    try:
+        with _cursor() as cursor:
+            cursor.execute(f"SELECT rollcall_id, COUNT(*) FROM late_arrivals WHERE chat_id = {ph()} "
+                           f"GROUP BY rollcall_id", (chat_id,))
+            return {int((list(r.values()) if isinstance(r, dict) else r)[0]):
+                    int((list(r.values()) if isinstance(r, dict) else r)[1]) for r in cursor.fetchall()}
+    except Exception:
+        logging.exception("get_late_arrival_counts_by_game failed")
+        return {}
+
+
+def get_late_arrivals_recorded_since():
+    try:
+        with _cursor() as cursor:
+            cursor.execute("SELECT MIN(marked_at) FROM late_arrivals")
+            row = cursor.fetchone()
+            return (list(row.values())[0] if isinstance(row, dict) else row[0]) if row else None
+    except Exception:
+        logging.exception("get_late_arrivals_recorded_since failed")
+        return None
 
 
 def chat_has_money(chat_id: int) -> bool:

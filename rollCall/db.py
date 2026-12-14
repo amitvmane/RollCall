@@ -7842,33 +7842,87 @@ def get_latest_ended_rollcall(chat_id: int) -> Optional[Dict]:
         return None
 
 
-def get_rollcalls_between(chat_id: int, start_utc: str, end_utc: str) -> List[Dict]:
-    """Ended rollcalls in a UTC window with IN counts (for /summary and wrap-up).
-
-    start_utc/end_utc are 'YYYY-MM-DD HH:MM:SS' strings compared against
-    ended_at (CURRENT_TIMESTAMP, UTC in both dialects).
-    """
+def get_completed_games(chat_id: int) -> List[Dict]:
+    """Every completed game of a chat (ended, not cancelled), by id:
+    id, title, finalize_date, created_at, ended_at, timezone. The reviews
+    (services/review.py) file each game by the day it was played."""
     try:
         with _cursor() as cursor:
-            ph = "%s" if db_type == "postgresql" else "?"
-            active_false = "FALSE" if db_type == "postgresql" else "0"
+            p = ph()
             cursor.execute(
-                f"""SELECT r.id, r.title, r.ended_at, r.finalize_date, r.created_at,
-                    (SELECT COUNT(*) FROM users u WHERE u.rollcall_id = r.id AND {_user_played_sql('u', 'r')}) +
-                    (SELECT COUNT(*) FROM proxy_users p WHERE p.rollcall_id = r.id AND {_proxy_played_sql('p', 'r')}) AS in_count
-                    FROM rollcalls r
-                    WHERE r.chat_id = {ph}
-                      AND r.is_active = {active_false}
-                      AND COALESCE(r.is_cancelled, {active_false}) = {active_false}
-                      AND r.ended_at IS NOT NULL
-                      AND r.ended_at >= {ph} AND r.ended_at < {ph}
-                    ORDER BY r.ended_at DESC""",
-                (chat_id, start_utc, end_utc),
-            )
+                f"SELECT r.id, r.title, r.finalize_date, r.created_at, r.ended_at, r.timezone "
+                f"FROM rollcalls r WHERE r.chat_id = {p} "
+                f"AND {_completed_sql('r')} ORDER BY r.id", (chat_id,))
             return [dict(row) for row in cursor.fetchall()]
     except Exception:
-        logging.exception("get_rollcalls_between failed")
+        logging.exception("get_completed_games failed")
         return []
+
+
+def get_completed_game_rows(chat_id: int) -> List[Dict]:
+    """Every member and guest row on this chat's completed games:
+    {rollcall_id, user_id (None for a guest), name (guest name), status,
+    played (the one 'played' rule: IN and not marked absent), first_name,
+    username (a member's, as on that game)}."""
+    try:
+        with _cursor() as cursor:
+            p = ph()
+            cursor.execute(
+                f"SELECT u.rollcall_id, u.user_id, NULL, u.status, "
+                f"CASE WHEN {_user_played_sql('u', 'r')} THEN 1 ELSE 0 END, u.first_name, u.username "
+                f"FROM users u JOIN rollcalls r ON r.id = u.rollcall_id "
+                f"WHERE r.chat_id = {p} AND {_completed_sql('r')} "
+                f"AND u.user_id IS NOT NULL "
+                f"UNION ALL "
+                f"SELECT pu.rollcall_id, NULL, pu.name, pu.status, "
+                f"CASE WHEN {_proxy_played_sql('pu', 'r')} THEN 1 ELSE 0 END, NULL, NULL "
+                f"FROM proxy_users pu JOIN rollcalls r ON r.id = pu.rollcall_id "
+                f"WHERE r.chat_id = {p} AND {_completed_sql('r')} "
+                f"AND pu.name IS NOT NULL",
+                (chat_id, chat_id))
+            out = []
+            for row in cursor.fetchall():
+                rid, uid, name, status, played, first, uname = (
+                    list(row.values()) if isinstance(row, dict) else list(row))[:7]
+                out.append({"rollcall_id": rid, "user_id": uid, "name": name,
+                            "status": status, "played": bool(played),
+                            "first_name": first, "username": uname})
+            return out
+    except Exception:
+        logging.exception("get_completed_game_rows failed")
+        return []
+
+
+def get_late_drop_counts_by_game(chat_id: int) -> Dict[int, int]:
+    """{rollcall_id: late drop-outs who did not end IN or waiting} — the
+    same rule as get_fill_history's late_drops."""
+    try:
+        with _cursor() as cursor:
+            p = ph()
+            cursor.execute(
+                f"SELECT ld.rollcall_id, COUNT(*) FROM late_drops ld "
+                f"JOIN rollcalls r ON r.id = ld.rollcall_id WHERE r.chat_id = {p} "
+                f"AND NOT EXISTS (SELECT 1 FROM users u WHERE u.rollcall_id = ld.rollcall_id "
+                f"AND u.user_id = ld.user_id AND u.status IN ('in', 'waitlist')) "
+                f"GROUP BY ld.rollcall_id", (chat_id,))
+            return {int((list(r.values()) if isinstance(r, dict) else r)[0]):
+                    int((list(r.values()) if isinstance(r, dict) else r)[1]) for r in cursor.fetchall()}
+    except Exception:
+        logging.exception("get_late_drop_counts_by_game failed")
+        return {}
+
+
+def get_late_drops_recorded_since():
+    """When the bot started recording late drops (its first row, any group),
+    or None if it never has."""
+    try:
+        with _cursor() as cursor:
+            cursor.execute("SELECT MIN(dropped_at) FROM late_drops")
+            row = cursor.fetchone()
+            return (list(row.values())[0] if isinstance(row, dict) else row[0]) if row else None
+    except Exception:
+        logging.exception("get_late_drops_recorded_since failed")
+        return None
 
 
 def get_fill_history(chat_id: int, since_utc: Optional[str] = None) -> List[Dict]:
@@ -7924,124 +7978,6 @@ def get_fill_history(chat_id: int, since_utc: Optional[str] = None) -> List[Dict
             return list(games.values())
     except Exception:
         logging.exception("get_fill_history failed")
-        return []
-
-
-def get_attendance_between(chat_id: int, start_utc: str, end_utc: str) -> List[Dict]:
-    """Per-member IN counts for rollcalls ended in a UTC window.
-
-    Returns [{'name': ..., 'attended': N, 'kind': 'real'|'proxy'}] combining
-    real members and guests, ordered most-attended first. `kind` is there so a
-    caller can say which rows are guests rather than leaving a reader to guess
-    why a name they don't recognise is on the list.
-
-    Counted per IDENTITY, not per display name. This used to be a single
-    `GROUP BY first_name`, which silently added together every distinct
-    person sharing a first name — two members both called "Amit" came out as
-    one row with the sum of their games, and the monthly wrap-up card then
-    showed someone having played more games than the month contained. Two of
-    eight plus five of eight is eleven of eight.
-
-    Real users group by user_id (UNIQUE(rollcall_id, user_id) means one row
-    per session each, so a single identity can never exceed the session
-    count). Proxies group by name — that IS their identity — and merged
-    aliases fold into their canonical member, the same way
-    get_leaderboard_by_attendance and get_ghost_leaderboard already do.
-
-    Two distinct people who really do share a name stay two rows, and the
-    label disambiguates them (by @username where known) — otherwise the fix
-    just turns one impossible row into two identical-looking ones.
-    """
-    try:
-        with _cursor() as cursor:
-            ph = "%s" if db_type == "postgresql" else "?"
-            active_false = "FALSE" if db_type == "postgresql" else "0"
-            window = (
-                f"r.chat_id = {ph} AND r.is_active = {active_false} "
-                f"AND COALESCE(r.is_cancelled, {active_false}) = {active_false} "
-                f"AND r.ended_at IS NOT NULL AND r.ended_at >= {ph} AND r.ended_at < {ph}"
-            )
-
-            cursor.execute(
-                f"""SELECT u.user_id AS uid, COUNT(*) AS cnt
-                    FROM users u JOIN rollcalls r ON r.id = u.rollcall_id
-                    WHERE {window} AND {_user_played_sql('u', 'r')}
-                    GROUP BY u.user_id""",
-                (chat_id, start_utc, end_utc),
-            )
-            real_rows = [dict(r) if isinstance(r, dict) else {"uid": r[0], "cnt": r[1]}
-                         for r in cursor.fetchall()]
-
-            cursor.execute(
-                f"""SELECT p.name AS pname, COUNT(*) AS cnt
-                    FROM proxy_users p JOIN rollcalls r ON r.id = p.rollcall_id
-                    WHERE {window} AND {_proxy_played_sql('p', 'r')} AND p.name IS NOT NULL
-                    GROUP BY p.name""",
-                (chat_id, start_utc, end_utc),
-            )
-            proxy_rows = [dict(r) if isinstance(r, dict) else {"pname": r[0], "cnt": r[1]}
-                          for r in cursor.fetchall()]
-
-        # Fold merged aliases into their canonical identity — outside the
-        # cursor block because identity lookups open their own.
-        from services import identity as identity_svc
-        canonical_map = identity_svc.get_canonical_map(chat_id)
-        buckets: Dict[tuple, Dict] = {}
-
-        def _bucket(key, name, username=None, kind="real"):
-            if key not in buckets:
-                buckets[key] = {"name": name, "username": username,
-                                "kind": kind, "attended": 0}
-            return buckets[key]
-
-        for r in real_rows:
-            uid = int(r["uid"])
-            canonical = identity_svc.resolve_canonical(chat_id, user_id=uid)
-            if canonical["kind"] == "user":
-                cid_key = ("real", canonical["user_id"])
-                info = get_member_display_info(chat_id, canonical["user_id"]) or {}
-                label = info.get("first_name") or info.get("username") or str(canonical["user_id"])
-                _bucket(cid_key, label, info.get("username"))["attended"] += int(r["cnt"] or 0)
-            else:
-                key = ("proxy", (canonical["proxy_name"] or "").lower())
-                _bucket(key, canonical["proxy_name"], kind="proxy")["attended"] += int(r["cnt"] or 0)
-
-        for r in proxy_rows:
-            pname = r["pname"]
-            canonical = canonical_map.get(
-                (pname or "").lower(),
-                {"kind": "proxy", "user_id": None, "proxy_name": pname},
-            )
-            if canonical["kind"] == "user":
-                info = get_member_display_info(chat_id, canonical["user_id"]) or {}
-                label = info.get("first_name") or info.get("username") or str(canonical["user_id"])
-                _bucket(("real", canonical["user_id"]), label, info.get("username"))["attended"] += int(r["cnt"] or 0)
-            else:
-                _bucket(("proxy", (canonical["proxy_name"] or "").lower()),
-                        canonical["proxy_name"], kind="proxy")["attended"] += int(r["cnt"] or 0)
-
-        rows = list(buckets.values())
-
-        # Disambiguate genuine namesakes. Without this the card shows two
-        # rows both reading "Amit" and the reader assumes it's the same bug
-        # in a new outfit.
-        seen: Dict[str, int] = {}
-        for row in rows:
-            seen[row["name"]] = seen.get(row["name"], 0) + 1
-        dupe_seq: Dict[str, int] = {}
-        for row in rows:
-            if seen.get(row["name"], 0) > 1:
-                if row.get("username"):
-                    row["name"] = f"{row['name']} (@{row['username']})"
-                else:
-                    dupe_seq[row["name"]] = dupe_seq.get(row["name"], 0) + 1
-                    row["name"] = f"{row['name']} ({dupe_seq[row['name']]})"
-
-        rows.sort(key=lambda x: (-x["attended"], x["name"] or ""))
-        return [{"name": r["name"], "attended": r["attended"], "kind": r["kind"]}
-                for r in rows]
-    except Exception:
-        logging.exception("get_attendance_between failed")
         return []
 
 

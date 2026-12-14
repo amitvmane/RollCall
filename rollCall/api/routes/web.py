@@ -354,6 +354,34 @@ async def get_web_group_stats(
 
 
 @router.get(
+    "/web/group/{group_token}/review",
+    summary="A year or month in review — the text the group gets on the 1st",
+    include_in_schema=False,
+)
+async def get_web_group_review(
+    group_token: str = Path(..., description="Permanent group token"),
+    year: int = Query(..., ge=2000, le=2100),
+    month: Optional[int] = Query(None, ge=1, le=12),
+) -> dict:
+    # Same audience as the group's Stats tab (the group link): group-level
+    # numbers only, the same text /stats year|month and the 1 Jan post show.
+    chat = _db.get_chat_by_group_web_token(group_token)
+    if not chat:
+        raise HTTPException(status_code=404, detail="Group not found")
+    from services import review as review_svc
+    chat_id = int(chat["chat_id"])
+    today = review_svc.today(chat_id)
+    if (year, month or 1) > (today.year, today.month):
+        raise HTTPException(status_code=400, detail="That's in the future.")
+    r = (review_svc.month_review(chat_id, year, month, now=today) if month
+         else review_svc.year_review(chat_id, year, now=today))
+    label = f"{year}-{month:02d}" if month else str(year)
+    name = chat.get("group_name") or "This group"
+    return {"year": year, "month": month,
+            "text": review_svc.text(r, name) or f"No completed games in {label} yet."}
+
+
+@router.get(
     "/web/release",
     summary="The live release: version number and its notes (what /version shows)",
     include_in_schema=False,

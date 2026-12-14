@@ -58,6 +58,9 @@ async def stats_command(message):
                 fill_window = int(window[0])
         elif lower_arg == "top":
             scope = "top"
+        elif lower_arg.split()[0] in ("year", "month"):
+            # The yearly / monthly review the group gets on the 1st, any time.
+            scope = "review"
         elif lower_arg in ["ghost", "ghosts", "absent"]:
             scope = "ghost"
         elif lower_arg in ["bot", "global", "all"]:
@@ -89,6 +92,14 @@ async def stats_command(message):
                 scope = "other"
 
     try:
+        if scope == "review":
+            try:
+                review = _review_for(cid, lower_arg.split())
+            except ValueError as e:
+                review = str(e)
+            from bot_state import send_long
+            await send_long(cid, review)     # plain text: names are never Markdown
+            return
         if scope == "group":
             out = _fmt_group_stats(stats_svc.group_stats(cid))
         elif scope == "days":
@@ -118,6 +129,33 @@ async def stats_command(message):
     except Exception:
         logging.exception("Error in /stats")
         await bot.send_message(cid, "Error while fetching stats, please try again later.")
+
+
+def _review_for(cid: int, words: list) -> str:
+    """/stats year [YYYY] · /stats month [YYYY-MM] — services/review, the
+    same text the group gets on the 1st. ValueError = usage to show."""
+    from services import review as review_svc
+    today = review_svc.today(cid)
+    group = (db.get_or_create_chat(cid) or {}).get("group_name") or "This group"
+    if words[0] == "year":
+        if len(words) > 1 and not (words[1].isdigit() and 2000 <= int(words[1]) <= today.year):
+            raise ValueError(f"Usage: /stats year [year] — e.g. /stats year {today.year}")
+        year = int(words[1]) if len(words) > 1 else today.year
+        r = review_svc.year_review(cid, year, now=today)
+        label = str(year)
+    else:
+        year, month = today.year, today.month
+        if len(words) > 1:
+            try:
+                y, m = (int(x) for x in words[1].split("-")) if "-" in words[1] else (today.year, int(words[1]))
+                if not (2000 <= y and 1 <= m <= 12) or (y, m) > (today.year, today.month):
+                    raise ValueError
+                year, month = y, m
+            except ValueError:
+                raise ValueError(f"Usage: /stats month [YYYY-MM] — e.g. /stats month {today.year}-{today.month:02d}")
+        r = review_svc.month_review(cid, year, month, now=today)
+        label = f"{year}-{month:02d}"
+    return review_svc.text(r, group) or f"No completed games in {label} yet."
 
 
 # ── Formatters ────────────────────────────────────────────────────────────────

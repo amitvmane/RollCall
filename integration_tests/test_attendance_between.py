@@ -1,6 +1,7 @@
 """
-Integration tests for db.get_attendance_between — the per-member counts the
-monthly wrap-up card is built from.
+Integration tests for the per-person counts the monthly wrap-up card is built
+from — services.review.period since 2026-12-14 (it was
+db.get_attendance_between).
 
 Reported from production: the card showed a player with MORE games played
 than the month contained. The aggregation was `GROUP BY first_name`, so two
@@ -29,8 +30,14 @@ AMIT_A = 5002
 AMIT_B = 5003
 SOLO_ID = 5004
 
-WINDOW_START = "2000-01-01 00:00:00"
-WINDOW_END = "2099-01-01 00:00:00"
+WINDOW_START = (2000, 1, 1)
+WINDOW_END = (2099, 1, 1)
+
+
+def _period():
+    from datetime import date
+    from services import review
+    return review.period(CHAT_ID, date(*WINDOW_START), date(*WINDOW_END))
 
 
 def _import():
@@ -65,7 +72,9 @@ class TestAttendanceBetween(unittest.TestCase):
         asyncio.run(end_rollcall(CHAT_ID, 0, ADMIN_ID, "Admin"))
 
     def _attendance(self):
-        return self.db.get_attendance_between(CHAT_ID, WINDOW_START, WINDOW_END)
+        """The card's rows: people who played, most first."""
+        return [{"name": p["name"], "attended": p["played"], "kind": p["kind"]}
+                for p in _period()["people"] if p["played"]]
 
     # ── The reported bug ─────────────────────────────────────────────────
 
@@ -106,7 +115,7 @@ class TestAttendanceBetween(unittest.TestCase):
         self._session("G1", [(AMIT_A, "Amit", "amit_a"), (AMIT_B, "Amit", "amit_b"), (SOLO_ID, "Ravi", "ravi")],
                       proxies=["Guest"])
         self._session("G2", [(AMIT_A, "Amit", "amit_a"), (SOLO_ID, "Ravi", "ravi")], proxies=["Guest"])
-        sessions = len(self.db.get_rollcalls_between(CHAT_ID, WINDOW_START, WINDOW_END))
+        sessions = _period()["game_count"]
         for r in self._attendance():
             self.assertLessEqual(r["attended"], sessions,
                                  f"{r['name']}: {r['attended']} > {sessions} sessions")

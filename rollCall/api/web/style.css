@@ -1105,3 +1105,8 @@ body.tg-mode .brand-group-sel{background:rgba(127,127,127,.16);color:var(--text)
 .app-foot-btn:hover,.app-foot-btn:focus-visible{color:var(--text);background:var(--border,rgba(127,127,127,.15))}
 .app-foot-new{display:inline-block;width:7px;height:7px;border-radius:50%;background:#ef4444}
 .release-body{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.92rem;line-height:1.5;max-height:65vh;overflow-y:auto;padding:4px 2px 8px}
+
+/* Year / month in review (services/review.py) — the post's own text. */
+.review-btns{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.review-text{white-space:pre-wrap;font-size:.85rem;line-height:1.45;padding:10px 12px;margin-top:6px;
+  border-radius:10px;background:var(--card-bg2,rgba(127,127,127,.08));overflow-wrap:anywhere}

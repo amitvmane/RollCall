@@ -199,12 +199,14 @@ COMMANDS = [
     },
     {
         "name": "stats", "aliases": ["s"], "scope": "user", "category": "Stats & History",
-        "args": "[group | days [N] | top | ghost | @user | name]",
+        "args": "[group | year [YYYY] | month [YYYY-MM] | days [N] | top | ghost | @user | name]",
         "sample": "/stats top",
         "summary": "Attendance stats and leaderboard",
         "details": (
             "/stats              — your own attendance, voting, streak\n"
             "/stats group        — chat-wide attendance summary (incl. proxies)\n"
+            "/stats year [YYYY]  — the year in review (posted to the group on 1 Jan)\n"
+            "/stats month [YYYY-MM] — a month in review (the 1st-of-month card, in words)\n"
             "/stats days [N]     — which game days fill up, per limit (all games, or last N days)\n"
             "/stats top          — top 10 by real attendance (incl. proxies)\n"
             "/stats ghost        — no-show leaderboard\n"

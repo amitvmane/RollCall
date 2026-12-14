@@ -199,6 +199,23 @@ ledger rows unchanged since last night) and run in three places:
   sees, running commit vs checkout, on the newest backup) → ask → build.
 A new invariant goes in `data_audit.py` with a "break it, it bites" test.
 
+## Yearly and monthly reviews
+
+`services/review.py` is the one counter behind the 1 Jan year-in-review post,
+the 1st-of-month card, `/summary`, `/stats year|month` and the web Stats
+tab's Reviews. Each game counts once per PERSON (merged names folded, the
+leaderboard's fold), is filed by the local day it was PLAYED
+(`game_day`: set time, else opened, else closed — never just the close
+time), cancelled games excluded, played = IN and not marked absent. A group
+whose games start mid-period is reviewed from that day and says so; late
+drops say from when they were recorded. `periodic_jobs._monthly_digests`
+posts on the 1st from 09:00 (catches up to the 3rd), the yearly review right
+after December's card, both stamped before sending, skipped in shh mode;
+`_review_merge_nudges` names unmerged look-alike guest names from 20 Dec.
+The nightly audit checks the review's all-time count against the
+leaderboard person by person, and the functional stats season checks it
+against an independent ledger.
+
 ## Logging
 
 Prefer `logging.exception("context")` inside `except` blocks — it captures the traceback automatically. Do not use `traceback.format_exc()` interpolation. The bot supports `STRUCTURED_LOGS=true` to emit one-line JSON to stdout for log aggregators, and `SENTRY_DSN=...` (with `sentry-sdk` installed as an optional dep) for error reporting.

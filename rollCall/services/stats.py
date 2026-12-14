@@ -475,37 +475,30 @@ def voting_peak_times(chat_id: int, days: int = 90) -> dict:
 def period_summary(chat_id: int, days: int = 7) -> dict:
     """Recap of the last N days: sessions run, avg attendance, top attendees.
 
-    Powers /summary and the monthly season wrap-up card.
+    Powers /summary. Counted by services/review like the monthly and yearly
+    reviews: each game once per person (merged names folded), filed by the
+    day it was played, in the group's time zone (today and the N days before).
     """
-    from datetime import datetime, timedelta, timezone as _tz
-    import db as _db
+    from datetime import timedelta
+    from services import review as review_svc
 
-    end = datetime.now(_tz.utc)
-    start = end - timedelta(days=days)
-    start_s = start.strftime("%Y-%m-%d %H:%M:%S")
-    end_s = end.strftime("%Y-%m-%d %H:%M:%S")
-
-    sessions = _db.get_rollcalls_between(chat_id, start_s, end_s)
-    attendance = _db.get_attendance_between(chat_id, start_s, end_s)
-
-    total_slots = sum(int(s.get("in_count") or 0) for s in sessions)
-    n = len(sessions)
+    end = review_svc.today(chat_id) + timedelta(days=1)
+    r = review_svc.period(chat_id, end - timedelta(days=days + 1), end)
     return {
         "days": days,
         "sessions": [
             # When the game was played, not when the bot closed it (which
             # lags by days after an outage) — same rule as /history.
-            {"title": s.get("title"), "in_count": int(s.get("in_count") or 0),
-             "ended_at": session_display_date(s)}
-            for s in sessions
+            {"title": g["title"], "in_count": g["players"],
+             "ended_at": session_display_date(g)}
+            for g in reversed(r["games"])
         ],
-        "session_count": n,
-        "avg_attendance": round(total_slots / n, 1) if n else 0.0,
+        "session_count": r["game_count"],
+        "avg_attendance": r["avg_players"],
         "top_attendees": [
-            {"name": a["name"], "attended": int(a["attended"]),
-             "kind": a.get("kind", "real")}
-            for a in attendance[:5]
-        ],
+            {"name": p["name"], "attended": p["played"], "kind": p["kind"]}
+            for p in r["people"] if p["played"]
+        ][:5],
     }
 
 

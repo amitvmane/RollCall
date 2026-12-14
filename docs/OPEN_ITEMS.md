@@ -23,6 +23,21 @@ Legend: **you** = needs the owner (server, accounts, decisions) · **code** = ca
 | 8 | ~~Old number-based REST paths~~ — removed 2026-12-02 (owner brought the 2027-03-01 sunset forward); they answer 410 with the by-id path. | — | Done |
 | 9 | Optional, stronger human check: create a Cloudflare Turnstile widget, set `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` and `HUMAN_CHECK=turnstile`. The default self-hosted proof of work needs nothing. | you | Optional |
 
+## 2027 plan (agreed 2026-12-14)
+
+| When | Item | Who | Status |
+|------|------|-----|--------|
+| Dec 2026 | **Yearly + monthly review, posted automatically on 1 Jan** (after the December monthly card): every number exact — each game once per person, merged names folded, games filed by the day they were played; says from when the group's games are on record (a date, if after 1 Jan) to 31 Dec, and from when late drops were recorded. Preview with `/stats year`, `/stats month`, and on the web Stats tab. Admins told in late December of guest names still waiting to be merged. | code | Built 2026-12-14 — live after the next `make deploy` (before 31 Dec) |
+| Q1 | Owner items: revoke the bot token after 30-12-2026 (#1), non-root (#4), Renovate (#3). | you | Open |
+| Q1 | Late-drop penalty: pull the numbers from a backup, then decide (see "Later" below). | both | Open |
+| Q1 | Telegram 🕘 Versions screen shows the last team changes (web-only today); team-version checks in the nightly audit (none for ended games, at most 5 per game). | code | Open |
+| Q2 | Move the ~147 database calls off the bot's event loop (one slow query delays every vote in every group); first step to high availability. | code | Open |
+| Q2 | Split `db.py` (8,000+ lines) by area — votes, stats, money, teams, identity — no behaviour change. | code | Open |
+| Q2 | Quarterly restore drill: restore the newest off-site backup on a spare machine and run the data audit on it. | you | Open |
+| H2 | First API partner (#7), then the embeddable voting widget. | you + code | Open |
+| H2 | Ground suggestions Phase 1 (admin-entered grounds list), if groups ask. | code | Parked until asked |
+| H2 | Season tools: end-of-season recap and carry-over, on top of `/new_season`. | code | Open |
+
 ## Later / parked by you
 
 | Item | Status |
@@ -40,6 +55,7 @@ Legend: **you** = needs the owner (server, accounts, decisions) · **code** = ca
 
 ## Recently done
 
+- 2026-12-14 — Yearly + monthly review (`services/review.py`): the year in review posts on 1 Jan after December's card (catches up to 3 Jan; not in shh); `/stats year [YYYY]`, `/stats month [YYYY-MM]` and the web Stats tab's Reviews show the same text any time. One count for the card, `/summary` and the reviews: each game once per person with merged names folded (the monthly card and /summary counted a member and their merged guest name twice on one game, in the top list and in players per game), games filed by the day they were played in the group's zone (they went by when the bot closed them), from the group's first game on record if later than 1 Jan (said in the post), late drops with the date they were first recorded. From 20 Dec groups with unmerged look-alike guest names are told (once). Nightly audit: the review's all-time count = the leaderboard for every person, both ways; the functional stats season checks it against its ledger. Old `get_rollcalls_between` / `get_attendance_between` removed (their tests now run on the new service).
 - 2026-12-14 — A game with two of one person's names on it (a guest add and their own vote, merged later; or two merged guest names) counts once: /stats, the leaderboard, the portal and the web person view summed each name's games ("Played 4, Voted in 5" over 3 games). One rule, `db.get_person_game_breakdown` (per game: played if any row played, answer = strongest row); the nightly audit's independent recount counts distinct games, and turn-outs (list rows) may now exceed the sum of Played. Old dead helpers `_proxy_voted_count` / `_proxy_attendance_count` removed. Test fails on the old code.
 - 2026-12-13 — Deep review of everything not yet deployed (562d2b5..1998a0e: note-keeping votes, stats from history, data audit + deploy-diff, team versions). No correctness defects; verified: every end path deletes saved team versions, restore runs under the chat lock and redraws sheets outside it, team/version text is plain (no Markdown) and escaped on the web, the nightly audit and deploy-diff run in the bot image with a dummy token and on temp copies. Hardening: `.dockerignore` keeps `make deploy-diff`'s per-member dumps, `ux-walk/`, SQLite -wal/-shm files, test caches and `.claude/` out of the image (`tests/test_dockerignore.py`). One rare stats edge parked above (member + merged guest on one game).
 - 2026-12-12 — Team versions and log: every Publish is saved (`rollcall_team_versions`, newest 5 per rollcall, deleted at end, admin can clear); anyone who may edit restores one while unlocked (Telegram 🕘 Versions, web Teams card); a republish posts what changed since the last version; every team change is in `admin_actions` ('teams') with who did it, shown in Recent activity. Lineup posts lost their 'Made with RollCall · host' credit (3716959).

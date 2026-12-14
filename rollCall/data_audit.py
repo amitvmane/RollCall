@@ -173,6 +173,28 @@ def check_stats(chat_id: int, names: bool = False) -> list[str]:
         elif (int(pr["sessions_attended"]), int(pr["total_voted"])) != (played, voted):
             fails.append(f"{w}: portal {pr['sessions_attended']}/{pr['total_voted']} "
                          f"≠ /stats {played}/{voted}")
+
+    # The yearly / monthly reviews (services/review) count all of time the
+    # same way as the board: same games, same people, same numbers each.
+    import datetime as _d
+    from services import review as review_svc
+    allt = review_svc.period(chat_id, _d.date(1970, 1, 1), _d.date(2100, 1, 1))
+    if allt["game_count"] != games:
+        fails.append(f"review counts {allt['game_count']} games, /stats {games}")
+    on_board = {(("real", e["user_id"]) if e["kind"] == "real"
+                 else ("proxy", (e["display_name"] or "").lower())): e for e in board}
+    for p in allt["people"]:
+        e = on_board.get(p["key"])
+        if e is None:
+            fails.append(f"{_who({'user_id': p['key'][1]} if p['kind'] == 'real' else {'display_name': p['name']}, names)}: "
+                         "in the review, not on the leaderboard")
+        elif (p["played"], p["voted"]) != (e["sessions_attended"], e["total_sessions_voted"]):
+            fails.append(f"{_who(e, names)}: review {p['played']}/{p['voted']} "
+                         f"≠ leaderboard {e['sessions_attended']}/{e['total_sessions_voted']}")
+    in_review = {p["key"] for p in allt["people"]}
+    for key, e in on_board.items():
+        if key not in in_review and e["total_sessions_voted"]:
+            fails.append(f"{_who(e, names)}: on the leaderboard, missing from the review")
     return fails
 
 

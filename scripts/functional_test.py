@@ -1390,13 +1390,32 @@ async def phase_stats_season():
         if f"Voted in: {voted} of {len(played)} games" not in card or "Final answer per game" not in card:
             mismatches.append(f"/stats card: {card[:160]!r}")
 
+        # The yearly / monthly review (services/review): the same ledger, the
+        # numbers the group reads on 1 Jan. Every game here is played today.
+        from services import review as review_svc
+        yr = review_svc.year_review(chat, review_svc.today(chat).year)
+        expect("review games", yr["game_count"], len(played))
+        att = {uid: sum(1 for _, v, gh in played if v.get(uid) == "in" and uid not in gh)
+               for uid, _n, _u in members}
+        expect("review played per person",
+               {p["key"][1]: p["played"] for p in yr["people"] if p["played"]},
+               {u: a for u, a in att.items() if a})
+        expect("review turn-outs", yr["turnouts"], sum(att.values()))
+        expect("review players", yr["players"], len(players))
+        expect("review game sizes", sorted(g["players"] for g in yr["games"]),
+               sorted(sum(1 for u, c in v.items() if c == "in" and u not in gh) for _, v, gh in played))
+        bot_state._rate_limits.clear()
+        post = text_of(await feed("/stats year", me, chat_id=chat))
+        if played and f"🏟 {len(played)} game{'s' if len(played) != 1 else ''} played" not in post:
+            mismatches.append(f"/stats year: {post[:160]!r}")
+
         expect("busiest-time vote total", stats_svc.voting_peak_times(chat)["total_votes"],
                sum(len(v) for _, v, _ in played + cancelled))
         rt = stats_svc.response_time_board(chat)["entries"]
         expect("fastest voters duplicates", len({e["user_id"] for e in rt}), len(rt))
 
         record(f"Stats season (seed {seed}, {len(played)} played, {len(cancelled)} cancelled) "
-               "match an independent count: /stats, web, no-shows, history, peaks",
+               "match an independent count: /stats, web, no-shows, history, peaks, year review",
                not mismatches, "; ".join(mismatches[:6]))
 
 

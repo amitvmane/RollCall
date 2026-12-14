@@ -121,30 +121,41 @@ class TestPrevMonthWindow:
 # ── Period summary ────────────────────────────────────────────────────────────
 
 class TestPeriodSummary:
+    """/summary is services.review.period over the last N days (each game
+    once per person, filed by the day it was played)."""
+
+    def _period(self, games, people):
+        n = len(games)
+        turnouts = sum(g["players"] for g in games)
+        return {"games": games, "game_count": n, "people": people,
+                "avg_players": round(turnouts / n, 1) if n else 0.0}
+
     def test_empty_period(self):
-        from services import stats as stats_svc
-        import db as db_mod
-        with patch.object(db_mod, "get_rollcalls_between", return_value=[], create=True), \
-             patch.object(db_mod, "get_attendance_between", return_value=[], create=True):
+        from services import stats as stats_svc, review
+        with patch.object(review, "period", return_value=self._period([], [])), \
+             patch.object(review, "today", return_value=__import__("datetime").date(2026, 7, 5)):
             data = stats_svc.period_summary(-100, days=7)
         assert data["session_count"] == 0
         assert data["avg_attendance"] == 0.0
         assert data["top_attendees"] == []
 
     def test_avg_and_top(self):
-        from services import stats as stats_svc
-        import db as db_mod
-        sessions = [
-            {"id": 1, "title": "Sat Game", "ended_at": "2026-07-04 12:00:00", "in_count": 8},
-            {"id": 2, "title": "Wed Game", "ended_at": "2026-07-01 12:00:00", "in_count": 6},
+        from services import stats as stats_svc, review
+        games = [
+            {"id": 2, "title": "Wed Game", "ended_at": "2026-07-01 12:00:00", "players": 6},
+            {"id": 1, "title": "Sat Game", "ended_at": "2026-07-04 12:00:00", "players": 8},
         ]
-        attendance = [{"name": "Amit", "attended": 2}, {"name": "Ravi", "attended": 1}]
-        with patch.object(db_mod, "get_rollcalls_between", return_value=sessions, create=True), \
-             patch.object(db_mod, "get_attendance_between", return_value=attendance, create=True):
+        people = [{"name": "Amit", "played": 2, "kind": "real"},
+                  {"name": "Ravi", "played": 1, "kind": "real"},
+                  {"name": "Voted only", "played": 0, "kind": "real"}]
+        with patch.object(review, "period", return_value=self._period(games, people)), \
+             patch.object(review, "today", return_value=__import__("datetime").date(2026, 7, 5)):
             data = stats_svc.period_summary(-100, days=7)
         assert data["session_count"] == 2
         assert data["avg_attendance"] == 7.0
         assert data["top_attendees"][0] == {"name": "Amit", "attended": 2, "kind": "real"}
+        assert [t["name"] for t in data["top_attendees"]] == ["Amit", "Ravi"]
+        assert data["sessions"][0]["title"] == "Sat Game", "newest first"
 
 
 # ── Collector rotation ────────────────────────────────────────────────────────

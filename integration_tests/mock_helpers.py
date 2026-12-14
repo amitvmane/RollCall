@@ -120,7 +120,8 @@ def reset_db():
     # per-entity prefixes go: VAPID keys and the like are process-wide.
     for prefix in ("milestone_games:", "ghost_cancel_reversed:",
                    "vote_digest_snap:", "vote_digest_sent:", "geo:",
-                   "weather_early:", "weather_late:", "weather_warned:", "weather_last:"):
+                   "weather_early:", "weather_late:", "weather_warned:", "weather_last:",
+                   "monthly_digest:", "yearly_review:", "review_merge_nudge:"):
         try:
             cur.execute(f"DELETE FROM system_config WHERE key LIKE '{prefix}%'")
         except Exception:

@@ -2491,8 +2491,34 @@ function renderStats(d){
   ${peakHtml}
   ${_appUsageHtml(d.app_usage)}
   ${ghostRows?`<div class="stats-section-hdr">👻 Ghosts</div><div class="ghost-list">${ghostRows}</div>`:""}
-  ${lateRows?`<div class="stats-section-hdr" title="IN → OUT/MAYBE within ${n(d.late_drop_hours)}h of game time">⏰ Late drops <small>(within ${n(d.late_drop_hours)}h of game)</small></div><div class="ghost-list">${lateRows}</div>`:""}`;
+  ${lateRows?`<div class="stats-section-hdr" title="IN → OUT/MAYBE within ${n(d.late_drop_hours)}h of game time">⏰ Late drops <small>(within ${n(d.late_drop_hours)}h of game)</small></div><div class="ghost-list">${lateRows}</div>`:""}
+  ${_reviewHtml()}`;
 }
+
+// Year / month in review — the same text the group gets on the 1st
+// (services/review.py via /web/group/{token}/review; /stats year|month).
+let _reviewShown=null;
+function _reviewHtml(){
+  const now=new Date(),y=now.getFullYear(),m=now.getMonth()+1;
+  const lm=m===1?[y-1,12]:[y,m-1];
+  const btn=(label,yy,mm)=>`<button class="btn btn-secondary teams-btn" data-on-click="showReview" data-args="${rcArgs(yy,mm)}">${label}</button>`;
+  const names=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  return `<div class="stats-section-hdr">🎉 Reviews</div>
+  <div class="review-btns">${btn(`${y} so far`,y,0)}${btn(String(y-1),y-1,0)}${btn(`${names[m-1]} so far`,y,m)}${btn(`${names[lm[1]-1]} ${lm[0]}`,lm[0],lm[1])}</div>
+  <div id="review-out" class="review-text${_reviewShown?"":" hidden"}">${_reviewShown?esc(_reviewShown):""}</div>`;
+}
+window.showReview=async function(year,month){
+  const q=new URLSearchParams({year:String(year)});
+  if(Number(month))q.set("month",String(month));
+  try{
+    const res=await fetch(`/api/v1/web/group/${URL_TOKEN}/review?${q}`,{signal:AbortSignal.timeout(10000)});
+    const body=await res.json().catch(()=>({}));
+    if(!res.ok)throw new Error(typeof body.detail==="string"?body.detail:"Could not load the review");
+    _reviewShown=body.text;
+    const out=$("review-out");
+    if(out){out.textContent=body.text;out.classList.remove("hidden");out.scrollIntoView({behavior:"smooth",block:"nearest"});}
+  }catch(e){toast(e.message||"Could not load the review",3000);}
+};
 
 // "How the group uses the app" on the stats page — sent only to the app
 // owner (services/app_usage.can_see); everyone else gets no app_usage.

@@ -110,6 +110,10 @@ async def run_periodic_jobs() -> None:
     except Exception:
         logging.exception("[periodic] monthly digest sweep failed")
     try:
+        await _review_merge_nudges()
+    except Exception:
+        logging.exception("[periodic] review merge nudge sweep failed")
+    try:
         await _idle_reengagement()
     except Exception:
         logging.exception("[periodic] idle re-engagement sweep failed")
@@ -394,13 +398,18 @@ def _prev_month_window(now_local: datetime):
 
 
 async def _monthly_digests() -> None:
+    """On the 1st (from 09:00 local; caught up until the 3rd if the bot was
+    down): last month's wrap-up card, then — in January — the yearly review,
+    then the treasury statement. Each is stamped before sending, so a
+    restart never posts one twice."""
     import db as _db
+    from services import review as review_svc
 
-    since = (datetime.now(timezone.utc) - timedelta(days=35)).strftime("%Y-%m-%d %H:%M:%S")
+    since = (datetime.now(timezone.utc) - timedelta(days=400)).strftime("%Y-%m-%d %H:%M:%S")
     for chat_id in _db.get_active_group_chat_ids(since):
         tz = _tz_for(chat_id)
         now = datetime.now(tz)
-        if now.day != 1 or now.hour < 9:
+        if now.day > 3 or (now.day == 1 and now.hour < 9):
             continue
         month = now.strftime("%Y-%m")
         stamp_key = f"monthly_digest:{chat_id}"
@@ -409,35 +418,41 @@ async def _monthly_digests() -> None:
         _db.set_system_config(stamp_key, month)
 
         start_s, end_s, label = _prev_month_window(now)
+        last = now.date().replace(day=1) - timedelta(days=1)
+        from rollcall_manager import manager
+        quiet = manager.get_shh_mode(chat_id)
+        group_name = (_db.get_or_create_chat(chat_id) or {}).get("group_name") or "Our Group"
 
-        # Season wrap-up card — celebratory, respects shh mode.
+        # Season wrap-up card — celebratory, respects shh mode. Counted by
+        # services/review (each game once per person, merged names folded,
+        # games filed by the day they were played).
         try:
-            from rollcall_manager import manager
-            if not manager.get_shh_mode(chat_id):
-                sessions = _db.get_rollcalls_between(chat_id, start_s, end_s)
-                if len(sessions) >= 2:
-                    attendance = _db.get_attendance_between(chat_id, start_s, end_s)
-                    total = sum(int(s.get("in_count") or 0) for s in sessions)
-                    avg = round(total / len(sessions), 1)
-                    chat_row = _db.get_or_create_chat(chat_id)
+            if not quiet:
+                r = review_svc.month_review(chat_id, last.year, last.month, now=now.date())
+                if r["game_count"] >= 2:
                     from utils.card_gen import month_wrapup_card
                     buf = month_wrapup_card(
-                        chat_row.get("group_name") or "Our Group",
-                        label, len(sessions), avg,
+                        group_name, label, r["game_count"], r["avg_players"],
                         # Mark guests. A one-off name in the members list reads
                         # like a stranger crept into the stats; saying "guest"
                         # is both honest and how the group already thinks of
                         # someone added with /sif.
-                        [{"name": a["name"] + (" (guest)" if a.get("kind") == "proxy" else ""),
-                          "attended": a["attended"]} for a in attendance[:5]],
+                        [{"name": p["name"] + (" (guest)" if p["kind"] == "proxy" else ""),
+                          "attended": p["played"]} for p in r["people"] if p["played"]][:5],
                     )
+                    since_note = (f" (games on record from {r['start'].day} {r['start'].strftime('%b')})"
+                                  if r["from_record"] else "")
                     await bot.send_photo(
                         chat_id, buf,
-                        caption=f"🏆 {label} wrap-up — {len(sessions)} games, "
-                                f"{avg} players/game. Share it!",
+                        caption=f"🏆 {label} wrap-up — {r['game_count']} games, "
+                                f"{r['avg_players']} players/game{since_note}. Share it!",
                     )
         except Exception:
             logging.exception(f"[periodic] wrap-up card failed for chat {chat_id}")
+
+        # The yearly review — January only, after last month's card.
+        if now.month == 1:
+            await _yearly_review(chat_id, now.year - 1, now.date(), group_name, quiet)
 
         # Dues statement — money post, always sends (ledger durability rule).
         try:
@@ -458,6 +473,64 @@ async def _monthly_digests() -> None:
                     )
         except Exception:
             logging.exception(f"[periodic] dues statement failed for chat {chat_id}")
+
+
+async def _yearly_review(chat_id: int, year: int, today, group_name: str, quiet: bool) -> None:
+    """The year in review (services/review), posted once per group per year.
+    Celebratory, so shh mode skips it, like the monthly card."""
+    import db as _db
+    from services import review as review_svc
+    stamp_key = f"yearly_review:{chat_id}"
+    if quiet or _db.get_system_config(stamp_key) == str(year):
+        return
+    try:
+        r = review_svc.year_review(chat_id, year, now=today)
+        body = review_svc.text(r, group_name) if r["game_count"] >= 2 else None
+        if body is None:
+            return
+        _db.set_system_config(stamp_key, str(year))
+        from bot_state import send_long
+        await send_long(chat_id, body)
+        logging.info(f"[periodic] {year} review posted for chat {chat_id}")
+    except Exception:
+        logging.exception(f"[periodic] yearly review failed for chat {chat_id}")
+
+
+async def _review_merge_nudges() -> None:
+    """From 20 Dec (10:00 local), once a year per group: if guest names
+    still look like someone already in the group, say so before the 1 Jan
+    review — until an admin merges them (or marks them a different person),
+    the review counts them as two people. Silent when nothing is pending and
+    in shh mode (no review is posted there either)."""
+    import db as _db
+    since = (datetime.now(timezone.utc) - timedelta(days=400)).strftime("%Y-%m-%d %H:%M:%S")
+    for chat_id in _db.get_active_group_chat_ids(since):
+        now = datetime.now(_tz_for(chat_id))
+        if now.month != 12 or now.day < 20 or (now.day == 20 and now.hour < 10):
+            continue
+        stamp_key = f"review_merge_nudge:{chat_id}"
+        if _db.get_system_config(stamp_key) == str(now.year):
+            continue
+        _db.set_system_config(stamp_key, str(now.year))
+        try:
+            from rollcall_manager import manager
+            if manager.get_shh_mode(chat_id):
+                continue
+            from services.identity import review_queue
+            pending = review_queue(chat_id)["pending"]
+            if not pending:
+                continue
+            shown = ", ".join(pending[:8]) + (f" and {len(pending) - 8} more" if len(pending) > 8 else "")
+            await bot.send_message(
+                chat_id,
+                f"🧹 The {now.year} review posts here on 1 Jan.\n\n"
+                f"{len(pending)} guest name(s) look like someone already in the group: {shown}.\n"
+                "Until they are merged, the review counts them as separate people.\n\n"
+                "Admins: on the group's web page, Admin → Merge identities "
+                "(merge, or mark as a different person). Preview anytime: /stats year",
+            )
+        except Exception:
+            logging.exception(f"[periodic] review merge nudge failed for chat {chat_id}")
 
 
 # ── Idle-group re-engagement ──────────────────────────────────────────────────

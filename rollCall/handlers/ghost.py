@@ -49,8 +49,8 @@ def _ts() -> str:
 
 
 _GHOST_PROMPT = (
-    "📋 Tap a name for a no-show (👻), or ⏰ beside it if they came late. "
-    "Everyone else counts as on time. Then tap Done.\n"
+    "📋 For each player tap 👻 if they didn't show, or ⏰ if they came late "
+    "(one or the other). Everyone else counts as on time. Then tap Done.\n"
     "Someone who dropped to OUT too late to be replaced can be a no-show too — "
     "use the ＋ button to add them."
 )
@@ -327,8 +327,9 @@ def _fix_keyboard(cid: int, rc_db_id: int):
         data = (f"latefix_tp_{rc_db_id}_{callback_key(pname)}" if pname is not None
                 else f"latefix_t_{rc_db_id}_{u['user_id']}")
         marked = late_svc.who_key(u.get("user_id"), pname) in late
-        kb.row(InlineKeyboardButton(u.get("first_name") or pname or "?", callback_data=data),
-               InlineKeyboardButton("⏰ late ✓" if marked else "⏰", callback_data=data))
+        name = u.get("first_name") or pname or "?"
+        kb.row(InlineKeyboardButton(("⏰ " if marked else "") + name, callback_data=f"latefix_i_{rc_db_id}"),
+               InlineKeyboardButton("⏰ ✓" if marked else "⏰", callback_data=data))
     kb.add(InlineKeyboardButton("✅ Done", callback_data=f"latefix_d_{rc_db_id}"))
     return kb
 
@@ -387,6 +388,9 @@ async def late_fix_callback(call):
                               late=now_late, marked_by=call.from_user.id)
             await bot.answer_callback_query(call.id, "⏰ Late" if now_late else "✅ On time")
             await safe_edit_markup(cid, call.message.message_id, reply_markup=_fix_keyboard(cid, rc_db_id))
+            return
+        if kind == "i":
+            await bot.answer_callback_query(call.id, "Tap ⏰ to mark or unmark them late.")
             return
         if kind == "d":
             await _send_or_edit_tags(cid, rc_db_id)
@@ -463,6 +467,12 @@ async def ghost_callback_handler(call):
                 await safe_edit_text(cid, call.message.message_id,
                                      "✅ This session has already been reviewed.")
                 return
+
+        # ── ghost_info — a name button: it shows the mark, the buttons set it
+        if data.startswith("ghost_info_"):
+            await bot.answer_callback_query(
+                call.id, "Tap 👻 if they didn't show, or ⏰ if they came late.")
+            return
 
         # ── ghost_no ─────────────────────────────────────────────────────────
         if data.startswith("ghost_no_"):

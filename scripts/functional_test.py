@@ -2626,17 +2626,24 @@ async def run_all():
     out = await feed("/erc", ALICE)
     _ask = next((d for d in buttons_of(out) if d.startswith("ghost_yes_")), None)
     out = await feed_cb(_ask, ALICE) if _ask else []
-    _togs = {lbl: d for d, lbl in button_labels(out).items() if d.startswith("ghost_togp_")}
+    # Rows are [name] [👻] [⏰]: find each name's 👻 by its callback key.
+    from utils.text import callback_key as _ck
+    _rcid = _ask.rsplit("_", 1)[1] if _ask else ""
+    _datas = set(buttons_of(out))
+    _togs = {n: f"ghost_togp_{_rcid}_{_ck(n)}" for n in (_word, _guest)
+             if f"ghost_togp_{_rcid}_{_ck(n)}" in _datas}
     record("Absence review lists both long names, buttons within 64 bytes",
            _word in _togs and _guest in _togs and len(_bad_buttons) == _bad_before,
            f"buttons: {_togs}")
     for _name in (_word, _guest):
         if _name in _togs:
             out = await feed_cb(_togs[_name], ALICE)
+            _lbl = button_labels(out)
+            _other = _guest if _name == _word else _word
             record(f"...tapping {_name[:10]}… marks exactly them",
-                   [lbl for lbl in button_labels(out).values() if "👻" in lbl] == [f"👻 {_name}"]
-                   if _name == _word else f"👻 {_name}" in button_labels(out).values(),
-                   f"labels: {list(button_labels(out).values())}")
+                   _lbl.get(_togs[_name]) == "👻 ✓"
+                   and (_lbl.get(_togs.get(_other)) == "👻" if _name == _word else True),
+                   f"labels: {list(_lbl.values())}")
 
     record("Phase 7a -- no ERROR-level logs emitted", len(_errors) == 0,
            str(error_msgs()) if _errors else "")

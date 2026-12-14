@@ -759,22 +759,29 @@ def _fmt_ended_at(ended_at) -> str:
 
 # ── Ghost keyboard builder ────────────────────────────────────────────────────
 
-def _ghost_row(rc_db_id: int, u: dict, selected_ids: set, suffix: str = "") -> InlineKeyboardButton:
-    """One selectable candidate button for the ghost keyboard."""
+def _ghost_row(rc_db_id: int, u: dict, selected_ids: set, suffix: str = "",
+               late: set | None = None) -> list:
+    """One player's row in the post-game review: their name (showing the
+    mark, tapping it only explains), then 👻 no-show, then ⏰ late — only one
+    of the two can be on. `late=None` (a late drop-out, who never came):
+    no ⏰, only 👻."""
+    from services.late_arrivals import who_key
     proxy_name = u.get('proxy_name')
     if proxy_name is not None:
-        tick = "👻 " if proxy_name in selected_ids else ""
-        return InlineKeyboardButton(
-            f"{tick}{proxy_name}{suffix}",
-            callback_data=f"ghost_togp_{rc_db_id}_{callback_key(proxy_name)}"
-        )
-    uid = u['user_id']
-    name = u.get('first_name') or u.get('username') or str(uid)
-    tick = "👻 " if uid in selected_ids else ""
-    return InlineKeyboardButton(
-        f"{tick}{name}{suffix}",
-        callback_data=f"ghost_tog_{rc_db_id}_{uid}"
-    )
+        ident, name = proxy_name, proxy_name
+        ghost_data = f"ghost_togp_{rc_db_id}_{callback_key(proxy_name)}"
+    else:
+        ident = u['user_id']
+        name = u.get('first_name') or u.get('username') or str(ident)
+        ghost_data = f"ghost_tog_{rc_db_id}_{ident}"
+    is_ghost = ident in selected_ids
+    is_late = late is not None and who_key(u.get('user_id'), proxy_name) in late
+    mark = "👻 " if is_ghost else ("⏰ " if is_late else "")
+    row = [InlineKeyboardButton(f"{mark}{name}{suffix}", callback_data=f"ghost_info_{rc_db_id}"),
+           InlineKeyboardButton("👻 ✓" if is_ghost else "👻", callback_data=ghost_data)]
+    if late is not None:
+        row.append(_late_button(rc_db_id, u, late))
+    return row
 
 
 def _late_button(rc_db_id: int, u: dict, late: set) -> InlineKeyboardButton:
@@ -782,7 +789,7 @@ def _late_button(rc_db_id: int, u: dict, late: set) -> InlineKeyboardButton:
     from services.late_arrivals import who_key
     proxy_name = u.get('proxy_name')
     marked = who_key(u.get('user_id'), proxy_name) in late
-    label = "⏰ late ✓" if marked else "⏰"
+    label = "⏰ ✓" if marked else "⏰"
     if proxy_name is not None:
         return InlineKeyboardButton(label, callback_data=f"ghost_latep_{rc_db_id}_{callback_key(proxy_name)}")
     return InlineKeyboardButton(label, callback_data=f"ghost_late_{rc_db_id}_{u['user_id']}")
@@ -799,14 +806,13 @@ def _build_ghost_select_keyboard(rc_db_id: int, in_users: list, selected_ids: se
     button reveals them; once revealed they toggle through exactly the same
     callbacks, so a selected OUT member survives a keyboard rebuild.
     """
-    markup = InlineKeyboardMarkup(row_width=2)
-    # Each IN player: the name button marks a no-show (👻, as always) and
-    # the ⏰ beside it marks them late (services/late_arrivals). On time is
-    # the default; the two marks exclude each other.
+    markup = InlineKeyboardMarkup(row_width=3)
+    # Each IN player: [name] [👻 no-show] [⏰ late] (services/late_arrivals).
+    # On time is the default; the two marks exclude each other.
     from services.late_arrivals import late_keys
     late = late_keys(rc_db_id)
     for u in in_users:
-        markup.row(_ghost_row(rc_db_id, u, selected_ids), _late_button(rc_db_id, u, late))
+        markup.row(*_ghost_row(rc_db_id, u, selected_ids, late=late))
 
     out_users = out_users or []
     if out_users:
@@ -814,7 +820,7 @@ def _build_ghost_select_keyboard(rc_db_id: int, in_users: list, selected_ids: se
             markup.add(InlineKeyboardButton(
                 "— dropped out late —", callback_data=f"ghost_lessout_{rc_db_id}"))
             for u in out_users:
-                markup.add(_ghost_row(rc_db_id, u, selected_ids, suffix=" (was OUT)"))
+                markup.row(*_ghost_row(rc_db_id, u, selected_ids, suffix=" (was OUT)"))
         else:
             n_sel = sum(
                 1 for u in out_users

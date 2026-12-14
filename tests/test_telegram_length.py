@@ -127,9 +127,10 @@ class TestCallbackKeys(unittest.TestCase):
             # telebot is mocked in unit tests; a plain stand-in keeps the fields.
             with patch("bot_state.InlineKeyboardButton",
                        lambda text, callback_data: SimpleNamespace(text=text, callback_data=callback_data)):
-                btn = _ghost_row(2_147_483_647, {"proxy_name": name}, set())
-            self.assertLessEqual(len(btn.callback_data.encode()), 64, name)
-            self.assertIn(name, btn.text)  # the label still shows the full name
+                row = _ghost_row(2_147_483_647, {"proxy_name": name}, set(), late=set())
+            for btn in row:                 # name · 👻 · ⏰
+                self.assertLessEqual(len(btn.callback_data.encode()), 64, name)
+            self.assertIn(name, row[0].text)  # the label still shows the full name
 
     def test_key_maps_back_and_raw_names_still_work(self):
         from utils.text import callback_key, match_callback_name

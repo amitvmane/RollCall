@@ -68,19 +68,28 @@ class TestReviewPanel(_Review):
         await self._game()
         self.assertTrue(any("Anyone late or a no-show for 'Sunday'" in t for t in self.sent_texts()))
         await self._tap(f"ghost_yes_{self.rc_id}")
-        b = self._buttons()
-        self.assertEqual(b[A["first_name"]], f"ghost_tog_{self.rc_id}_{A['id']}")
         kb = get_mock_bot().edit_message_text.call_args.kwargs["reply_markup"]
-        self.assertEqual([x.callback_data for x in kb.keyboard if x.text == "⏰"],
-                         [f"ghost_late_{self.rc_id}_{u['id']}" for u in (A, B, C)])
+        rows = [(kb.keyboard[i].text, kb.keyboard[i + 1].callback_data, kb.keyboard[i + 2].callback_data)
+                for i in range(0, 9, 3)]
+        # Each row: [name] [👻] [⏰] — both marks in front of the name.
+        self.assertEqual(rows, [(u["first_name"], f"ghost_tog_{self.rc_id}_{u['id']}",
+                                 f"ghost_late_{self.rc_id}_{u['id']}") for u in (A, B, C)])
+        self.assertEqual(kb.keyboard[0].callback_data, f"ghost_info_{self.rc_id}")
 
     async def test_late_and_no_show_exclude_each_other(self):
         await self._game()
         await self._tap(f"ghost_yes_{self.rc_id}")
         await self._tap(f"ghost_late_{self.rc_id}_{A['id']}")
         self.assertEqual(late_svc.late_keys(self.rc_id), {f"u{A['id']}"})
-        self.assertIn("⏰ late ✓", self._buttons())
+        b = self._buttons()
+        self.assertIn("⏰ ✓", b)
+        self.assertIn(f"⏰ {A['first_name']}", b, "the name shows the mark")
         await self._tap(f"ghost_tog_{self.rc_id}_{A['id']}")          # now a no-show
+        self.assertEqual(late_svc.late_keys(self.rc_id), set())
+        b = self._buttons()
+        self.assertIn("👻 ✓", b)
+        self.assertNotIn("⏰ ✓", b, "only one of the two")
+        await self._tap(f"ghost_info_{self.rc_id}")                    # the name: only a hint
         self.assertEqual(late_svc.late_keys(self.rc_id), set())
         await self._tap(f"ghost_late_{self.rc_id}_{A['id']}")         # late again
         self.assertEqual(late_svc.late_keys(self.rc_id), {f"u{A['id']}"})

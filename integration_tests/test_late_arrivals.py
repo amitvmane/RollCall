@@ -22,6 +22,14 @@ def _last_rc_id():
 
 class _Review(IntegrationBase):
 
+    def setUp(self):
+        super().setUp()
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        bot = get_mock_bot()
+        bot.send_animation = AsyncMock(return_value=SimpleNamespace(message_id=777))
+        bot.edit_message_caption = AsyncMock()
+
     async def _game(self, guests=()):
         await self.toggle_ghost_tracking(self.msg("/toggle_ghost_tracking on", ADMIN_USER))
         await self.start_rc("Sunday")
@@ -48,7 +56,10 @@ class _Review(IntegrationBase):
         return {}
 
     def _tag_posts(self):
-        return [t for t in self.sent_texts() if t.startswith("📋 After")]
+        """The tag post: a GIF's caption when someone was late, else text."""
+        bot = get_mock_bot()
+        caps = [str(c.kwargs.get("caption", "")) for c in bot.send_animation.call_args_list]
+        return [t for t in self.sent_texts() + caps if t.startswith("📋 After")]
 
 
 class TestReviewPanel(_Review):
@@ -122,8 +133,9 @@ class TestReviewPanel(_Review):
         self.assertIn(f"Kiran (added by @{ADMIN_USER['username']})", post)
         self.assertIn(f"👻 No-show: @{C['username']}", post)
         self.assertNotIn(A["username"], post, "on time is never tagged")
-        sent = [c for c in get_mock_bot().send_message.call_args_list if str(c.args[1]).startswith("📋 After")]
-        self.assertEqual(sent[0].kwargs.get("parse_mode"), "HTML")
+        anim = get_mock_bot().send_animation.call_args
+        self.assertIn(anim.args[1], late_svc.LATE_GIFS, "a GIF from the owner's list")
+        self.assertEqual(anim.kwargs.get("parse_mode"), "HTML")
 
     async def test_only_admins_mark(self):
         await self._game()
@@ -215,10 +227,10 @@ class TestFixWindow(_Review):
         await self._fix(f"latefix_d_{self.rc_id}")
         self.assertEqual(late_svc.late_keys(self.rc_id), {f"u{B['id']}"})
         self.assertEqual(len(self._tag_posts()), 1, "edited, not posted again")
-        edits = [str(c.args[0]) for c in get_mock_bot().edit_message_text.call_args_list
-                 if c.args and str(c.args[0]).startswith("📋 After")]
-        self.assertTrue(edits and f"@{B['username']}" in edits[-1] and f"@{A['username']}" not in edits[-1],
-                        edits)
+        cap = get_mock_bot().edit_message_caption.call_args.kwargs
+        self.assertEqual(cap["message_id"], 777)
+        self.assertTrue(f"@{B['username']}" in cap["caption"] and f"@{A['username']}" not in cap["caption"],
+                        cap)
 
     async def test_a_no_show_cant_be_marked_late_in_the_fix(self):
         await self._reviewed_with_tags()
@@ -268,3 +280,40 @@ class TestAuditGuardsLateArrivals(_Review):
         found = data_audit.run_chat(CHAT_ID, only=("stats",))["stats"]
         self.assertTrue(any("both late and a no-show" in f for f in found), found)
         self.assertTrue(any("wasn't IN" in f for f in found), found)
+
+
+class TestLateGif(_Review):
+
+    async def _done(self, late=(), ghosts=()):
+        await self._game()
+        await self._tap(f"ghost_yes_{self.rc_id}")
+        for u in late:
+            await self._tap(f"ghost_late_{self.rc_id}_{u['id']}")
+        for u in ghosts:
+            await self._tap(f"ghost_tog_{self.rc_id}_{u['id']}")
+        await self._tap(f"ghost_done_{self.rc_id}")
+
+    async def test_a_random_gif_when_someone_was_late(self):
+        await self._done(late=[A])
+        bot = get_mock_bot()
+        self.assertEqual(bot.send_animation.call_count, 1)
+        url = bot.send_animation.call_args.args[1]
+        self.assertIn(url, late_svc.LATE_GIFS)
+        self.assertTrue(url.endswith(".gif"))
+        self.assertIn(f"⏰ Late: @{A['username']}", bot.send_animation.call_args.kwargs["caption"])
+
+    async def test_no_shows_alone_get_text_not_a_gif(self):
+        await self._done(ghosts=[C])
+        self.assertEqual(get_mock_bot().send_animation.call_count, 0)
+        self.assertEqual(len(self._tag_posts()), 1)
+
+    async def test_a_gif_that_fails_falls_back_to_text(self):
+        get_mock_bot().send_animation.side_effect = RuntimeError("wrong file identifier/HTTP URL specified")
+        await self._done(late=[A])
+        texts = [t for t in self.sent_texts() if t.startswith("📋 After")]
+        self.assertEqual(len(texts), 1)
+        self.assertIn(f"@{A['username']}", texts[0])
+
+    def test_the_gif_list_is_the_owners_six(self):
+        self.assertEqual(len(late_svc.LATE_GIFS), 6)
+        self.assertTrue(all(u.startswith("https://") and u.endswith(".gif") for u in late_svc.LATE_GIFS))

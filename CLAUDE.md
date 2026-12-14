@@ -110,7 +110,10 @@ who_key `u<id>`/`p<lower name>`), read by `identity_stats` (`late_arrivals`),
 `/stats`, the web Stats card and the reviews. Dues groups mark lateness with
 the penalty panel's late tiers, which write the same record. The web review
 (`/ghost/review`) takes `late_user_ids` / `late_proxy_names`. Done (Telegram
-or web) posts the tag message (on for every group; `/late_tags off` or the web
+or web) posts the tag message — when anyone was late, as the caption of a
+random GIF from `late_arrivals.LATE_GIFS` (owner's picks, checked by
+`LIVE_GIF_CHECK=1 pytest tests/test_late_gifs_live.py`; a failed GIF falls back
+to text; a fix edits the caption) — (on for every group; `/late_tags off` or the web
 toggle sets `chats.late_tags_off`; HTML; never in shh; nothing when nobody was
 late or a no-show) — nothing before Done. For 2 hours after Done the summary's
 "✏️ Fix late marks" (`latefix_*`) corrects late marks and EDITS the tag post;

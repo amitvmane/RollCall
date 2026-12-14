@@ -21,6 +21,28 @@ import html
 import db
 
 LATE_EMOJI = ("🐢", "🦥", "🐌", "😴", "🛌", "🚶", "⌛")
+
+# "You're late" GIFs chosen by the owner (2026-12-14), each checked by hand
+# (all animated GIFs, 32 KB–1.4 MB, well under Telegram's 20 MB for a file
+# sent by URL). One is picked at random for the tag post when anyone was
+# late, the post as its caption. Telegram fetches the URL itself; if that
+# fails, the post goes out as text. tests/test_late_gifs_live.py re-checks
+# every URL is still a GIF (network; skipped offline).
+LATE_GIFS = (
+    "https://media.giphy.com/media/8hm5dN7i1iyu9bn7HG/giphy.gif",    # hooded figure: YOU'RE LATE
+    "https://media.giphy.com/media/MXjkDOaUjZJHD6kVTx/giphy.gif",    # gnome: YOU ARE SO LATE
+    "https://media.giphy.com/media/jeZB670XGtRujeK97Z/giphy.gif",    # viking penguin: YOU'RE LATE!
+    "https://media.giphy.com/media/HAziL1WQw7cXtug7lQ/giphy.gif",    # grumpy cat: Too late
+    "https://media.giphy.com/media/muJtjFtlHcJoYRJI2Z/giphy.gif",    # tapping the watch
+    "https://media1.tenor.com/m/fFWEldpRMXsAAAAC/despicable-me-box-of-shame.gif",  # box of shame
+)
+
+
+def anyone_late(rollcall_id: int, ghost_ids: set) -> bool:
+    """Someone marked late who isn't also a no-show — the GIF's cue."""
+    ghost_keys = {who_key(g if isinstance(g, int) else None, g if isinstance(g, str) else None)
+                  for g in ghost_ids}
+    return bool(late_keys(rollcall_id) - ghost_keys)
 GHOST_EMOJI = ("👻", "🫥", "🙈", "🕳️")
 
 

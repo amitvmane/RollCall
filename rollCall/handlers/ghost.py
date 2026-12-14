@@ -3,6 +3,7 @@ Ghost tracking handlers: /toggle_ghost_tracking, /set_absent_limit, /clear_absen
 and the ghost_callback_handler (also handles reconf, proxy_add/cancel, delconf, ovrd, mabs).
 """
 import asyncio
+import html
 import logging
 from datetime import datetime
 
@@ -122,22 +123,50 @@ async def _post_late_tags(cid: int, rc_db_id: int, ghost_ids: set) -> None:
     await _send_or_edit_tags(cid, rc_db_id)
 
 
+_CAPTION_MAX = 1024          # Telegram's limit for a media caption
+
+
 async def _send_or_edit_tags(cid: int, rc_db_id: int) -> None:
+    """Send the tag post, or edit it after a fix. With anyone late it rides
+    as the caption of a random "you're late" GIF (late_arrivals.LATE_GIFS);
+    a GIF Telegram can't fetch, or a caption over the limit, falls back to a
+    plain message, so the post itself is never lost."""
     try:
         if manager.get_shh_mode(cid):
             return
+        import random
         from services import late_arrivals as late_svc
         entry = _late_fix.get((cid, rc_db_id)) or {"mid": None, "ghosts": set()}
+        ghosts = set(entry.get("ghosts") or ())
         row = db.get_rollcall(rc_db_id) or {}
-        text = late_svc.tag_post(cid, rc_db_id, row.get("title") or "", set(entry.get("ghosts") or ()))
+        text = late_svc.tag_post(cid, rc_db_id, row.get("title") or "", ghosts)
         if entry.get("mid"):
             if text is None and late_svc.tagging_on(cid):
-                text = f"📋 After '{row.get('title') or 'the game'}': nobody late — marks fixed."
-            if text:
+                text = f"📋 After '{html.escape(row.get('title') or 'the game')}': nobody late — marks fixed."
+            if not text:
+                return
+            if entry.get("kind") == "caption":
+                try:
+                    await bot.edit_message_caption(caption=text[:_CAPTION_MAX], chat_id=cid,
+                                                   message_id=entry["mid"], parse_mode="HTML")
+                except Exception as e:
+                    if "not modified" not in str(e).lower():
+                        raise
+            else:
                 await safe_edit_text(cid, entry["mid"], text, parse_mode="HTML")
-        elif text:
-            sent = await bot.send_message(cid, text, parse_mode="HTML")
-            entry["mid"] = getattr(sent, "message_id", None)
+            return
+        if not text:
+            return
+        if late_svc.anyone_late(rc_db_id, ghosts) and len(text) <= _CAPTION_MAX:
+            try:
+                sent = await bot.send_animation(cid, random.choice(late_svc.LATE_GIFS),
+                                                caption=text, parse_mode="HTML")
+                entry.update(mid=getattr(sent, "message_id", None), kind="caption")
+                return
+            except Exception:
+                logging.warning("late GIF failed for chat %s — sending the tags as text", cid)
+        sent = await bot.send_message(cid, text, parse_mode="HTML")
+        entry.update(mid=getattr(sent, "message_id", None), kind="text")
     except Exception:
         logging.exception("late tag post failed")
 

@@ -182,6 +182,8 @@ bot.answer_callback_query = AsyncMock(return_value=None)
 # handlers that produce match-day cards, receipts and CSV exports (the pillow
 # and matplotlib paths) can be exercised offline like everything else.
 bot.send_photo = _record("send_photo")
+bot.send_animation = _record("send_animation")        # late-tag GIF (services/late_arrivals)
+bot.edit_message_caption = _record("edit_message_caption")
 bot.edit_message_media = _record("edit_message_media")
 bot.send_document = _record("send_document")
 bot.pin_chat_message = _record("pin_chat_message")
@@ -1348,9 +1350,12 @@ async def phase_late_arrivals():
     await feed_cb(f"ghost_yes_{rc_id}", ALICE, chat_id=chat)
     await feed_cb(f"ghost_late_{rc_id}_{_VOTERS[0][0]}", ALICE, chat_id=chat)
     out = await feed_cb(f"ghost_done_{rc_id}", ALICE, chat_id=chat)
-    record("Done records the late mark and posts the opt-in tag",
-           late_svc.late_keys(rc_id) == {f"u{_VOTERS[0][0]}"} and "⏰ Late:" in text_of(out),
-           text_of(out)[-200:])
+    gifs = [(a, kw) for n, a, kw in out if n == "send_animation"]
+    record("Done records the late mark and posts a random late GIF with the tags as its caption",
+           late_svc.late_keys(rc_id) == {f"u{_VOTERS[0][0]}"} and len(gifs) == 1
+           and gifs[0][0][1] in late_svc.LATE_GIFS and "⏰ Late:" in gifs[0][1].get("caption", "")
+           and gifs[0][1].get("parse_mode") == "HTML",
+           str(gifs)[:300])
 
 
 async def phase_stats_season():

@@ -96,7 +96,7 @@ class TestReviewCounts(_Games):
     async def test_a_game_with_no_set_time_uses_the_groups_day_not_utc(self):
         """Opened 31 Dec 19:00 UTC = 1 Jan 00:30 IST: a 2027 game in India."""
         rid = await self.game("2026-06-01", ins=[A])
-        _set_dates(rid, finalize="", created="2026-12-31 19:00:00", ended="2027-01-01 08:00:00")
+        _set_dates(rid, created="2026-12-31 19:00:00", ended="2027-01-01 08:00:00")
         with db._cursor(commit=True) as cur:
             cur.execute(f"UPDATE rollcalls SET finalize_date = NULL WHERE id = {db.ph()}", (rid,))
         self.assertEqual(self.year(2026)["game_count"], 0)

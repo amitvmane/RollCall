@@ -87,7 +87,7 @@ class TestPlayedRule(IntegrationBase):
             self.assertEqual(badges.collect_badges(CHAT_ID, [(U["id"], "U")]), [])
             rc3 = await self._game(U)                 # real 3rd game
             lines = self.bs.bot.send_message.call_args_list
-            self.assertTrue(any("game #3" in str(c) for c in lines))
+            self.assertTrue(any("🏅 3rd game with the group" in str(c) for c in lines))
             # A no-show steps the count back; reaching 3 again is not re-announced.
             ghost_svc.review_session(CHAT_ID, rc3, {U["id"]})
             self.assertEqual(self._played(), 2)
@@ -96,7 +96,7 @@ class TestPlayedRule(IntegrationBase):
             db.reset_ghost_count(CHAT_ID, U["id"])
             await self._game(U)
             self.assertEqual(self._played(), 3)
-            self.assertFalse([l for l in badges.collect_badges(CHAT_ID, [(U["id"], "U")]) if "game #" in l])
+            self.assertFalse([h for h in badges.collect_badges(CHAT_ID, [(U["id"], "U")]) if h["kind"] == "games"])
         finally:
             badges.GAMES_MILESTONES = saved
 

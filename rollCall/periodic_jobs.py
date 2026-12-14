@@ -445,7 +445,7 @@ async def _monthly_digests() -> None:
                     await bot.send_photo(
                         chat_id, buf,
                         caption=f"🏆 {label} wrap-up — {r['game_count']} games, "
-                                f"{r['avg_players']} players/game{since_note}. Share it!",
+                                f"{r['avg_players']:g} players per game on average{since_note}. Share it!",
                     )
         except Exception:
             logging.exception(f"[periodic] wrap-up card failed for chat {chat_id}")

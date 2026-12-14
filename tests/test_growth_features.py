@@ -35,20 +35,25 @@ class TestCollectBadges:
              patch("services.identity.resolve_canonical", side_effect=_canon), \
              patch.object(badges_mod._db, "get_system_config", side_effect=store.get), \
              patch.object(badges_mod._db, "set_system_config", side_effect=store.__setitem__):
-            lines = badges_mod.collect_badges(-100, in_members)
+            hits = badges_mod.collect_badges(-100, in_members)
         self.store = store
-        return lines
+        return hits
+
+    @staticmethod
+    def _text(hits):
+        from services import badges as badges_mod
+        return badges_mod.render(hits) or ""
 
     def test_streak_milestone_fires_exactly_at_threshold(self):
-        lines = self._collect([(1, "Amit")], streaks={1: 5})
-        assert any("5-game streak" in l and "Amit" in l for l in lines)
+        hits = self._collect([(1, "Amit")], streaks={1: 5})
+        assert "🔥 5 games in a row: Amit" in self._text(hits)
 
     def test_no_badge_between_milestones(self):
         assert self._collect([(1, "Amit")], streaks={1: 6}, games={1: 11}) == []
 
     def test_games_milestone(self):
-        lines = self._collect([(1, "Ravi")], games={1: 50})
-        assert any("game #50" in l and "Ravi" in l for l in lines)
+        hits = self._collect([(1, "Ravi")], games={1: 50})
+        assert "🏅 50th game with the group: Ravi" in self._text(hits)
 
     def test_games_milestone_announced_only_once(self):
         """A no-show steps the count back; reaching 50 again must not repeat it."""
@@ -64,8 +69,8 @@ class TestCollectBadges:
         assert len(lines) == 2
 
     def test_proxy_member(self):
-        lines = self._collect([(None, "GuestRaj")], streaks={"GuestRaj": 5})
-        assert any("GuestRaj" in l for l in lines)
+        hits = self._collect([(None, "GuestRaj")], streaks={"GuestRaj": 5})
+        assert "GuestRaj" in self._text(hits)
 
     def test_member_and_merged_guest_both_in_count_once(self):
         def _canon_same(chat_id, user_id=None, proxy_name=None):
@@ -87,9 +92,31 @@ class TestCollectBadges:
             if user_id is not None:
                 raise RuntimeError("db down")
             return {"current_streak": 5, "sessions_attended": 0}
-        lines = self._collect([(1, "Broken"), (None, "Fine")], stats_fn=_stats)
-        assert any("Fine" in l for l in lines)
-        assert not any("Broken" in l for l in lines)
+        text = self._text(self._collect([(1, "Broken"), (None, "Fine")], stats_fn=_stats))
+        assert "Fine" in text
+        assert "Broken" not in text
+
+    def test_one_post_grouped_by_milestone_biggest_first(self):
+        """Not a line per player: everyone on the same milestone shares a line."""
+        hits = self._collect([(1, "Ravi"), (2, "Amit"), (3, "Neha"), (4, "Sam"), (5, "Raj")],
+                             streaks={1: 5, 2: 5, 3: 5, 4: 10}, games={5: 50, 4: 10})
+        assert self._text(hits).split("\n") == [
+            "🎉 Milestones",
+            "🏅 50th game with the group: Raj",
+            "🏅 10th game with the group: Sam",
+            "🔥 10 games in a row: Sam",
+            "🔥 5 games in a row: Ravi, Amit and Neha",
+        ]
+
+    def test_ordinals(self):
+        from services.badges import ordinal
+        assert [ordinal(n) for n in (1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 101, 111, 200)] == [
+            "1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "23rd",
+            "101st", "111th", "200th"]
+
+    def test_nothing_to_say_is_no_post(self):
+        from services.badges import render
+        assert render([]) is None
 
 
 # ── Monthly digest window ─────────────────────────────────────────────────────

@@ -303,12 +303,14 @@ def text(r: dict, group_name: str) -> str | None:
     title = (f"{r['year']} in review" if r["kind"] == "year"
              else f"{calendar.month_name[r['month']]} {r['year']} in review")
     lines = [f"🎉 {group_name} — {title}", period_line(r), ""]
-    lines.append(f"🏟 {n} game{'s' if n != 1 else ''} played")
-    lines.append(f"👥 {r['players']} {'people' if r['players'] != 1 else 'person'} played · "
-                 f"{r['turnouts']} turn-outs · {r['avg_players']} a game")
+    avg = r["avg_players"]
+    avg_s = str(int(avg)) if avg == int(avg) else str(avg)
+    lines.append(f"🏟 Games played: {n}")
+    lines.append(f"👥 Different players: {r['players']}")
+    lines.append(f"🙋 Average per game: {avg_s} player{'' if avg == 1 else 's'}")
     bg = r["best_game"]
     if bg and n > 1:
-        lines.append(f"📈 Biggest game: {bg['players']} on {bg['day'].strftime('%a')} {_d(bg['day'])}"
+        lines.append(f"📈 Biggest game: {bg['players']} players on {bg['day'].strftime('%a')} {_d(bg['day'])}"
                      + (f" — {bg['title']}" if bg["title"] else ""))
     if r["kind"] == "year" and len(r["by_month"]) > 1:
         (y, m), k = max(r["by_month"].items(), key=lambda kv: (kv[1], -kv[0][1]))

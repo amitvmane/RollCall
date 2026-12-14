@@ -1406,7 +1406,7 @@ async def phase_stats_season():
                sorted(sum(1 for u, c in v.items() if c == "in" and u not in gh) for _, v, gh in played))
         bot_state._rate_limits.clear()
         post = text_of(await feed("/stats year", me, chat_id=chat))
-        if played and f"🏟 {len(played)} game{'s' if len(played) != 1 else ''} played" not in post:
+        if played and f"🏟 Games played: {len(played)}" not in post:
             mismatches.append(f"/stats year: {post[:160]!r}")
 
         expect("busiest-time vote total", stats_svc.voting_peak_times(chat)["total_votes"],

@@ -120,4 +120,6 @@ async def end_rollcall(
         chat_id, f"🏁 '{title}' ended by {body.ended_by_name} (via API)."
     )
     await mirror_panel_to_telegram(chat_id, result.get("rc_number_ended_1based", idx + 1))
+    from handlers.lifecycle import announce_milestones
+    await announce_milestones(chat_id, result)
     return EndRollcallResponse(**result)

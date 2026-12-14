@@ -153,7 +153,7 @@ class TestReviewPeriod(_Games):
         body = review.text(self.year(), "Club")
         self.assertIn("📅 1 Jan – 31 Dec 2026", body)
         self.assertNotIn("on record from", body)
-        self.assertIn("🏟 2 games played", body)
+        self.assertIn("🏟 Games played: 2", body)
 
     async def test_the_running_year_says_so_far(self):
         await self.game("2026-03-14", ins=[A, B])
@@ -225,7 +225,7 @@ class TestNewYearPost(_Games):
         self.assertEqual(bot.send_photo.call_count, 1, "December card first")
         self.assertEqual(len(self._review_posts()), 1)
         body = self._review_posts()[0]
-        self.assertIn("🏟 2 games played", body)
+        self.assertIn("🏟 Games played: 2", body)
         self.assertIn("📅 6 Dec – 31 Dec 2026", body)
         await self._run_at(datetime(2027, 1, 1, 9, 6))
         await self._run_at(datetime(2027, 1, 2, 9, 0))
@@ -259,7 +259,7 @@ class TestStatsYearCommand(_Games):
         await self.game("2026-03-21", ins=[A])
         from handlers.stats import stats_command
         await stats_command(self.msg("/stats year 2026", A))
-        self.assertTrue(any("2026 in review" in t and "🏟 2 games played" in t for t in self.sent_texts()),
+        self.assertTrue(any("2026 in review" in t and "🏟 Games played: 2" in t for t in self.sent_texts()),
                         self.sent_texts())
 
     async def test_stats_month_and_bad_input(self):
@@ -356,3 +356,52 @@ class TestAuditGuardsTheReview(_Games):
                           [r for r in real(chat) if r["user_id"] == A["id"]][:1]):
             found = data_audit.run_chat(CHAT_ID, only=("stats",))["stats"]
         self.assertTrue(any("missing from the review" in f for f in found), found)
+
+
+class TestMilestonePost(_Games):
+    """One grouped milestone post per game, on every end path — the web end
+    used to drop it (and a games milestone, once collected, is gone)."""
+
+    def setUp(self):
+        super().setUp()
+        from services import badges
+        self._saved = badges.GAMES_MILESTONES
+        badges.GAMES_MILESTONES = (1,)
+        self.addCleanup(setattr, badges, "GAMES_MILESTONES", self._saved)
+
+    def _milestone_posts(self):
+        return [t for t in self.sent_texts() if t.startswith("🎉 Milestones")]
+
+    async def test_erc_posts_one_grouped_message(self):
+        await self.start_rc("Sunday")
+        await self.vote_in(A)
+        await self.vote_in(B)
+        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        self.assertEqual(self._milestone_posts(), [
+            f"🎉 Milestones — 'Sunday'\n🏅 1st game with the group: {A['first_name']} and {B['first_name']}"])
+
+    async def test_a_web_end_announces_milestones_too(self):
+        from fastapi.testclient import TestClient
+        from api.main import app
+        from api.identity import issue_identity_token
+        import os
+        self.enterContext(patch.dict(os.environ, {"TELEGRAM_TOKEN": "123456789:TEST_BOT_TOKEN_FOR_UNIT_TESTS_ONLY"}))
+        await self.start_rc("Sunday")
+        await self.vote_in(A)
+        db.set_web_admin(CHAT_ID, ADMIN_USER["id"], "Admin")
+        token = db.get_or_create_chat(CHAT_ID).get("group_web_token")
+        if not token:
+            from services.web import get_group_web_token
+            token = get_group_web_token(CHAT_ID)
+        res = TestClient(app).post(f"/api/v1/web/group/{token}/end-rollcall",
+                                   json={"id_token": issue_identity_token(ADMIN_USER["id"])})
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(self._milestone_posts(), [
+            f"🎉 Milestones — 'Sunday'\n🏅 1st game with the group: {A['first_name']}"])
+
+    async def test_quiet_in_shh_mode(self):
+        self.mgr.set_shh_mode(CHAT_ID, True)
+        await self.start_rc("Sunday")
+        await self.vote_in(A)
+        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        self.assertEqual(self._milestone_posts(), [])

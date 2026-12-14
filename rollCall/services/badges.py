@@ -42,14 +42,14 @@ def _games_milestone_once(chat_id: int, key: tuple, games: int) -> bool:
 
 
 def collect_badges(chat_id: int, in_members: list) -> list:
-    """Return badge announcement lines for members who just hit a milestone.
+    """Milestones members just hit: [{"kind": "games"|"streak", "n", "name"}].
 
     in_members — [(user_id_or_None, display_name)] for the final IN list of a
     just-ended rollcall. Must be called AFTER the DB end-rollcall commit so
-    the counts include the current game.
+    the counts include the current game. render() turns them into one post.
     """
     from services.identity import identity_stats
-    lines = []
+    hits = []
     seen = set()
     for uid, name in in_members:
         try:
@@ -63,10 +63,43 @@ def collect_badges(chat_id: int, in_members: list) -> list:
             streak = stats["current_streak"]
             games = stats["sessions_attended"]
 
-            if streak in STREAK_MILESTONES:
-                lines.append(f"🔥 {name} is on a {streak}-game streak!")
             if games in GAMES_MILESTONES and _games_milestone_once(chat_id, key, games):
-                lines.append(f"🏅 {name} just played game #{games} with this group!")
+                hits.append({"kind": "games", "n": games, "name": name})
+            if streak in STREAK_MILESTONES:
+                hits.append({"kind": "streak", "n": streak, "name": name})
         except Exception:
             logging.exception("collect_badges failed for member %s", name)
-    return lines
+    return hits
+
+
+def ordinal(n: int) -> str:
+    """1st, 2nd, 3rd, 4th … 11th, 12th, 13th … 21st, 100th."""
+    suffix = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suffix}"
+
+
+def _and(names: list) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def render(hits: list, title: str = "") -> str | None:
+    """One post for a game's milestones, grouped by milestone — biggest
+    first, games played before streaks — instead of a line per player:
+
+        🎉 Milestones — 'Sunday Football'
+        🏅 50th game with the group: Raj
+        🔥 5 games in a row: Ravi, Amit and Neha
+
+    None when nobody hit one. Plain text (names are never Markdown)."""
+    if not hits:
+        return None
+    groups: dict = {}
+    for h in hits:
+        groups.setdefault((h["kind"], int(h["n"])), []).append(h["name"])
+    order = sorted(groups, key=lambda k: (k[0] != "games", -k[1]))
+    lines = ["🎉 Milestones" + (f" — '{title}'" if title else "")]
+    for kind, n in order:
+        label = (f"🏅 {ordinal(n)} game with the group" if kind == "games"
+                 else f"🔥 {n} games in a row")
+        lines.append(f"{label}: {_and(groups[(kind, n)])}")
+    return "\n".join(lines)

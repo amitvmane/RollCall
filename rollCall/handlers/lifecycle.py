@@ -150,6 +150,24 @@ async def _redraw_renumbered_panels(cid: int, result: dict) -> None:
             await best_effort(_update_panel(cid, idx + 1, rollcall), "renumbered panel", cid)
 
 
+async def announce_milestones(cid: int, result: dict) -> None:
+    """One grouped post of the milestones an ended game produced
+    (services.badges.render) — for every way a game ends: /erc, the panel,
+    the scheduler, the web page and the API. Celebratory, so shh mode skips
+    it. Call outside the chat lock. A games milestone is remembered when it
+    is collected, so a path that skipped this post lost it for good."""
+    hits = result.get("badges") or []
+    if not hits or manager.get_shh_mode(cid):
+        return
+    try:
+        from services.badges import render
+        text = render(hits, (result.get("ended") or {}).get("title") or "")
+        if text:
+            await bot.send_message(cid, text)
+    except Exception:
+        logging.exception("Failed to send milestone announcement")
+
+
 async def _post_end_cleanup(cid: int, ended_number: int, result: dict, rc_title: str = "",
                             settle_nudge: bool = True, retired=_NOT_DONE) -> None:
     """Panel-ID cleanup, ghost prompt, and renumber announcements after a rollcall ends.
@@ -168,13 +186,7 @@ async def _post_end_cleanup(cid: int, ended_number: int, result: dict, rc_title:
         retired = _close_panel_bookkeeping(cid, ended_number, result, result.get("rc_db_id"))
     await _strip_panel(cid, retired)
 
-    # Achievement badges — celebratory, so they respect shh mode.
-    badges = result.get("badges") or []
-    if badges and not manager.get_shh_mode(cid):
-        try:
-            await bot.send_message(cid, "🎉 Milestones!\n" + "\n".join(badges))
-        except Exception:
-            logging.exception("Failed to send badge announcement")
+    await announce_milestones(cid, result)
 
     rc_db_id = result.get("rc_db_id")
     ghost_eligible = bool(result.get("ghost_eligible"))

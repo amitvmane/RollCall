@@ -772,6 +772,10 @@ async def web_end_rollcall(
     # header, and a web-triggered end must not be the one silent exception.
     await _send_event_notification(chat_id, f"🏁 '{title}' ended by {actor_name} (via web).")
     await _mirror_panel_to_telegram(chat_id, rc_num_ended)
+    # Milestones — the Telegram end paths post them; a web end used to drop
+    # them (and a games milestone, once collected, is never offered again).
+    from handlers.lifecycle import announce_milestones
+    await announce_milestones(chat_id, result)
 
     return WebEndRollcallResponse(ended=result["rc_number_ended_1based"])
 

@@ -335,8 +335,13 @@ class RollCall:
         # joined — "600 + 200" was split as 600200. An amount it can't read
         # (or nobody IN) shows no per-head figure rather than a wrong one.
         from services.dues import parse_fee_amount
-        _fee_num = parse_fee_amount(self.event_fee)
-        _ind_fee = (f"{_fee_num / len(self.inList):.2f}".rstrip("0").rstrip(".")
+        import money as _money
+        _cid = getattr(self, "chat_id", None)
+        _dec = _money.decimals(_cid) if _cid is not None else 0
+        _fee_num = parse_fee_amount(self.event_fee, _dec)
+        # The fee is read in the group's stored units (cents for USD); the
+        # per-head figure is shown in whole units, 2 places at most, as before.
+        _ind_fee = (f"{_fee_num / (10 ** _dec) / len(self.inList):.2f}".rstrip("0").rstrip(".")
                     if _fee_num is not None and len(self.inList) > 0 else None)
         from services.teams import summary_section
         _in_section = summary_section(self) or self.inListText()

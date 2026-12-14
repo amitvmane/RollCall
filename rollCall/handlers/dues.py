@@ -48,6 +48,7 @@ from services import dues as dues_svc
 from services import rollcalls as rollcalls_svc
 from utils.text import parse_rc_suffix as _parse_rc_suffix
 from handlers.lifecycle import _post_end_cleanup
+import money as _money
 
 
 def _require_dues_enabled(cid: int) -> None:
@@ -364,7 +365,7 @@ async def show_settle_confirm(cid: int, rollcall_id: int, title: str, mid: int |
     Preset subsidy buttons ARE the confirmation — tapping one directly closes
     the game with that amount, no separate extra tap required."""
     row = _db.get_rollcall(rollcall_id) or {}
-    ground_cost = dues_svc._parse_ground_cost(row.get("event_fee"))
+    ground_cost = dues_svc._parse_ground_cost(row.get("event_fee"), cid)
     in_count = len(_db.get_rollcall_in_users(rollcall_id))
     step = dues_svc.get_dues_settings(cid)["dues_round_step"]
     per_head = 0
@@ -374,15 +375,16 @@ async def show_settle_confirm(cid: int, rollcall_id: int, title: str, mid: int |
 
     text = (
         f"💰 *{_esc_md(title)}* — ready to close\n"
-        f"₹{ground_cost} ÷ {in_count} player{'s' if in_count != 1 else ''} → ₹{per_head}/head (no subsidy)\n"
-        f"Fund balance: ₹{fund_balance}"
+        f"{_money.fmt(cid, ground_cost)} ÷ {in_count} player{'s' if in_count != 1 else ''} → {_money.fmt(cid, per_head)}/head (no subsidy)\n"
+        f"Fund balance: {_money.fmt(cid, fund_balance)}"
     )
     from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
     markup = InlineKeyboardMarkup(row_width=3)
     markup.row(
         InlineKeyboardButton("No subsidy", callback_data=f"settle_confirm:{rollcall_id}:0"),
-        InlineKeyboardButton("−₹50", callback_data=f"settle_confirm:{rollcall_id}:50"),
-        InlineKeyboardButton("−₹100", callback_data=f"settle_confirm:{rollcall_id}:100"),
+        # Presets sized for the currency (₹50/₹100, $5/$10 — money.typical).
+        *[InlineKeyboardButton(f"−{_money.fmt(cid, a)}", callback_data=f"settle_confirm:{rollcall_id}:{a}")
+          for a in (_money.typical(cid, 50), _money.typical(cid, 100))],
     )
     markup.row(
         InlineKeyboardButton("✏️ Custom amount", callback_data=f"settle_custom:{rollcall_id}"),
@@ -441,7 +443,7 @@ async def settle_custom_callback(call):
         await bot.answer_callback_query(call.id)
         await safe_edit_text(
             cid, call.message.message_id,
-            f"✏️ Reply with the subsidy amount (₹) for *{_esc_md(title)}*, or 0 for none.",
+            f"✏️ Reply with the subsidy amount ({_money.symbol(cid).strip()}) for *{_esc_md(title)}*, or 0 for none.",
             parse_mode="Markdown",
         )
         from telebot.types import InlineKeyboardMarkup
@@ -474,7 +476,7 @@ def _is_subsidy_reply(m) -> bool:
     return (m.from_user is not None
             and m.text is not None
             and _pending_live(_pending_subsidy_input, (m.chat.id, m.from_user.id))
-            and m.text.strip().lstrip("-").isdigit())
+            and _money.looks_like_amount(m.text.strip()))
 
 
 @bot.message_handler(func=_is_subsidy_reply)
@@ -485,7 +487,7 @@ async def settle_subsidy_reply(message):
         pending = _pending_subsidy_input.pop((cid, uid), None)
         if not pending:
             return
-        subsidy = int(message.text.strip())
+        subsidy = _money.parse(cid, message.text.strip(), what="Subsidy")
 
         async with manager.get_chat_write_lock(cid):
             result = await dues_svc.close_game(
@@ -559,10 +561,7 @@ async def settle_dues(message):
 
         subsidy = 0
         if args:
-            try:
-                subsidy = int(args[0])
-            except ValueError:
-                raise incorrectParameter("Subsidy must be a whole number (₹). Example: /settle_dues 60")
+            subsidy = _money.parse(cid, args[0], what="Subsidy")
 
         async with manager.get_chat_write_lock(cid):
             result = await dues_svc.close_game(
@@ -645,13 +644,13 @@ async def waive(message):
         # token, so multi-word proxy names (e.g. "Team B") resolve correctly
         # instead of the old fixed args[0]/args[1] split truncating the name.
         amount_idx = next(
-            (i for i, tok in enumerate(args) if i > 0 and tok.lstrip("-").isdigit()),
+            (i for i, tok in enumerate(args) if i > 0 and _money.looks_like_amount(tok)),
             None,
         )
         if amount_idx is None:
-            raise incorrectParameter("Amount must be a whole number. Example: /waive Alice 75 injured")
+            raise incorrectParameter("Add the amount after the name. Example: /waive Alice 75 injured")
         name = " ".join(args[:amount_idx])
-        amount = int(args[amount_idx])
+        amount = _money.parse(cid, args[amount_idx])
         reason = " ".join(args[amount_idx + 1:])
 
         async with manager.get_chat_write_lock(cid):
@@ -906,6 +905,8 @@ def _looks_like_vpa_reply(text: str) -> bool:
 
 
 async def _offer_collector_upi(cid: int, rc_idx: int, uid: int, target_name: str) -> None:
+    if not _money.upi_ok(cid):
+        return  # UPI is INR-only; other groups pay to the group's payment details
     last_upi = _db.get_last_collector_upi(cid, uid)
     if not last_upi:
         return  # first-time collector — group UPI fallback, current behavior
@@ -1079,12 +1080,9 @@ async def mark_paid(message):
             return
 
         amount = None
-        if len(args) >= 2:
-            try:
-                amount = int(args[-1])
-                args = args[:-1]
-            except ValueError:
-                pass
+        if len(args) >= 2 and _money.looks_like_amount(args[-1]):
+            amount = _money.parse(cid, args[-1])
+            args = args[:-1]
         name = " ".join(args)
 
         is_admin = await admin_rights(message, manager) is not False
@@ -1117,13 +1115,13 @@ async def reimburse(message):
         # Same multi-word-name handling as /waive — scan for the amount
         # token instead of assuming the name is always exactly args[0].
         amount_idx = next(
-            (i for i, tok in enumerate(args) if i > 0 and tok.lstrip("-").isdigit()),
+            (i for i, tok in enumerate(args) if i > 0 and _money.looks_like_amount(tok)),
             None,
         )
         if amount_idx is None:
-            raise incorrectParameter("Amount must be a whole number.")
+            raise incorrectParameter("Add the amount after the name. Example: /reimburse Alice 200 balls")
         name = " ".join(args[:amount_idx])
-        amount = int(args[amount_idx])
+        amount = _money.parse(cid, args[amount_idx])
         reason = " ".join(args[amount_idx + 1:])
 
         async with manager.get_chat_write_lock(cid):
@@ -1192,7 +1190,7 @@ async def cancel_game_dues(message):
         text = (
             f"🔁 *Cancel dues for {_esc_md(closure['title'])}?*\n"
             f"{closure['in_count']} player{'s' if closure['in_count'] != 1 else ''} "
-            f"× ₹{closure['per_head']} (ground ₹{closure['ground_cost']})\n\n"
+            f"× {_money.fmt(cid, closure['per_head'])} (ground {_money.fmt(cid, closure['ground_cost'])})\n\n"
             "Every charge from this game is reversed (payments stay as credits) "
             "and it goes back to /settle_dues to be re-closed."
         )
@@ -1273,14 +1271,14 @@ async def my_dues(message):
             await bot.send_message(cid, "✅ You have no outstanding dues.")
             return
 
-        lines = [f"💰 *Your dues:* ₹{balance}" if balance > 0
-                 else f"💳 *Your balance:* ₹{abs(balance)} credit"]
+        lines = [f"💰 *Your dues:* {_money.fmt(cid, balance)}" if balance > 0
+                 else f"💳 *Your balance:* {_money.fmt(cid, abs(balance))} credit"]
         if entries:
             lines.append("\n*Recent entries:*")
             for e in entries[:5]:
                 sign = "+" if e["amount"] > 0 else ""
                 memo = _esc_md(e.get("memo") or "")
-                lines.append(f"  {sign}₹{e['amount']} {_esc_md(e['entry_type'])} {memo}")
+                lines.append(f"  {sign}{_money.fmt(cid, e['amount'])} {_esc_md(e['entry_type'])} {memo}")
 
         settings = dues_svc.get_dues_settings(cid)
         if balance > 0:
@@ -1319,7 +1317,7 @@ async def dues(message):
             name = _esc_md(b["member_name"])
             bal = b["balance"]
             icon = "🔴" if bal > 0 else ("🟢" if bal < 0 else "⚪")
-            lines.append(f"{icon} {name}: ₹{bal}")
+            lines.append(f"{icon} {name}: {_money.fmt(cid, bal)}")
 
         await send_md_fallback(cid, "\n".join(lines))
     except Exception as e:
@@ -1337,7 +1335,7 @@ async def fund(message):
         bal = result["fund_balance"]
         await bot.send_message(
             cid,
-            f"🏦 *Group fund balance:* ₹{bal}\n"
+            f"🏦 *Group fund balance:* {_money.fmt(cid, bal)}\n"
             "_(Balance = booked amounts; not necessarily cash in hand.)_",
             parse_mode="Markdown",
         )
@@ -1376,7 +1374,7 @@ async def fund_history(message):
             sign = "+" if t["amount"] > 0 else ""
             ts = str(t.get("created_at", ""))[:10]
             desc = _esc_md(t.get("description", ""))
-            lines.append(f"  {sign}₹{t['amount']} {_esc_md(t['txn_type'])} — {desc} [{ts}]")
+            lines.append(f"  {sign}{_money.fmt(cid, t['amount'])} {_esc_md(t['txn_type'])} — {desc} [{ts}]")
 
         await send_md_fallback(cid, "\n".join(lines))
     except Exception as e:
@@ -1396,10 +1394,7 @@ async def log_expense(message):
         args = _parse_args(message.text)
         if len(args) < 2:
             raise parameterMissing("Usage: /log_expense <amount> <description>")
-        try:
-            amount = int(args[0])
-        except ValueError:
-            raise incorrectParameter("Amount must be a whole number. Example: /le 150 new balls")
+        amount = _money.parse(cid, args[0])
         description = " ".join(args[1:])
 
         result = dues_svc.log_expense(
@@ -1424,10 +1419,7 @@ async def fund_topup(message):
         args = _parse_args(message.text)
         if not args:
             raise parameterMissing("Usage: /fund_topup <amount> [description]")
-        try:
-            amount = int(args[0])
-        except ValueError:
-            raise incorrectParameter("Amount must be a whole number. Example: /fund_topup 500 donations")
+        amount = _money.parse(cid, args[0])
         description = " ".join(args[1:]) if len(args) > 1 else "manual top-up"
 
         result = dues_svc.fund_topup(
@@ -1537,10 +1529,7 @@ async def add_penalty(message):
                 "  /add_penalty very_late 100 mins:20 significantly late\n"
                 "  /add_penalty no_show 200 ditch missed the game"
             )
-        try:
-            amount = int(args[1])
-        except ValueError:
-            raise incorrectParameter("Amount must be a whole number (₹). Example: /add_penalty ditch 200")
+        amount = _money.parse(cid, args[1], what="Penalty amount")
 
         name = args[0]
         mins_threshold = None
@@ -1674,16 +1663,41 @@ async def set_round_step(message):
         args = _parse_args(message.text)
         if not args:
             raise parameterMissing("Usage: /set_round_step <step>  e.g. /set_round_step 5")
-        try:
-            step = int(args[0])
-        except ValueError:
-            raise incorrectParameter("Step must be a positive whole number.")
+        step = _money.parse(cid, args[0], what="Step")
+        if step <= 0:
+            raise incorrectParameter("Step must be more than zero.")
         result = dues_svc.set_round_step(
             cid, step,
             message.from_user.id,
             message.from_user.first_name or "Admin",
         )
         await send_md_fallback(cid, result["announcement"])
+    except Exception as e:
+        await reply_error(message, e)
+
+
+# ── /currency ──────────────────────────────────────────────────────────────────
+
+@bot.message_handler(func=lambda m: _cmd(m.text) == "/currency")
+async def currency_cmd(message):
+    """Show the group's currency; admins set it while no money is on record."""
+    try:
+        cid = message.chat.id
+        args = _parse_args(message.text)
+        if not args:
+            m = _money.meta(cid)
+            await bot.send_message(
+                cid,
+                f"💱 This group's currency: {m['code']} ({m['symbol'].strip()})"
+                + (f", amounts with {m['decimals']} decimals" if m["decimals"] else ", whole amounts")
+                + ".\nAdmins can change it before any money is recorded: /currency USD\n"
+                f"Codes: {', '.join(sorted(_money.CURRENCIES))}")
+            return
+        if await admin_rights(message, manager) is False:
+            raise insufficientPermissions("Admin only: /currency <code>")
+        result = dues_svc.set_currency(cid, args[0], message.from_user.id,
+                                       message.from_user.first_name or "Admin")
+        await bot.send_message(cid, result["announcement"])
     except Exception as e:
         await reply_error(message, e)
 
@@ -1711,7 +1725,7 @@ def _dues_setup_card(cid: int):
                  else "◻ Treasury UPI: optional (penalties/fund) — falls back to group UPI")
     lines.append(f"✅ Penalty tiers: {len(tiers)} defined (see `/penalties`)" if tiers
                  else "⚠️ Penalty tiers: none — `/add_penalty <name> <amount>`")
-    lines.append(f"✅ Rounding: ₹{s['dues_round_step']} per-head steps (`/set_round_step`)")
+    lines.append(f"✅ Rounding: {_money.fmt(cid, s['dues_round_step'])} per-head steps (`/set_round_step`)")
     lines.append("")
     if upi:
         lines.append("All set — `/src` starts a game, `/settle_dues` closes the books after.")
@@ -1749,9 +1763,9 @@ async def enable_dues(message):
             cid,
             "✅ *Dues & Treasury enabled* for this group.\n\n"
             "Default penalty tiers seeded (edit with `/add_penalty` / `/remove_penalty`):\n"
-            "• *late\\_short* ₹50 — under 15 min late\n"
-            "• *late\\_long* ₹100 — 15+ min late\n"
-            "• *ditch* ₹200 — no-show / absent",
+            f"• *late\\_short* {_money.fmt(cid, _money.typical(cid, 50))} — under 15 min late\n"
+            f"• *late\\_long* {_money.fmt(cid, _money.typical(cid, 100))} — 15+ min late\n"
+            f"• *ditch* {_money.fmt(cid, _money.typical(cid, 200))} — no-show / absent",
             parse_mode="Markdown",
         )
         text, markup = _dues_setup_card(cid)
@@ -1900,7 +1914,7 @@ async def new_season_cmd(message):
         preview = dues_svc.new_season_preview(cid)
         if not preview["members"] and preview["fund_balance"] == 0:
             await bot.send_message(
-                cid, "Nothing to reset — all balances and the fund are already at ₹0.")
+                cid, f"Nothing to reset — all balances and the fund are already at {_money.fmt(cid, 0)}.")
             return
 
         lines = [
@@ -1909,11 +1923,11 @@ async def new_season_cmd(message):
             f"This will clear {preview['members']} balance{'s' if preview['members'] != 1 else ''}:",
         ]
         if preview["owed_total"]:
-            lines.append(f"• ₹{preview['owed_total']} still owed — will be *forgiven, not collected*")
+            lines.append(f"• {_money.fmt(cid, preview['owed_total'])} still owed — will be *forgiven, not collected*")
         if preview["credit_total"]:
-            lines.append(f"• ₹{preview['credit_total']} in member credits — will be cleared")
+            lines.append(f"• {_money.fmt(cid, preview['credit_total'])} in member credits — will be cleared")
         lines += [
-            f"• Group fund: ₹{preview['fund_balance']}",
+            f"• Group fund: {_money.fmt(cid, preview['fund_balance'])}",
             "",
             "History is kept (nothing is deleted) and every clearing posts to "
             "this chat. Choose what happens to the fund:",
@@ -2118,11 +2132,15 @@ async def dues_report(message):
 # ── Background helpers ────────────────────────────────────────────────────────
 
 async def _send_close_qr(cid: int, upi: str, per_head: int) -> None:
-    """Send QR code + VPA text for the per-head amount after /settle_dues."""
+    """Send QR code + VPA text for the per-head amount after /settle_dues.
+    UPI groups (INR) only — a UPI QR carries cu=INR; other groups already
+    have "Pay X to: <details>" in the close post."""
+    if not _money.upi_ok(cid):
+        return
     try:
         from utils.card_gen import qr_png
         buf     = qr_png(upi, per_head)
-        caption = f"💳 Pay *₹{per_head}* to: `{upi}`\n_Scan QR or copy the VPA above._"
+        caption = f"💳 Pay *{_money.fmt(cid, per_head)}* to: `{upi}`\n_Scan QR or copy the VPA above._"
         await bot.send_photo(cid, buf, caption=caption, parse_mode="Markdown")
     except Exception:
         logging.exception("_send_close_qr failed")
@@ -2141,6 +2159,8 @@ async def _send_close_receipt(cid: int, result: dict) -> None:
             in_count     = result.get("in_count", 0),
             fund_balance = result.get("fund_balance_after", 0),
             balances     = balances,
+            money        = (None if _money.upi_ok(cid)       # INR keeps its "Rs.300"
+                            else (lambda v: f"{_money.currency_of(cid)} {_money.number(cid, v)}")),
         )
         await bot.send_photo(cid, buf, caption="📊 Balance sheet after close")
     except Exception:
@@ -2169,21 +2189,21 @@ async def _send_dues_dms(cid: int, result: dict) -> None:
         if is_proxy:
             body = (
                 f"📢 *Dues reminder*\n"
-                f"Your proxy *{_esc_md(name)}* owes *₹{balance}* to the group."
+                f"Your proxy *{_esc_md(name)}* owes *{_money.fmt(cid, balance)}* to the group."
             )
         else:
-            body = f"📢 *Dues reminder*\nYou owe *₹{balance}* to the group."
+            body = f"📢 *Dues reminder*\nYou owe *{_money.fmt(cid, balance)}* to the group."
 
         if upi:
-            body += f"\n💳 Pay ₹{balance} to: `{upi}`"
+            body += f"\n💳 Pay {_money.fmt(cid, balance)} to: `{upi}`"
 
         try:
             await send_md_fallback(uid, body)
             sent += 1
         except Exception:
             failed.append(name)
-        push_body = (f"Your proxy {name} owes ₹{balance} to the group." if is_proxy
-                     else f"You owe ₹{balance} to the group.")
+        push_body = (f"Your proxy {name} owes {_money.fmt(cid, balance)} to the group." if is_proxy
+                     else f"You owe {_money.fmt(cid, balance)} to the group.")
         await push_svc.notify_users(cid, [uid], "📢 Dues reminder", push_body, tag="dues")
 
     # Guests (no Telegram): a debt kept under a guest's name has no DM and,
@@ -2191,7 +2211,7 @@ async def _send_dues_dms(cid: int, result: dict) -> None:
     # guest is the one way to reach them (services.push guest matching).
     for b in result.get("members_owed", []):
         if b.get("user_id") is None and b.get("member_name"):
-            body = f"You owe ₹{b['balance']} to the group." + (f" Pay to {upi}." if upi else "")
+            body = f"You owe {_money.fmt(cid, b['balance'])} to the group." + (f" Pay to {upi}." if upi else "")
             await push_svc.notify_users(cid, [b["member_name"]], "📢 Dues reminder", body, tag="dues")
 
     if failed or sent:
@@ -2224,15 +2244,15 @@ async def adjust_dues(message):
         # ("Ravi Kumar 300 old dues"). Signed, because a credit is valid here.
         amount_idx = next(
             (i for i, tok in enumerate(args)
-             if i > 0 and re.fullmatch(r"[+-]?\d+", tok)),
+             if i > 0 and _money.looks_like_amount(tok)),
             None,
         )
         if amount_idx is None:
             raise incorrectParameter(
-                "Amount must be a whole number. Example: /adjust_dues Alice 300 old dues"
+                "Add the amount after the name. Example: /adjust_dues Alice 300 old dues"
             )
         name = " ".join(args[:amount_idx])
-        amount = int(args[amount_idx])
+        amount = _money.parse(cid, args[amount_idx])
         reason = " ".join(args[amount_idx + 1:])
 
         async with manager.get_chat_write_lock(cid):
@@ -2245,8 +2265,8 @@ async def adjust_dues(message):
         sign = "+" if r["amount"] > 0 else "−"
         lines = [
             f"🧾 *Dues adjusted* — {_esc_md(r['member_name'])}",
-            f"{sign}₹{abs(r['amount'])} · {_esc_md(r['reason'])}",
-            f"Balance now: *₹{r['balance']}*",
+            f"{sign}{_money.fmt(cid, abs(r['amount']))} · {_esc_md(r['reason'])}",
+            f"Balance now: *{_money.fmt(cid, r['balance'])}*",
         ]
         if r["is_new_name"]:
             lines.append(
@@ -2290,7 +2310,7 @@ async def import_dues(message):
                                       preview=True)
             rows = "\n".join(
                 f"  • {_esc_md(e['member_name'])} — "
-                f"{'+' if e['amount'] > 0 else '−'}₹{abs(e['amount'])}"
+                f"{'+' if e['amount'] > 0 else '−'}{_money.fmt(cid, abs(e['amount']))}"
                 f"{(' · ' + _esc_md(e['reason'])) if e['reason'] else ''}"
                 for e in r["entries"]
             )
@@ -2298,7 +2318,7 @@ async def import_dues(message):
                 cid,
                 f"👀 *Preview — nothing written*\n{rows}\n\n"
                 f"{r['count']} entr{'y' if r['count'] == 1 else 'ies'}, "
-                f"net *₹{r['total']}*.\nRe-send without `preview` to apply."
+                f"net *{_money.fmt(cid, r['total'])}*.\nRe-send without `preview` to apply."
             )
             return
 
@@ -2308,13 +2328,13 @@ async def import_dues(message):
 
         rows = "\n".join(
             f"  • {_esc_md(e['member_name'])} — "
-            f"{'+' if e['amount'] > 0 else '−'}₹{abs(e['amount'])} "
-            f"→ balance ₹{e['balance']}"
+            f"{'+' if e['amount'] > 0 else '−'}{_money.fmt(cid, abs(e['amount']))} "
+            f"→ balance {_money.fmt(cid, e['balance'])}"
             for e in r["entries"]
         )
         msg = [
             f"🧾 *Dues imported* — {r['count']} entr{'y' if r['count'] == 1 else 'ies'}, "
-            f"net *₹{r['total']}*",
+            f"net *{_money.fmt(cid, r['total'])}*",
             rows,
         ]
         if r["new_names"]:

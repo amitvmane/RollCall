@@ -229,6 +229,23 @@ Consequences:
 - Reversals write `cancel_credit` / `adjustment` entry types, not deletes.
 - `game_closures` is NOT append-only (it stores metadata, not money rows) — its `collector_uid` fields may be updated via `update_game_closure_collector`.
 
+## Money and currencies
+
+A group's currency is `chats.currency` (ISO code, `INR` default). Every amount
+— ledger, fund, closures, penalty tiers, round step — is a whole number of
+the currency's smallest unit as `rollCall/money.py` defines it: INR = whole
+rupees (decimals 0, as always), USD/EUR/GBP… = cents. Arithmetic stays exact
+integers; only the edges convert: `money.parse(chat, text)` for anything a
+person types (sign, ₹/$/€ or the code, commas, up to the currency's decimals),
+`money.fmt(chat, amount)` for anything shown, `money.as_number` for files, the
+web page's `_money()` / `_moneyIn()` with the `currency` the group payload
+carries. Never write `f"₹{x}"` (tests/test_money.py fails on it) and never
+change a currency's decimals (stored integers would be re-read). The currency
+changes only while the group has no dues/fund rows (`dues.set_currency`, also
+re-sizes round step and penalty tiers via `money.typical`). UPI (QR, upi://,
+VPA format) is INR-only (`money.upi_ok`); other groups store any payment
+handle. The `dues.posted` webhook carries `currency` and `currency_decimals`.
+
 ## Principals (app-local identity)
 
 `principals` + `principal_bindings` are an identity that doesn't belong to a

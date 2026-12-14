@@ -1070,6 +1070,22 @@ COMMANDS = [
         ),
     },
     {
+        "name": "currency", "aliases": [], "scope": "admin", "category": "Dues & Fund",
+        "args": "[code]", "sample": "/currency USD",
+        "summary": "Set the group's currency (₹, $, €, £ …)",
+        "details": (
+            "Shows or sets the currency every amount in this group is in — dues, fund, "
+            "penalties, fees. INR (₹, whole rupees) unless changed.\n\n"
+            "Codes: INR USD EUR GBP AUD CAD NZD SGD AED CHF ZAR JPY LKR NPR PKR BDT. "
+            "Currencies with cents accept amounts like 12.50.\n\n"
+            "Only before the group has any money on record: once there are dues or fund "
+            "entries, the currency stays (the ledger is permanent). UPI payment links are "
+            "offered for INR only.\n\n"
+            "Example: /currency EUR"
+        ),
+        "menu": False,
+    },
+    {
         "name": "enable_dues", "aliases": [], "scope": "admin", "category": "Dues & Fund",
         "args": "", "sample": "/enable_dues",
         "summary": "Enable Dues & Treasury for this group",

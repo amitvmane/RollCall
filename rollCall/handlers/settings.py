@@ -165,7 +165,7 @@ async def event_fee(message):
         # Same parser /settle_dues uses, so what /ef accepts is what gets charged.
         if not event_price.strip():
             raise incorrectParameter("Usage: /event_fee <amount>, e.g. /ef 1200")
-        settings_svc.require_readable_fee(event_price)
+        settings_svc.require_readable_fee(event_price, cid)
 
         if has_active:
             # Active rollcall: update in-memory object + DB and refresh the panel

@@ -24,6 +24,7 @@ from exceptions import (
     parameterMissing,
 )
 from rollcall_manager import manager
+import money as _money
 
 
 # ── Pure math ────────────────────────────────────────────────────────────────
@@ -175,30 +176,80 @@ def _known_proxy_names(chat_id: int) -> list[str]:
 _UPI_RE = re.compile(r"^[a-zA-Z0-9.\-_]{2,}@[a-zA-Z]{2,}$")
 
 
-def set_upi(chat_id: int, vpa: str, admin_uid: int, admin_name: str) -> dict:
-    """Set the fallback group UPI VPA (shown when no collector UPI is set)."""
-    vpa = vpa.strip()
-    if not _UPI_RE.match(vpa):
+def _payment_handle(chat_id: int, vpa: str, example: str) -> str:
+    """Where to pay. INR groups: a UPI VPA (name@bank — the QR and upi://
+    link need one). Other currencies have no UPI, so any short payment handle
+    is accepted (revolut.me/x, paypal.me/x, bank details)."""
+    vpa = (vpa or "").strip()
+    if _money.upi_ok(chat_id):
+        if not _UPI_RE.match(vpa):
+            raise incorrectParameter(
+                f"Invalid UPI VPA. Expected format: yourname@bankname  (e.g. {example})")
+        return vpa
+    if not 2 <= len(vpa) <= 120 or "\n" in vpa or "`" in vpa:
         raise incorrectParameter(
-            "Invalid UPI VPA. Expected format: yourname@bankname  (e.g. amit@upi, 9876543210@paytm)"
-        )
+            "Give where to pay in one line (2–120 characters), e.g. revolut.me/ravi or paypal.me/ravi.")
+    return vpa
+
+
+def set_upi(chat_id: int, vpa: str, admin_uid: int, admin_name: str) -> dict:
+    """Set the fallback group payment handle (shown when no collector one is set)."""
+    vpa = _payment_handle(chat_id, vpa, "amit@upi, 9876543210@paytm")
     db.update_chat_settings(chat_id, upi_vpa=vpa)
     db.log_admin_action(chat_id, admin_uid, admin_name, "set_upi", details=vpa)
-    return {"upi_vpa": vpa, "announcement": f"💳 Group UPI set: `{vpa}`"}
+    what = "Group UPI" if _money.upi_ok(chat_id) else "Group payment details"
+    return {"upi_vpa": vpa, "announcement": f"💳 {what} set: `{vpa}`"}
 
 
 def set_treasury_upi(chat_id: int, vpa: str, admin_uid: int, admin_name: str) -> dict:
-    """Set the treasury UPI — shown on penalty/fund announcements."""
-    vpa = vpa.strip()
-    if not _UPI_RE.match(vpa):
-        raise incorrectParameter(
-            "Invalid UPI VPA. Expected format: yourname@bankname  (e.g. treasurer@upi)"
-        )
+    """Set the treasury payment handle — shown on penalty/fund announcements."""
+    vpa = _payment_handle(chat_id, vpa, "treasurer@upi")
     db.update_chat_settings(chat_id, treasury_upi=vpa)
     db.log_admin_action(chat_id, admin_uid, admin_name, "set_treasury_upi", details=vpa)
-    return {"treasury_upi": vpa, "announcement": f"🏦 Treasury UPI set: `{vpa}`"}
+    what = "Treasury UPI" if _money.upi_ok(chat_id) else "Treasury payment details"
+    return {"treasury_upi": vpa, "announcement": f"🏦 {what} set: `{vpa}`"}
 
 
+def set_currency(chat_id: int, code: str, admin_uid: int, admin_name: str) -> dict:
+    """Set the group's currency (money.CURRENCIES). Allowed only while the
+    group has no money on record (dues ledger, fund): stored amounts are whole
+    numbers of the currency's smallest unit, so switching later would re-read
+    them at another scale — and the ledger is append-only, never rewritten.
+
+    On a switch the rounding step resets to the currency's default and
+    penalty tier amounts are re-sized the way defaults are (money.typical:
+    ₹50 → $5, ₹200 → $20) for the admin to review; nothing else holds money
+    yet."""
+    code = (code or "").strip().upper()
+    if code not in _money.CURRENCIES:
+        raise incorrectParameter(
+            f"Unknown currency '{code}'. Choose one of: {', '.join(sorted(_money.CURRENCIES))}.")
+    old = _money.currency_of(chat_id)
+    if code == old:
+        return {"currency": code, "changed": False,
+                "announcement": f"💱 Currency is already {code} ({_money.symbol(chat_id)})."}
+    if db.chat_has_money(chat_id):
+        raise incorrectParameter(
+            f"This group already has money on record in {old}, so its currency can't change "
+            "(the ledger is permanent and every amount is stored in that currency).")
+    old_sym, old_dec, old_step = _money.CURRENCIES[old]
+    new_sym, new_dec, new_step = _money.CURRENCIES[code]
+    db.update_chat_settings(chat_id, currency=code, dues_round_step=_money.default_step(code))
+    _money.forget(chat_id)
+    tiers = db.get_penalty_tiers(chat_id) or []
+    for t in tiers:
+        whole_old = int(t["amount"]) / 10 ** old_dec
+        whole_new = max(1, round(whole_old * new_step / old_step))
+        db.upsert_penalty_tier(chat_id, t["name"], whole_new * 10 ** new_dec,
+                               t.get("description"), t.get("late_minutes_threshold"),
+                               bool(t.get("is_ditch")))
+    db.log_admin_action(chat_id, admin_uid, admin_name, "set_currency", details=f"{old} → {code}")
+    note = ("\nPenalty amounts were re-sized for the new currency — check them with /penalties."
+            if tiers else "")
+    return {"currency": code, "changed": True,
+            "announcement": (f"💱 Currency set to {code} ({_money.symbol(chat_id)}). "
+                             f"Amounts can have {_money.decimals(chat_id)} decimal(s); "
+                             f"rounding step {_money.fmt(chat_id, _money.default_step(code))}.{note}")}
 
 
 def set_round_step(chat_id: int, step: int, admin_uid: int, admin_name: str) -> dict:
@@ -207,7 +258,7 @@ def set_round_step(chat_id: int, step: int, admin_uid: int, admin_name: str) -> 
         raise incorrectParameter("Round step must be a positive integer.")
     db.update_chat_settings(chat_id, dues_round_step=step)
     db.log_admin_action(chat_id, admin_uid, admin_name, "set_round_step", details=str(step))
-    return {"dues_round_step": step, "announcement": f"⚙️ Round step set to ₹{step}"}
+    return {"dues_round_step": step, "announcement": f"⚙️ Round step set to {_money.fmt(chat_id, step)}"}
 
 
 def get_dues_settings(chat_id: int) -> dict:
@@ -233,7 +284,7 @@ def close_preview(chat_id: int) -> dict:
     active_rcs = manager.get_rollcalls(chat_id)
     if active_rcs:
         rc = active_rcs[0]
-        ground_cost = _parse_ground_cost(rc.event_fee)
+        ground_cost = _parse_ground_cost(rc.event_fee, chat_id)
         in_count = len(rc.inList)
         if ground_cost > 0 and in_count > 0:
             fund = fund_summary(chat_id)
@@ -253,7 +304,7 @@ def close_preview(chat_id: int) -> dict:
     if not row:
         return {"available": False, "title": "", "ground_cost": 0, "in_count": 0,
                 "per_head": 0, "remainder": 0, "fund_balance": 0, "has_active": False}
-    ground_cost = _parse_ground_cost(row.get("event_fee"))
+    ground_cost = _parse_ground_cost(row.get("event_fee"), chat_id)
     in_members = db.get_rollcall_in_users(row["id"])
     in_count = len(in_members)
     if ground_cost <= 0 or in_count <= 0:
@@ -285,17 +336,19 @@ _FEE_GROUPING = re.compile(r"^(?:\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3})$")
 _FEE_MULTIPLIER = re.compile(r"^\s*(?:k|l|lakhs?|lacs?|m|mn|cr|crores?)\b", re.IGNORECASE)
 
 
-def parse_fee_amount(event_fee) -> int | None:
-    """Read the ground cost (whole rupees) out of free-text event_fee.
+def parse_fee_amount(event_fee, decimals: int = 0) -> int | None:
+    """Read the ground cost out of free-text event_fee, in the group's stored
+    units (money.py): whole rupees for INR (decimals=0), cents for USD.
 
     Takes the FIRST amount in the text, so "600 + shuttles 200" → 600, and
     understands thousands separators and currency marks: "1,200" → 1200,
-    "₹1,20,000" → 120000, "Rs. 1500.00" → 1500.
+    "₹1,20,000" → 120000, "Rs. 1500.00" → 1500, "$120.50" → 12050 (USD).
 
     Returns None when there is no amount or it is ambiguous — "1.2k",
-    "2 lakh", "1500.50", a malformed grouping like "1,2". Reading the first
-    digit group of "1,200" as ₹1 used to under-charge a whole game silently;
-    refusing makes the admin restate the fee instead.
+    "2 lakh", more decimals than the currency has ("1500.50" in INR), a
+    malformed grouping like "1,2". Reading the first digit group of "1,200"
+    as 1 used to under-charge a whole game silently; refusing makes the
+    admin restate the fee instead.
     """
     if event_fee is None:
         return None
@@ -307,18 +360,21 @@ def parse_fee_amount(event_fee) -> int | None:
     if _FEE_MULTIPLIER.match(text[m.end():]):
         return None
     whole, _, frac = token.partition(".")
-    if frac and frac.strip("0"):
+    frac = frac.rstrip("0")
+    if len(frac) > decimals:
         return None
     if "," in whole:
         if not _FEE_GROUPING.match(whole):
             return None
         whole = whole.replace(",", "")
-    return int(whole)
+    return int(whole) * 10 ** decimals + (int(frac.ljust(decimals, "0")) if decimals else 0)
 
 
-def _parse_ground_cost(event_fee) -> int:
-    """Ground cost from event_fee text; 0 when unreadable (see parse_fee_amount)."""
-    return parse_fee_amount(event_fee) or 0
+def _parse_ground_cost(event_fee, chat_id=None) -> int:
+    """Ground cost from event_fee text, in the group's stored units; 0 when
+    unreadable (see parse_fee_amount)."""
+    dec = _money.decimals(chat_id) if chat_id is not None else 0
+    return parse_fee_amount(event_fee, dec) or 0
 
 
 def _in_list_from_active_rc(rc) -> list[dict]:
@@ -429,7 +485,7 @@ async def close_game(
             raise duesNothingToClose("That game was not found for this group.")
         rc_db_id = row["id"]
         title = row.get("title") or "<Empty>"
-        ground_cost = _parse_ground_cost(row.get("event_fee"))
+        ground_cost = _parse_ground_cost(row.get("event_fee"), chat_id)
         collector_uid = row.get("collector_uid")
         collector_name = row.get("collector_name")
         collector_paid_ground = row.get("collector_paid_ground") or 0
@@ -449,7 +505,7 @@ async def close_game(
             raise duesNothingToClose("No active rollcall found.")
         rc_db_id = getattr(rc, "id", None) or getattr(rc, "db_id", None)
         title = rc.title or "<Empty>"
-        ground_cost = _parse_ground_cost(rc.event_fee)
+        ground_cost = _parse_ground_cost(rc.event_fee, chat_id)
         collector_uid = getattr(rc, "collector_uid", None)
         collector_name = getattr(rc, "collector_name", None)
         collector_paid_ground = getattr(rc, "collector_paid_ground", 0) or 0
@@ -465,7 +521,7 @@ async def close_game(
             )
         rc_db_id = row["id"]
         title = row.get("title") or "<Empty>"
-        ground_cost = _parse_ground_cost(row.get("event_fee"))
+        ground_cost = _parse_ground_cost(row.get("event_fee"), chat_id)
         collector_uid = row.get("collector_uid")
         collector_name = row.get("collector_name")
         collector_paid_ground = row.get("collector_paid_ground") or 0
@@ -495,12 +551,12 @@ async def close_game(
     if subsidy < 0 or subsidy > max_subsidy:
         if fund_balance <= 0:
             raise incorrectParameter(
-                f"The fund is at ₹{fund_balance}, so no subsidy is available — "
+                f"The fund is at {_money.fmt(chat_id, fund_balance)}, so no subsidy is available — "
                 "settle with subsidy 0."
             )
         raise incorrectParameter(
-            f"Subsidy must be between 0 and ₹{max_subsidy} "
-            f"(the smaller of ground cost ₹{ground_cost} and fund ₹{fund_balance})."
+            f"Subsidy must be between 0 and {_money.fmt(chat_id, max_subsidy)} "
+            f"(the smaller of ground cost {_money.fmt(chat_id, ground_cost)} and fund {_money.fmt(chat_id, fund_balance)})."
         )
 
     in_count = len(in_members)
@@ -615,17 +671,17 @@ async def close_game(
     # Payment destination: collector UPI > group fallback UPI
     game_upi = collector_upi or settings.get("upi_vpa")
     treasury_upi = settings.get("treasury_upi")
-    upi_line = f"\n💳 Pay ₹{per_head} game fee to: `{game_upi}`" if game_upi else ""
+    upi_line = f"\n💳 Pay {_money.fmt(chat_id, per_head)} game fee to: `{game_upi}`" if game_upi else ""
     if treasury_upi and treasury_upi != game_upi:
         upi_line += f"\n🏦 Penalties/fund → `{treasury_upi}`"
-    subsidy_line = f"\n💰 Fund subsidy: ₹{subsidy}" if subsidy > 0 else ""
-    remainder_line = f"\n🏦 Rounding → fund: +₹{remainder}" if remainder > 0 else ""
+    subsidy_line = f"\n💰 Fund subsidy: {_money.fmt(chat_id, subsidy)}" if subsidy > 0 else ""
+    remainder_line = f"\n🏦 Rounding → fund: +{_money.fmt(chat_id, remainder)}" if remainder > 0 else ""
     collector_line = f"\n📦 Collector: {collector_name}{rotation_note}" if collector_name else ""
 
     announcement = (
         f"📊 Game closed: *{title}*\n"
-        f"🏟 Ground: ₹{ground_cost}{subsidy_line}\n"
-        f"👥 Players: {in_count}  |  Per head: ₹{per_head}"
+        f"🏟 Ground: {_money.fmt(chat_id, ground_cost)}{subsidy_line}\n"
+        f"👥 Players: {in_count}  |  Per head: {_money.fmt(chat_id, per_head)}"
         f"{remainder_line}{collector_line}{upi_line}\n"
         f"👤 Closed by {admin_name}"
     )
@@ -736,28 +792,28 @@ def dues_snapshot(chat_id: int) -> dict:
         closed_at = (last_closure.get("created_at") or "")[:10]
         lines.append(
             f"\n🏏 Last game: *{_esc_md(last_closure['title'])}*"
-            f" ({closed_at}) · ₹{last_closure['per_head']}/head"
+            f" ({closed_at}) · {_money.fmt(chat_id, last_closure['per_head'])}/head"
             f" · {last_closure['in_count']} players"
         )
 
     if owed:
         lines.append("\n💰 *Outstanding:*")
         for b in sorted(owed, key=lambda x: -x["balance"]):
-            lines.append(f"  {_esc_md(b['member_name'])}  ₹{b['balance']}")
+            lines.append(f"  {_esc_md(b['member_name'])}  {_money.fmt(chat_id, b['balance'])}")
     else:
         lines.append("\n✅ No outstanding balances")
 
     if credit:
         lines.append("\n🟢 *Credits:*")
         for b in credit:
-            lines.append(f"  {_esc_md(b['member_name'])}  −₹{abs(b['balance'])}")
+            lines.append(f"  {_esc_md(b['member_name'])}  −{_money.fmt(chat_id, abs(b['balance']))}")
 
     if settled:
         names = ", ".join(_esc_md(b["member_name"]) for b in settled[:8])
         extra = f" (+{len(settled) - 8} more)" if len(settled) > 8 else ""
         lines.append(f"\n✔ Settled: {names}{extra}")
 
-    lines.append(f"\n🏦 *Fund balance: ₹{fund_balance}*")
+    lines.append(f"\n🏦 *Fund balance: {_money.fmt(chat_id, fund_balance)}*")
 
     return {
         "text": "\n".join(lines),
@@ -769,8 +825,11 @@ def dues_snapshot(chat_id: int) -> dict:
 def dues_export_csv(chat_id: int) -> str:
     """Build a CSV string of all member balances — for file export.
 
-    Columns: name, user_id, balance, status
-    status = 'owed' | 'credit' | 'settled'
+    Columns: name, user_id, balance, status, last_entry_type,
+    last_entry_date, last_amount, currency
+    status = 'owed' | 'credit' | 'settled'. Amounts are written in whole
+    currency units with the currency's decimals ("12.50" for USD, "300" for
+    INR) — a spreadsheet must not read 1250 cents as 1250 dollars.
     """
     import io, csv as _csv
     balances = db.get_all_dues_balances(chat_id, nonzero_only=False)
@@ -793,7 +852,8 @@ def dues_export_csv(chat_id: int) -> str:
     buf = io.StringIO()
     writer = _csv.writer(buf)
     writer.writerow(["name", "user_id", "balance", "status",
-                     "last_entry_type", "last_entry_date", "last_amount"])
+                     "last_entry_type", "last_entry_date", "last_amount", "currency"])
+    code = _money.currency_of(chat_id)
     for b in sorted(balances, key=lambda x: -x["balance"]):
         bal = b["balance"]
         status = "owed" if bal > 0 else ("credit" if bal < 0 else "settled")
@@ -801,11 +861,12 @@ def dues_export_csv(chat_id: int) -> str:
         writer.writerow([csv_cell(v) for v in (
             b["member_name"],
             b.get("user_id") or "",
-            bal,
+            _money.as_number(chat_id, bal),
             status,
             le.get("entry_type", ""),
             (le.get("created_at") or "")[:10],
-            le.get("amount", ""),
+            _money.as_number(chat_id, le["amount"]) if le.get("amount") not in (None, "") else "",
+            code,
         )])
     return buf.getvalue()
 
@@ -829,7 +890,8 @@ def seed_default_penalty_tiers(chat_id: int) -> None:
         ("late_long",  100, "15+ min late",        15,   False),
         ("ditch",      200, "no-show / absent",    None, True),
     ]:
-        db.upsert_penalty_tier(chat_id, name, amount, desc, mins, ditch)
+        # Rupee sizes, scaled to the group's currency (₹50 → $5 — money.typical).
+        db.upsert_penalty_tier(chat_id, name, _money.typical(chat_id, amount), desc, mins, ditch)
 
 
 def add_penalty_tier(
@@ -854,15 +916,15 @@ def add_penalty_tier(
     if len(name) > 40:
         raise incorrectParameter("Tier name must be 40 characters or fewer.")
     if amount <= 0:
-        raise incorrectParameter("Penalty amount must be a positive integer (₹).")
+        raise incorrectParameter("Penalty amount must be more than zero.")
     if late_minutes_threshold is not None and late_minutes_threshold < 1:
         raise incorrectParameter("mins threshold must be at least 1.")
     db.upsert_penalty_tier(chat_id, name, amount, description or None,
                            late_minutes_threshold, is_ditch)
     db.log_admin_action(chat_id, admin_uid, admin_name, "add_penalty_tier",
-                        details=f"{name}=₹{amount}")
+                        details=f"{name}={_money.fmt(chat_id, amount)}")
 
-    parts = [f"⚙️ Penalty tier *{_esc_md(name)}*: ₹{amount}"]
+    parts = [f"⚙️ Penalty tier *{_esc_md(name)}*: {_money.fmt(chat_id, amount)}"]
     if description:
         parts.append(f"— {_esc_md(description)}")
     if late_minutes_threshold is not None:
@@ -908,7 +970,7 @@ def list_penalty_tiers(chat_id: int) -> dict:
         lines = ["📋 *Penalty tiers:*"]
         for t in tiers:
             desc = f" — {_esc_md(t['description'])}" if t.get("description") else ""
-            lines.append(f"  • *{_esc_md(t['name'])}*: ₹{t['amount']}{desc}")
+            lines.append(f"  • *{_esc_md(t['name'])}*: {_money.fmt(chat_id, t['amount'])}{desc}")
         lines.append("\nUse: /mark\\_penalty <tier> <name>")
     return {"tiers": tiers, "announcement": "\n".join(lines)}
 
@@ -982,13 +1044,13 @@ def new_season(chat_id: int, zero_fund: bool, admin_uid: int, admin_name: str) -
         f"• {preview['members']} balance{'s' if preview['members'] != 1 else ''} cleared",
     ]
     if preview["owed_total"]:
-        lines.append(f"• ₹{preview['owed_total']} outstanding forgiven")
+        lines.append(f"• {_money.fmt(chat_id, preview['owed_total'])} outstanding forgiven")
     if preview["credit_total"]:
-        lines.append(f"• ₹{preview['credit_total']} in credits cleared")
-    lines.append(f"• Fund ₹{preview['fund_balance']} {fund_action}"
+        lines.append(f"• {_money.fmt(chat_id, preview['credit_total'])} in credits cleared")
+    lines.append(f"• Fund {_money.fmt(chat_id, preview['fund_balance'])} {fund_action}"
                  if not (zero_fund and preview['fund_balance'] == 0)
                  else "• Fund already empty")
-    lines += ["", f"Everyone starts the new season at ₹0. (by {_esc_md(admin_name)})"]
+    lines += ["", f"Everyone starts the new season at {_money.fmt(chat_id, 0)}. (by {_esc_md(admin_name)})"]
     return {
         "announcement": "\n".join(lines),
         "members_cleared": preview["members"],
@@ -1045,7 +1107,7 @@ def mark_penalty(
         f"{member['member_name']} — {display_name}", admin_uid, admin_name,
     )
     db.log_admin_action(chat_id, admin_uid, admin_name, "mark_penalty",
-                        target_name=member["member_name"], details=f"{display_name} ₹{amount}")
+                        target_name=member["member_name"], details=f"{display_name} {_money.fmt(chat_id, amount)}")
 
     desc = tier.get("description") or display_name
     _chat_row = db.get_or_create_chat(chat_id)
@@ -1056,7 +1118,7 @@ def mark_penalty(
         "user_id": member["user_id"],
         "tier_name": display_name,
         "amount": amount,
-        "announcement": f"⚠️ Penalty ({_esc_md(display_name)}): {_esc_md(member['member_name'])} → ₹{amount}  _{_esc_md(desc)}_{upi_line}",
+        "announcement": f"⚠️ Penalty ({_esc_md(display_name)}): {_esc_md(member['member_name'])} → {_money.fmt(chat_id, amount)}  _{_esc_md(desc)}_{upi_line}",
     }
 
 
@@ -1103,7 +1165,7 @@ def _no_tier_nudge(chat_id: int, problem: str, flag_hint: str, example: str) -> 
             extra = f" (mins:{t['late_minutes_threshold']})"
         elif t.get("is_ditch"):
             extra = " (ditch)"
-        lines.append(f"  • {t['name']}: ₹{t['amount']}{extra}")
+        lines.append(f"  • {t['name']}: {_money.fmt(chat_id, t['amount'])}{extra}")
     lines.append(f"\nAdd the missing one: /add_penalty <name> <amount> {flag_hint}")
     return "\n".join(lines)
 
@@ -1157,14 +1219,14 @@ def waive(
         f"waiver: {member['member_name']} — {reason or 'admin'}", admin_uid, admin_name,
     )
     db.log_admin_action(chat_id, admin_uid, admin_name, "waive",
-                        target_name=member["member_name"], details=f"₹{amount}")
+                        target_name=member["member_name"], details=f"{_money.fmt(chat_id, amount)}")
 
     return {
         "member_name": member["member_name"],
         "user_id": member["user_id"],
         "amount": amount,
         "reason": reason,
-        "announcement": f"🕊 Waived ₹{amount} for {_esc_md(member['member_name'])}: {_esc_md(reason or '')}".strip(),
+        "announcement": f"🕊 Waived {_money.fmt(chat_id, amount)} for {_esc_md(member['member_name'])}: {_esc_md(reason or '')}".strip(),
     }
 
 
@@ -1272,9 +1334,9 @@ def set_collector(
         source = "last game closure"
         for d in deltas:
             if d["amount"] < 0:
-                credit_note += f"\n💸 {_esc_md(d['member_name'])} credited ₹{-d['amount']} for the ground"
+                credit_note += f"\n💸 {_esc_md(d['member_name'])} credited {_money.fmt(chat_id, -d['amount'])} for the ground"
             else:
-                credit_note += (f"\n↩️ {_esc_md(d['member_name'])}'s ₹{d['amount']} "
+                credit_note += (f"\n↩️ {_esc_md(d['member_name'])}'s {_money.fmt(chat_id, d['amount'])} "
                                 "ground-cost credit withdrawn")
 
     paid_note = " (fronted ground cost)" if paid_flag else ""
@@ -1368,13 +1430,13 @@ def mark_paid(
         f"received by {actor_name}", actor_uid, actor_name,
     )
     db.log_admin_action(chat_id, actor_uid, actor_name, "mark_paid",
-                        target_name=member["member_name"], details=f"₹{amount}")
+                        target_name=member["member_name"], details=f"{_money.fmt(chat_id, amount)}")
 
     return {
         "member_name": member["member_name"],
         "user_id": member["user_id"],
         "amount": amount,
-        "announcement": f"✅ Payment: {_esc_md(member['member_name'])} paid ₹{amount} (received by {_esc_md(actor_name)})",
+        "announcement": f"✅ Payment: {_esc_md(member['member_name'])} paid {_money.fmt(chat_id, amount)} (received by {_esc_md(actor_name)})",
     }
 
 
@@ -1406,7 +1468,7 @@ def self_paid(
         "member_name": member_name,
         "user_id": user_id,
         "amount": amount,
-        "announcement": f"✅ {_esc_md(member_name)} marked ₹{amount} as paid (self-reported)",
+        "announcement": f"✅ {_esc_md(member_name)} marked {_money.fmt(chat_id, amount)} as paid (self-reported)",
     }
 
 
@@ -1431,12 +1493,12 @@ def reimburse(
         reason or "admin reimbursement", admin_uid, admin_name,
     )
     db.log_admin_action(chat_id, admin_uid, admin_name, "reimburse",
-                        target_name=member["member_name"], details=f"₹{amount}")
+                        target_name=member["member_name"], details=f"{_money.fmt(chat_id, amount)}")
 
     return {
         "member_name": member["member_name"],
         "amount": amount,
-        "announcement": f"💸 Reimbursed ₹{amount} to {_esc_md(member['member_name'])}: {_esc_md(reason or '')}".strip(),
+        "announcement": f"💸 Reimbursed {_money.fmt(chat_id, amount)} to {_esc_md(member['member_name'])}: {_esc_md(reason or '')}".strip(),
     }
 
 
@@ -1477,7 +1539,7 @@ def add_adhoc(
     return {
         "member_name": member["member_name"],
         "per_head": per_head,
-        "announcement": f"➕ Ad-hoc: {_esc_md(member['member_name'])} joined '{_esc_md(closure['title'])}' → ₹{per_head}",
+        "announcement": f"➕ Ad-hoc: {_esc_md(member['member_name'])} joined '{_esc_md(closure['title'])}' → {_money.fmt(chat_id, per_head)}",
     }
 
 
@@ -1545,7 +1607,7 @@ def _reimbursement_deltas(
             continue
         if key in target:
             uid, name = collector_uid, collector_name or "Collector"
-            memo = f"fronted ground cost ₹{ground_cost}"
+            memo = f"fronted ground cost {_money.fmt(chat_id, ground_cost)}"
         else:
             uid = current[key]["user_id"]
             name = current[key]["member_name"] or "Collector"
@@ -1653,7 +1715,7 @@ def cancel_game_credit(
                         target_name=title)
 
     collector_line = (
-        f"Collector's ₹{collector_credit_withdrawn} ground-cost credit withdrawn.\n"
+        f"Collector's {_money.fmt(chat_id, collector_credit_withdrawn)} ground-cost credit withdrawn.\n"
         if collector_credit_withdrawn > 0 else ""
     )
     return {
@@ -1689,13 +1751,13 @@ def log_expense(
         description or "expense", admin_uid, admin_name,
     )
     balance = db.get_fund_balance(chat_id)
-    db.log_admin_action(chat_id, admin_uid, admin_name, "log_expense", details=f"₹{amount} {description}")
+    db.log_admin_action(chat_id, admin_uid, admin_name, "log_expense", details=f"{_money.fmt(chat_id, amount)} {description}")
 
     return {
         "amount": amount,
         "description": description,
         "fund_balance": balance,
-        "announcement": f"🏦 Fund: −₹{amount} — {_esc_md(description)}. Balance: ₹{balance}",
+        "announcement": f"🏦 Fund: −{_money.fmt(chat_id, amount)} — {_esc_md(description)}. Balance: {_money.fmt(chat_id, balance)}",
     }
 
 
@@ -1714,13 +1776,13 @@ def fund_topup(
         description or "manual top-up", admin_uid, admin_name,
     )
     balance = db.get_fund_balance(chat_id)
-    db.log_admin_action(chat_id, admin_uid, admin_name, "fund_topup", details=f"₹{amount}")
+    db.log_admin_action(chat_id, admin_uid, admin_name, "fund_topup", details=f"{_money.fmt(chat_id, amount)}")
 
     return {
         "amount": amount,
         "description": description,
         "fund_balance": balance,
-        "announcement": f"🏦 Fund top-up: +₹{amount}. Balance: ₹{balance}",
+        "announcement": f"🏦 Fund top-up: +{_money.fmt(chat_id, amount)}. Balance: {_money.fmt(chat_id, balance)}",
     }
 
 
@@ -1769,8 +1831,8 @@ def remind_dues(chat_id: int) -> dict:
 
     lines = []
     for b in owed:
-        upi_line = f"  💳 Pay ₹{b['balance']} to: `{upi}`" if upi else ""
-        lines.append(f"• {b['member_name']}: ₹{b['balance']}{upi_line}")
+        upi_line = f"  💳 Pay {_money.fmt(chat_id, b['balance'])} to: `{upi}`" if upi else ""
+        lines.append(f"• {b['member_name']}: {_money.fmt(chat_id, b['balance'])}{upi_line}")
     if no_dm:
         lines.append(f"\n_Cannot DM (no linked Telegram account): {', '.join(no_dm)}_")
 
@@ -1800,7 +1862,7 @@ def remind_dues(chat_id: int) -> dict:
 # fund, so crediting it would invent money. If a group also wants the cash it
 # already collected reflected in the fund, /fund_topup is the right tool.
 
-_ADJUST_MAX = 1_000_000  # paise-free sanity bound; a typo'd extra zero is likelier than a real ₹1M due
+_ADJUST_MAX = 1_000_000  # in WHOLE currency units (money.major); a typo'd extra zero is likelier than a real 1M due
 
 
 def adjust_dues(
@@ -1831,9 +1893,9 @@ def adjust_dues(
     """
     if not isinstance(amount, int) or amount == 0:
         raise incorrectParameter("Adjustment amount must be a non-zero whole number.")
-    if abs(amount) > _ADJUST_MAX:
+    if abs(amount) > _money.major(chat_id, _ADJUST_MAX):
         raise incorrectParameter(
-            f"That's over ₹{_ADJUST_MAX:,} — check for an extra zero. "
+            f"That's over {_money.fmt(chat_id, _money.major(chat_id, _ADJUST_MAX))} — check for an extra zero. "
             f"Split it into smaller entries if it really is that large."
         )
     token = (token or "").strip()
@@ -1872,15 +1934,17 @@ def adjust_dues(
     }
 
 
-def parse_import_lines(raw: str) -> list[dict]:
+def parse_import_lines(raw: str, chat_id=None) -> list[dict]:
     """Parse a multi-line '<name> <amount> [reason]' block for import_dues.
 
     Split from the writer so /import_dues can offer a no-write preview using
     exactly the same parsing the real run uses — a preview that parsed
     differently would be worse than none.
 
-    The amount is located as the LAST bare numeric token so that multi-word
-    names work ("Ravi Kumar 300 old dues" -> Ravi Kumar / 300 / old dues).
+    The amount is the LAST token that reads as money (money.looks_like_amount:
+    a sign, a currency mark, commas, decimals) so multi-word names work
+    ("Ravi Kumar 300 old dues" -> Ravi Kumar / 300 / old dues), and it is
+    read in the group's currency (money.parse: "-1,200", "₹300", "$12.50").
     """
     entries: list[dict] = []
     for lineno, line in enumerate(str(raw or "").splitlines(), start=1):
@@ -1889,18 +1953,22 @@ def parse_import_lines(raw: str) -> list[dict]:
             continue
         parts = line.split()
         amt_idx = next(
-            (i for i in range(len(parts) - 1, -1, -1)
-             if re.fullmatch(r"[+-]?\d+", parts[i])),
+            (i for i in range(len(parts) - 1, -1, -1) if _money.looks_like_amount(parts[i])),
             None,
         )
         if amt_idx is None or amt_idx == 0:
             entries.append({"line": lineno, "raw": line, "error": "expected '<name> <amount> [reason]'"})
             continue
+        try:
+            amount = _money.parse(chat_id, parts[amt_idx])
+        except incorrectParameter as e:
+            entries.append({"line": lineno, "raw": line, "error": str(e)})
+            continue
         entries.append({
             "line": lineno,
             "raw": line,
             "name": " ".join(parts[:amt_idx]),
-            "amount": int(parts[amt_idx]),
+            "amount": amount,
             "reason": " ".join(parts[amt_idx + 1:]),
             "error": None,
         })
@@ -1922,7 +1990,7 @@ def import_dues(
 
     preview=True parses and reports without writing.
     """
-    parsed = parse_import_lines(raw)
+    parsed = parse_import_lines(raw, chat_id)
     if not parsed:
         raise parameterMissing(
             "Nothing to import. Put one '<name> <amount> [reason]' per line "

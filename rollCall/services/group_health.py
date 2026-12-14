@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 
 import db
 from rollcall_manager import manager
+import money as _money
 
 # A member owing more than this is called out by name count, not hidden in
 # a total. Deliberately one rupee figure, not a setting: the card nudges,
@@ -78,15 +79,15 @@ def check(chat_id: int) -> dict:
             items.append({"level": "warn", "text": "No UPI ID set for collecting dues",
                           "fix": "/set_upi"})
         owing = [b for b in db.get_all_dues_balances(chat_id, nonzero_only=True) if b["balance"] > 0]
-        big = [b for b in owing if b["balance"] > OWED_ALERT]
+        big = [b for b in owing if b["balance"] > _money.major(chat_id, OWED_ALERT)]
         if big:
             items.append({"level": "warn",
-                          "text": f"{len(big)} member(s) owe more than ₹{OWED_ALERT} "
-                                  f"(₹{sum(b['balance'] for b in owing)} outstanding in all)",
+                          "text": f"{len(big)} member(s) owe more than {_money.fmt(chat_id, _money.major(chat_id, OWED_ALERT))} "
+                                  f"({_money.fmt(chat_id, sum(b['balance'] for b in owing))} outstanding in all)",
                           "fix": "/remind_dues"})
         elif owing:
             items.append({"level": "info",
-                          "text": f"₹{sum(b['balance'] for b in owing)} outstanding across {len(owing)} member(s)",
+                          "text": f"{_money.fmt(chat_id, sum(b['balance'] for b in owing))} outstanding across {len(owing)} member(s)",
                           "fix": "/dues"})
         else:
             items.append({"level": "ok", "text": "Everyone is settled up", "fix": ""})

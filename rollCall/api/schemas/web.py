@@ -131,6 +131,9 @@ class WebGroupResponse(BaseModel):
     upcoming: list[UpcomingRollcall] = Field(default_factory=list)
     shh_mode: bool = False
     dues_enabled: bool = False
+    # money.meta: {code, symbol, decimals} — every amount on the page is in
+    # the group's smallest unit; the page divides by 10**decimals to show it.
+    currency: Optional[dict] = None
     bot_username: str = ""
     timezone: str = "Asia/Kolkata"
     admin_rights: bool = False
@@ -813,6 +816,7 @@ class WebRecapResponse(BaseModel):
     form: list[str] = Field(default_factory=list)
     teammates: list[WebTeammate] = Field(default_factory=list)
     dues_balance: Optional[float] = None
+    currency: Optional[dict] = None     # money.meta: {code, symbol, decimals}
     text: str
 
 

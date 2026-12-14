@@ -108,6 +108,11 @@ def reset_db():
             cur.execute(f"DELETE FROM {tbl}")
         except Exception:
             pass
+    try:   # each group's currency is cached a minute (money.py)
+        import money
+        money._cache.clear()
+    except Exception:
+        pass
     try:   # in-memory usage counts not yet flushed belong to the last test
         from services import app_usage
         app_usage.reset_for_tests()

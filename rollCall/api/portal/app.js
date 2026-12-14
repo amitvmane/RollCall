@@ -593,6 +593,12 @@ async function _loadDuesSection(g){
   }
 
   let html="";
+  // Amounts are in the group's smallest unit (rollCall/money.py): ₹ whole
+  // rupees for INR, cents for USD — the response says which.
+  const cur=myDues.currency||{symbol:"₹",decimals:0};
+  const m=n=>{n=Math.trunc(Number(n)||0);const d=Number(cur.decimals)||0;
+    if(!d)return cur.symbol+n;const f=10**d,a=Math.abs(n);
+    return `${cur.symbol}${n<0?"-":""}${Math.floor(a/f)}.${String(a%f).padStart(d,"0")}`;};
 
   // Hero balance — the one number this tab exists to answer.
   const bal=myDues.balance||0;
@@ -601,7 +607,7 @@ async function _loadDuesSection(g){
   const heroLbl=bal>0?"You owe":bal<0?"You have a credit":"✅ You're all settled";
   html+=`<div class="dues-hero ${heroCls}">
   <div class="dues-hero-lbl">${heroLbl}</div>
-  ${bal!==0?`<div class="dues-hero-val">₹${Math.abs(bal)}</div>`:""}
+  ${bal!==0?`<div class="dues-hero-val">${esc(m(Math.abs(bal)))}</div>`:""}
   ${(bal>0&&upi)?`<div class="dues-hero-upi">💳 Pay to <code class="dues-upi">${esc(upi)}</code>
     <button data-on-click="copyText" data-args="${rcArgs(upi,'UPI copied!')}" class="copy-link-btn">Copy</button>
   </div>`:""}
@@ -617,7 +623,7 @@ async function _loadDuesSection(g){
       return `<div class="dues-entry-row">
   <span class="dues-entry-type">${esc(e.entry_type)}</span>
   <span class="dues-entry-date">${esc(date)}</span>
-  <span class="${amtCls}">${sign}₹${Math.abs(e.amount)}</span>
+  <span class="${amtCls}">${sign}${esc(m(Math.abs(e.amount)))}</span>
 </div>`;
     }).join("");
     html+=`<div class="dues-subhead">Your recent activity</div><div class="dues-entries-box">${entryRows}</div>`;
@@ -634,20 +640,20 @@ async function _loadDuesSection(g){
         const cls=b.balance>0?"entry-debit":"entry-credit";
         return `<div class="dues-entry-row">
   <span class="dues-entry-type">${esc(b.member_name)}</span>
-  <span class="${cls}">₹${Math.abs(b.balance)}</span>
+  <span class="${cls}">${esc(m(Math.abs(b.balance)))}</span>
 </div>`;
       }).join("")
       :`<div class="empty" style="padding:6px 0">Nobody owes anything right now.</div>`;
     html+=`<div class="dues-admin-card">
   <div class="dues-admin-eyebrow">👁 Admin view — whole group</div>
   <div class="dues-entries-box dues-entries-box--flush">${memberRows}</div>
-  <div class="dues-fund-row">🏦 Fund balance: <strong>₹${fundBal}</strong></div>
+  <div class="dues-fund-row">🏦 Fund balance: <strong>${esc(m(fundBal))}</strong></div>
 </div>`;
   }catch(e){
     // Non-admin or dues not configured — fund balance still visible standalone
     try{
       const fund=await apiFetch(`/web/group/${encodeURIComponent(g.group_web_token)}/dues/fund`,{headers:{"X-Identity-Token":_idToken}});
-      html+=`<div class="dues-fund-row" style="margin-top:12px">🏦 Fund balance: <strong>₹${fund.fund_balance||0}</strong></div>`;
+      html+=`<div class="dues-fund-row" style="margin-top:12px">🏦 Fund balance: <strong>${esc(m(fund.fund_balance||0))}</strong></div>`;
     }catch(e2){
       // Fund endpoint failed — silently skip
     }

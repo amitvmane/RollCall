@@ -449,6 +449,7 @@ def get_rollcalls_by_group_token(group_token: str) -> dict:
         "upcoming": upcoming,
         "shh_mode": bool(chat.get("shh_mode", False)),
         "dues_enabled": bool(chat.get("dues_enabled", False)),
+        "currency": __import__("money").meta(chat["chat_id"]),
         "bot_username": db.get_system_config("bot_username") or "",
         "timezone": chat.get("timezone") or "Asia/Kolkata",
         "admin_rights": bool(chat.get("admin_rights", False)),

@@ -1267,6 +1267,61 @@ async def phase_mixed_command_burst():
         tg.uninstall()
 
 
+async def phase_currency():
+    """A group in dollars (money.py): the dues flow in cents, checked against
+    an independent tally. Every amount is stored as whole cents; only what
+    people type and see converts."""
+    print("\n=== Phase: currency — a dollar group, in cents ===\n")
+    import random
+    import money
+    from services import dues as dues_svc
+    import data_audit
+
+    chat = -1001999000800
+    voters = _VOTERS[:3]
+    out = await feed("/currency", ALICE, chat_id=chat)
+    record("/currency shows the default (INR)", "INR" in text_of(out), text_of(out)[:120])
+    out = await feed("/currency USD", ALICE, chat_id=chat)
+    record("/currency USD sets it", money.currency_of(chat) == "USD", text_of(out)[:160])
+    await feed("/enable_dues", ALICE, chat_id=chat)
+    await feed("/src Dollar game", ALICE, chat_id=chat)
+    await feed("/ef $91.75", ALICE, chat_id=chat)
+    for v in voters:
+        bot_state._rate_limits.clear()
+        await feed("/in", v, chat_id=chat)
+    out = await feed("/settle_dues 0", ALICE, chat_id=chat)
+    text = text_of(out)
+    # $91.75 / 3 = $30.58… → up to the $1 step = $31.00; 3 × $31 − $91.75 = $1.25 to the fund.
+    record("a $91.75 game splits to $31.00 a head, $1.25 to the fund",
+           "Per head: $31.00" in text and "+$1.25" in text and "₹" not in text, text[:240])
+
+    rng = random.Random(11)
+    owed = {v[0]: 3100 for v in voters}
+    mismatches = []
+    for _ in range(6):
+        v = rng.choice(voters)
+        if owed[v[0]] <= 0:
+            continue
+        cents = rng.randint(1, owed[v[0]])
+        out = await feed(f"/mark_paid {v[1]} {cents // 100}.{cents % 100:02d}", ALICE, chat_id=chat)
+        owed[v[0]] -= cents
+        if f"paid ${cents // 100}.{cents % 100:02d}" not in text_of(out):
+            mismatches.append(f"payment reply: {text_of(out)[:120]!r}")
+    for v in voters:
+        got = dues_svc.my_dues(chat, v[0])["balance"]
+        if got != owed[v[0]]:
+            mismatches.append(f"{v[1]} balance {got}, tally {owed[v[0]]}")
+    found = data_audit.run_chat(chat, only=("money",))["money"]
+    record("cent payments match an independent tally; the books balance",
+           not mismatches and not found, "; ".join(mismatches + found)[:300])
+
+    out = await feed("/mark_paid VoterA 1.005", ALICE, chat_id=chat)
+    record("3 decimals refused in USD", "at most 2 decimals" in text_of(out), text_of(out)[:160])
+    out = await feed("/currency INR", ALICE, chat_id=chat)
+    record("currency can't change once money is recorded",
+           money.currency_of(chat) == "USD" and "can't change" in text_of(out), text_of(out)[:160])
+
+
 async def phase_stats_season():
     """Stats checked against an independently kept ledger.
 
@@ -3343,6 +3398,7 @@ async def run_all():
     await phase_mixed_command_burst()
     await phase_close_races()
     await phase_stats_season()
+    await phase_currency()
     await phase_insights()
     await phase_teams()
     await phase_teams_live_sheets()

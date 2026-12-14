@@ -217,6 +217,29 @@ function _confirmAction(msg){
 }
 
 function esc(s){return String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;")}
+// Money (rollCall/money.py): every amount from the server is a whole number
+// in the group's currency's smallest unit (₹ for INR, cents for USD). The
+// group payload carries {code, symbol, decimals}; INR shows exactly as before.
+let _cur={code:"INR",symbol:"₹",decimals:0};
+function _setCurrency(c){if(c&&c.code)_cur={code:c.code,symbol:c.symbol,decimals:Number(c.decimals)||0};}
+function _moneyNum(n){
+  n=Math.trunc(Number(n)||0);const d=_cur.decimals;
+  if(!d)return String(n);
+  const sign=n<0?"-":"",a=Math.abs(n),f=10**d;
+  return `${sign}${Math.floor(a/f)}.${String(a%f).padStart(d,"0")}`;
+}
+function _money(n){return _cur.symbol+_moneyNum(n);}
+// What someone typed → stored units, or NaN. "12.5" → 1250 in USD; INR whole.
+function _moneyIn(v){
+  const t=String(v??"").trim().replace(/[,\s]/g,"").replace(/^[^0-9.+-]+/,"");
+  if(!/^[+-]?\d+(\.\d+)?$/.test(t))return NaN;
+  const[w,f=""]=t.replace(/^[+-]/,"").split(".");
+  const frac=f.replace(/0+$/,"");
+  if(frac.length>_cur.decimals)return NaN;
+  const val=Number(w)*10**_cur.decimals+(_cur.decimals?Number(frac.padEnd(_cur.decimals,"0")):0);
+  return t.startsWith("-")?-val:val;
+}
+function _upiOk(){return _cur.code==="INR";}
 // Handler arguments are passed as data (data-args="${rcArgs(...)}", see
 // shared/actions.js), never spliced into JS source — so there is no JS-string
 // escaping layer any more, and esc() is the only escaping templates need.
@@ -1363,7 +1386,7 @@ function renderRcMeta(rc){
     const feeNum=parseFloat(String(rc.fee).replace(/[^0-9.]/g,""));
     if(inCount>0&&!isNaN(feeNum)){
       const perHead=Math.round((feeNum/inCount)*100)/100;
-      feeLine+=` <span style="opacity:.75;font-weight:500">(₹${perHead}/person)</span>`;
+      feeLine+=` <span style="opacity:.75;font-weight:500">(${esc(_cur.symbol)}${perHead}/person)</span>`;
     }
     meta.push(feeLine);
   }
@@ -2010,6 +2033,7 @@ async function loadGroup(){
   if(res.status===429)throw _busyError(res);
   if(!res.ok){const d=await res.json().catch(()=>({}));throw new Error(d.detail||"This group link is invalid.");}
   groupData=await res.json();
+  _setCurrency(groupData.currency);
   renderGroup();
 }
 
@@ -2174,7 +2198,7 @@ async function silentRefresh(){
     if(IS_GROUP){
       const res=await fetch(API_GROUP);
       if(res.ok){
-        groupData=await res.json();const rcs=groupData.rollcalls;
+        groupData=await res.json();_setCurrency(groupData.currency);const rcs=groupData.rollcalls;
         renderUpcoming(groupData.upcoming||[]);
         if(!rcs.length){
           $("tab-card").classList.add("hidden");$("no-rollcalls").classList.remove("hidden");
@@ -4918,7 +4942,7 @@ function _renderScheduledOnceList(){
     const dt=new Date(item.scheduled_at);
     const label=isNaN(dt)?item.scheduled_at:dt.toLocaleString(undefined,{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
     const displayTitle=item.display_title||item.title;
-    const meta=[item.location,item.fee?`₹${item.fee}`:null,item.limit?`Cap ${item.limit}`:null].filter(Boolean).join(" · ");
+    const meta=[item.location,item.fee?`${_cur.symbol}${item.fee}`:null,item.limit?`Cap ${item.limit}`:null].filter(Boolean).join(" · ");
     return `<div class="sched-item">
       <div class="sched-item-info">
         <div class="sched-item-title">${esc(displayTitle)}</div>
@@ -5049,7 +5073,7 @@ async function loadDuesSection(){
       ]);
       // Update fund row in member card now that summary is loaded
       const fundEl=document.getElementById("dues-fund-row");
-      if(fundEl)fundEl.innerHTML=`🏦 Group fund: <span class="dues-fund-balance">₹${_duesSummaryData.fund_balance||0}</span>`;
+      if(fundEl)fundEl.innerHTML=`🏦 Group fund: <span class="dues-fund-balance">${esc(_money(_duesSummaryData.fund_balance||0))}</span>`;
       renderAdminDues();
       // Auto-open the Members section for admins
       _adminSectionOpen.balances=true;
@@ -5072,13 +5096,13 @@ function renderMemberDues(){
   const vpa=upi_vpa||(_duesSettings&&_duesSettings.upi_vpa)||null;
   const mode=dues_self_paid_mode||"auto";
 
-  // Balance row — don't show ₹0 when settled, just the tick
+  // Balance row — don't show 0 when settled, just the tick
   const balEl=document.getElementById("dues-balance-row");
   if(balEl){
     if(balance>0){
-      balEl.innerHTML=`<div class="dues-balance-amount owed">₹${balance}</div><div class="dues-balance-label">you owe</div>`;
+      balEl.innerHTML=`<div class="dues-balance-amount owed">${esc(_money(balance))}</div><div class="dues-balance-label">you owe</div>`;
     }else if(balance<0){
-      balEl.innerHTML=`<div class="dues-balance-amount credit">₹${Math.abs(balance)}</div><div class="dues-balance-label">credit (you're ahead)</div>`;
+      balEl.innerHTML=`<div class="dues-balance-amount credit">${esc(_money(Math.abs(balance)))}</div><div class="dues-balance-label">credit (you're ahead)</div>`;
     }else{
       balEl.innerHTML=`<div class="dues-balance-amount settled" style="font-size:2.5rem">✓</div><div class="dues-balance-label">All settled</div>`;
     }
@@ -5088,8 +5112,11 @@ function renderMemberDues(){
   const payEl=document.getElementById("dues-pay-row");
   if(payEl){
     if(balance>0&&vpa){
+      // UPI (and its QR) is India's rail: INR groups only. Others get the
+      // group's payment details to copy.
       const upiLink=`upi://pay?pa=${encodeURIComponent(vpa)}&am=${balance}&cu=INR&tn=RollCall`;
-      let html=`<a href="${upiLink}" class="dues-upi-btn">💳 Pay ₹${balance} via UPI</a>`;
+      let html=_upiOk()?`<a href="${upiLink}" class="dues-upi-btn">💳 Pay ${esc(_money(balance))} via UPI</a>`
+        :`<div class="dues-upi-btn">💳 Pay ${esc(_money(balance))} to:</div>`;
       html+=`<div class="dues-vpa-row">
         <span class="dues-vpa-text">${esc(vpa)}</span>
         <button class="dues-vpa-copy">📋 Copy</button>
@@ -5097,13 +5124,13 @@ function renderMemberDues(){
       // src is populated async below once a short-lived QR token is minted —
       // the <img> tag itself can't send the X-Identity-Token header, so the
       // long-lived id_token never goes in this URL (see dues_qr_token route).
-      html+=`<div class="dues-qr-wrap"><img id="dues-qr-img" alt="UPI QR" loading="lazy"/></div>`;
+      if(_upiOk())html+=`<div class="dues-qr-wrap"><img id="dues-qr-img" alt="UPI QR" loading="lazy"/></div>`;
       if(mode==="auto"){
-        html+=`<button class="dues-self-paid-btn" id="self-paid-btn" data-amount="${balance}">✅ I've paid ₹${balance}</button>`;
+        html+=`<button class="dues-self-paid-btn" id="self-paid-btn" data-amount="${balance}">✅ I've paid ${esc(_money(balance))}</button>`;
       }
       payEl.innerHTML=html;
       payEl.classList.remove("hidden");
-      _loadQrImage(balance);
+      if(_upiOk())_loadQrImage(balance);
       // Attach self-paid listener safely (avoids onclick-in-attribute XSS surface)
       const spBtn=payEl.querySelector("#self-paid-btn");
       if(spBtn)spBtn.addEventListener("click",()=>doSelfPaid(balance));
@@ -5130,7 +5157,7 @@ function renderMemberDues(){
         const sign=isCr?"−":"";
         const typeLabel=_entryTypeLabel(e.entry_type);
         const date=(e.created_at||"").slice(0,10);
-        return `<tr><td>${esc(typeLabel)}<br/><span style="font-size:.72rem;color:var(--sub)">${esc(date)}</span></td><td class="${amtCls}">${sign}₹${Math.abs(e.amount)}</td></tr>`;
+        return `<tr><td>${esc(typeLabel)}<br/><span style="font-size:.72rem;color:var(--sub)">${esc(date)}</span></td><td class="${amtCls}">${sign}${esc(_money(Math.abs(e.amount)))}</td></tr>`;
       }).join("");
       ledEl.innerHTML=`<table class="dues-ledger-table">${rows}</table>`;
       ledEl.classList.remove("hidden");
@@ -5143,7 +5170,7 @@ function renderMemberDues(){
   if(fundEl){
     const bal=(_duesSummaryData&&_duesSummaryData.fund_balance)
               ??(_duesMemberData&&_duesMemberData._fund_balance);
-    if(bal!=null)fundEl.innerHTML=`🏦 Group fund: <span class="dues-fund-balance">₹${bal}</span>`;
+    if(bal!=null)fundEl.innerHTML=`🏦 Group fund: <span class="dues-fund-balance">${esc(_money(bal))}</span>`;
   }
 }
 
@@ -5165,10 +5192,12 @@ function doSelfPaid(amount){
   if(!_idToken){toast("Sign in first (top right) — with Telegram or email.",3000);return;}
   _showDuesModal(
     "Record payment",
-    `Confirm the amount you paid (₹):`,
-    String(amount),
+    `Confirm the amount you paid (${_cur.symbol.trim()}):`,
+    _moneyNum(amount),
     async(val)=>{
-      const amt=Math.min(parseInt(val)||amount,amount); // cap at outstanding
+      const typed=_moneyIn(val);
+      if(isNaN(typed))throw new Error(_cur.decimals?`Enter an amount like ${_cur.symbol}12.50.`:"Enter a whole amount.");
+      const amt=Math.min(typed,amount); // cap at outstanding
       if(amt<=0)throw new Error("Enter a positive amount.");
       await _duesPost("/self-paid",{amount:amt});
       toast("✅ Recorded!",2500);
@@ -5213,7 +5242,7 @@ function renderBalancesTable(){
   const sorted=[...balances].sort((a,b)=>b.balance-a.balance);
   const rows=sorted.map(b=>{
     const cls=b.balance>0?"owed":"settled";
-    const label=b.balance>0?`₹${b.balance}`:b.balance<0?`₹${Math.abs(b.balance)} cr`:"Settled";
+    const label=b.balance>0?_money(b.balance):b.balance<0?`${_money(Math.abs(b.balance))} cr`:"Settled";
     const btn=b.balance>0?`<button class="mark-paid-btn" data-name="${esc(b.member_name)}" data-amount="${b.balance}">Mark paid</button>`:"";
     return `<tr><td>${esc(b.member_name)}</td><td class="${cls}">${esc(label)}</td><td>${btn}</td></tr>`;
   }).join("");
@@ -5235,18 +5264,18 @@ function renderCloseGame(){
   el.innerHTML=`
     <div class="dues-close-preview" id="dues-close-preview-box">
       <div class="dues-close-preview-row"><span>${esc(p.title)}</span></div>
-      <div class="dues-close-preview-row"><span>Ground cost</span><span>₹${p.ground_cost}</span></div>
+      <div class="dues-close-preview-row"><span>Ground cost</span><span>${esc(_money(p.ground_cost))}</span></div>
       <div class="dues-close-preview-row"><span>Players IN</span><span>${p.in_count}</span></div>
-      <div class="dues-close-preview-row"><span>Fund subsidy</span><span id="preview-subsidy-display">₹0</span></div>
-      <div class="dues-close-preview-row total"><span>Per head</span><span id="preview-per-head">₹${p.per_head}</span></div>
-      <div class="dues-close-preview-row"><span style="color:var(--sub);font-size:.77rem">→ Fund +₹${p.remainder} rounding</span></div>
+      <div class="dues-close-preview-row"><span>Fund subsidy</span><span id="preview-subsidy-display">${esc(_money(0))}</span></div>
+      <div class="dues-close-preview-row total"><span>Per head</span><span id="preview-per-head">${esc(_money(p.per_head))}</span></div>
+      <div class="dues-close-preview-row"><span style="color:var(--sub);font-size:.77rem">→ Fund +${esc(_money(p.remainder))} rounding</span></div>
     </div>
     <div class="dues-subsidy-row">
-      <label for="close-subsidy">Subsidy (₹)</label>
-      <input id="close-subsidy" type="number" min="0" max="${Math.max(0,Number(p.fund_balance)||0)}" value="0" data-on-input="updateClosePreview"/>
+      <label for="close-subsidy">Subsidy (${esc(_cur.symbol.trim())})</label>
+      <input id="close-subsidy" type="number" min="0" step="${_cur.decimals?"0.01":"1"}" max="${esc(_moneyNum(Math.max(0,Number(p.fund_balance)||0)))}" value="0" data-on-input="updateClosePreview"/>
     </div>
     <button class="btn btn-primary" style="width:100%;padding:12px" data-on-click="doCloseGame">Close Game →</button>
-    <div style="font-size:.75rem;color:var(--sub);margin-top:6px;text-align:center">Fund balance: ₹${p.fund_balance}${p.has_active?" · Ends active rollcall":""}</div>
+    <div style="font-size:.75rem;color:var(--sub);margin-top:6px;text-align:center">Fund balance: ${esc(_money(p.fund_balance))}${p.has_active?" · Ends active rollcall":""}</div>
   `;
 }
 
@@ -5255,22 +5284,22 @@ window.updateClosePreview=function(){
   clearTimeout(_previewDebounce);
   _previewDebounce=setTimeout(async()=>{
     const inp=document.getElementById("close-subsidy");
-    const subsidy=parseInt(inp?.value||0)||0;
+    const subsidy=Math.max(0,_moneyIn(inp?.value||0)||0);
     try{
       const data=await _duesGet("/close-preview",{subsidy});
-      document.getElementById("preview-per-head").textContent=`₹${data.per_head}`;
-      document.getElementById("preview-subsidy-display").textContent=`₹${subsidy}`;
+      document.getElementById("preview-per-head").textContent=_money(data.per_head);
+      document.getElementById("preview-subsidy-display").textContent=_money(subsidy);
     }catch(_){}
   },400);
 };
 
 window.doCloseGame=async function(){
   if(!_idToken){toast("Sign in first (top right) — with Telegram or email.",3000);return;}
-  const subsidy=parseInt(document.getElementById("close-subsidy")?.value||0)||0;
+  const subsidy=Math.max(0,_moneyIn(document.getElementById("close-subsidy")?.value||0)||0);
   const ph=document.getElementById("preview-per-head")?.textContent||"?";
   _showDuesModal(
     "Close game?",
-    `${ph}/person · subsidy ₹${subsidy}. This writes all ledger entries.`,
+    `${ph}/person · subsidy ${_money(subsidy)}. This writes all ledger entries.`,
     "",
     async()=>{
       const r=await fetch(`${DUES_API}/close-game`,{
@@ -5289,17 +5318,19 @@ window.doCloseGame=async function(){
 window.openMarkPaid=function(name,amount){
   _showDuesModal(
     `Mark paid — ${name}`,
-    `Amount (₹):`,
-    String(amount),
+    `Amount (${_cur.symbol.trim()}):`,
+    _moneyNum(amount),
     async(val)=>{
-      const amt=parseInt(val)||amount;
+      const typed=_moneyIn(val);
+      if(isNaN(typed)||typed<=0)throw new Error(_cur.decimals?`Enter an amount like ${_cur.symbol}12.50.`:"Enter a whole amount.");
+      const amt=typed;
       await fetch(`${DUES_API}/mark-paid`,{
         method:"POST",headers:{"Content-Type":"application/json"},
         body:JSON.stringify({id_token:_idToken,member_name:name,amount:amt}),
         signal:AbortSignal.timeout(12000),
       }).then(r=>{if(!r.ok)return r.json().then(d=>{throw new Error(d.detail||"Failed");});})
       .catch(e=>{throw e;});
-      toast(`✅ ₹${amt} recorded for ${name}`,2800);
+      toast(`✅ ${_money(amt)} recorded for ${name}`,2800);
       await refreshDues();
     }
   );
@@ -5310,29 +5341,29 @@ function renderFundAdmin(){
   if(!el)return;
   const bal=(_duesSummaryData&&_duesSummaryData.fund_balance)||0;
   el.innerHTML=`
-    <div class="dues-fund-stat"><div class="dues-fund-stat-val">₹${bal}</div><div class="dues-fund-stat-lbl">Fund balance</div></div>
+    <div class="dues-fund-stat"><div class="dues-fund-stat-val">${esc(_money(bal))}</div><div class="dues-fund-stat-lbl">Fund balance</div></div>
     <div style="font-size:.82rem;font-weight:600;color:var(--sub);margin-bottom:6px">Log expense</div>
     <div class="dues-fund-form">
-      <input id="fund-exp-amount" type="number" min="1" placeholder="Amount (₹)"/>
+      <input id="fund-exp-amount" type="text" inputmode="decimal" placeholder="Amount (${esc(_cur.symbol.trim())})"/>
       <input id="fund-exp-desc" type="text" placeholder="Description (e.g. Shuttlecocks)"/>
       <button class="btn btn-secondary" style="width:100%;padding:10px;border-radius:10px" data-on-click="doLogExpense">Log Expense →</button>
     </div>
     <div style="font-size:.82rem;font-weight:600;color:var(--sub);margin:12px 0 6px">Add top-up</div>
     <div class="dues-fund-form">
-      <input id="fund-top-amount" type="number" min="1" placeholder="Amount (₹)"/>
+      <input id="fund-top-amount" type="text" inputmode="decimal" placeholder="Amount (${esc(_cur.symbol.trim())})"/>
       <input id="fund-top-desc" type="text" placeholder="Note (optional)"/>
       <button class="btn btn-primary" style="width:100%;padding:10px;border-radius:10px" data-on-click="doFundTopup">Add to Fund →</button>
     </div>`;
 }
 
 window.doLogExpense=async function(){
-  const amt=parseInt(document.getElementById("fund-exp-amount")?.value||0);
+  const amt=_moneyIn(document.getElementById("fund-exp-amount")?.value||"");
   const desc=(document.getElementById("fund-exp-desc")?.value||"").trim();
   if(!amt||amt<=0){toast("Enter a valid amount.",2500);return;}
   if(!desc){toast("Enter a description.",2500);return;}
   try{
     await _duesPost("/fund/expense",{amount:amt,description:desc});
-    toast(`✅ Expense ₹${amt} logged`,2800);
+    toast(`✅ Expense ${_money(amt)} logged`,2800);
     document.getElementById("fund-exp-amount").value="";
     document.getElementById("fund-exp-desc").value="";
     await refreshDues();
@@ -5340,12 +5371,12 @@ window.doLogExpense=async function(){
 };
 
 window.doFundTopup=async function(){
-  const amt=parseInt(document.getElementById("fund-top-amount")?.value||0);
+  const amt=_moneyIn(document.getElementById("fund-top-amount")?.value||"");
   const desc=(document.getElementById("fund-top-desc")?.value||"").trim();
   if(!amt||amt<=0){toast("Enter a valid amount.",2500);return;}
   try{
     await _duesPost("/fund/topup",{amount:amt,description:desc});
-    toast(`✅ Fund +₹${amt}`,2800);
+    toast(`✅ Fund +${_money(amt)}`,2800);
     document.getElementById("fund-top-amount").value="";
     document.getElementById("fund-top-desc").value="";
     await refreshDues();
@@ -5356,16 +5387,22 @@ function renderSettingsAdmin(){
   const el=document.getElementById("dues-settings-body");
   if(!el||!_duesSettings)return;
   const vpa=_duesSettings.upi_vpa||"";
+  _setCurrency(_duesSettings.currency);
   const step=_duesSettings.dues_round_step||10;
   const mode=_duesSettings.dues_self_paid_mode||"auto";
+  const codes=_duesSettings.currencies||[_cur.code];
   el.innerHTML=`
     <div class="dues-settings-row">
-      <div><div class="dues-settings-label">UPI VPA</div><div class="dues-settings-sub">e.g. name@upi</div></div>
-      <input class="dues-settings-input" id="settings-vpa" type="text" value="${esc(vpa)}" placeholder="name@bank"/>
+      <div><div class="dues-settings-label">Currency</div><div class="dues-settings-sub">Only before any money is recorded</div></div>
+      <select class="dues-settings-input" id="settings-currency">${codes.map(c=>`<option value="${esc(c)}"${c===_cur.code?" selected":""}>${esc(c)}</option>`).join("")}</select>
     </div>
     <div class="dues-settings-row">
-      <div><div class="dues-settings-label">Round step</div><div class="dues-settings-sub">₹ rounding for per-head</div></div>
-      <input class="dues-settings-input" id="settings-step" type="number" min="1" value="${step}"/>
+      <div><div class="dues-settings-label">${_upiOk()?"UPI VPA":"Payment details"}</div><div class="dues-settings-sub">${_upiOk()?"e.g. name@upi":"e.g. revolut.me/name"}</div></div>
+      <input class="dues-settings-input" id="settings-vpa" type="text" value="${esc(vpa)}" placeholder="${_upiOk()?"name@bank":"where members pay"}"/>
+    </div>
+    <div class="dues-settings-row">
+      <div><div class="dues-settings-label">Round step</div><div class="dues-settings-sub">per-head is rounded up to this (${esc(_cur.symbol.trim())})</div></div>
+      <input class="dues-settings-input" id="settings-step" type="text" inputmode="decimal" value="${esc(_moneyNum(step))}"/>
     </div>
     <div class="dues-settings-row">
       <div><div class="dues-settings-label">Self-paid</div><div class="dues-settings-sub">Members can self-report payments</div></div>
@@ -5379,10 +5416,18 @@ function renderSettingsAdmin(){
 
 window.saveSettings=async function(){
   const vpa=(document.getElementById("settings-vpa")?.value||"").trim()||null;
-  const step=parseInt(document.getElementById("settings-step")?.value||10);
+  const code=document.getElementById("settings-currency")?.value||_cur.code;
   const body={};
+  if(code!==_cur.code){
+    // A new currency changes how the step is read: send it alone first;
+    // the server resets the step to that currency's default.
+    if(!await _confirmAction(`Switch this group's currency to ${code}? Only possible while no money is recorded.`))return;
+    body.currency=code;
+  }else{
+    const step=_moneyIn(document.getElementById("settings-step")?.value||"");
+    if(!isNaN(step)&&step>0)body.dues_round_step=step;
+  }
   if(vpa)body.upi_vpa=vpa;
-  if(step>0)body.dues_round_step=step;
   try{
     await _duesPatch("/settings",body);
     toast("✅ Settings saved",2500);
@@ -5544,7 +5589,7 @@ function renderTemplatesSchedule(){
       ?`Closes ${esc((t.event_day||"").replace(/^./,c=>c.toUpperCase()))} ${esc(t.event_time)}`
       :"";
     const expires=(enabled&&t.schedule_expires_at)?`Until ${esc(t.schedule_expires_at)}`:"";
-    const meta=[t.location,t.fee?`₹${t.fee}`:null,t.limit?`Cap ${t.limit}`:null].filter(Boolean).join(" · ");
+    const meta=[t.location,t.fee?`${_cur.symbol}${t.fee}`:null,t.limit?`Cap ${t.limit}`:null].filter(Boolean).join(" · ");
     const editing=_templatesEditingName===t.name;
     return `<div class="sched-item" style="flex-direction:column;align-items:stretch">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%">

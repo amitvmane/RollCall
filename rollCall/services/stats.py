@@ -33,6 +33,7 @@ from db import (
 from rollcall_manager import manager
 from services.voting import LATE_DROP_HOURS
 from utils.text import csv_cell
+import money as _money
 
 
 def resolve_user(chat_id: int, arg: str) -> Optional[tuple]:
@@ -118,6 +119,10 @@ def recap(chat_id: int, user_id: int, name: str = "") -> dict:
         "form": [row.get("status") or "miss" for row in reversed(history)],
         "teammates": get_top_teammates(chat_id, user_id, limit=3),
         "dues_balance": None,
+        # dues_balance is in the group's stored units (money.py): the
+        # currency says how to show it.
+        "chat_id": chat_id,
+        "currency": _money.meta(chat_id),
     }
     from db import get_or_create_chat
     if get_or_create_chat(chat_id).get("dues_enabled"):
@@ -141,7 +146,8 @@ def recap_text(r: dict, group_name: str = "") -> str:
     if r["dues_balance"] is not None:
         b = r["dues_balance"]
         lines.append("💰 Dues: all settled" if b == 0 else
-                     (f"💰 Dues: ₹{b} to pay" if b > 0 else f"💰 Dues: ₹{-b} in credit"))
+                     (f"💰 Dues: {_money.fmt(r.get('chat_id'), b)} to pay" if b > 0
+                      else f"💰 Dues: {_money.fmt(r.get('chat_id'), -b)} in credit"))
     return "\n".join(lines)
 
 

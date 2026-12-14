@@ -400,6 +400,7 @@ entries, never deletes, and every money mutation is announced in the chat.
 | `/mark_penalty tier name` | | Apply a specific tier by name |
 | `/rotate_collector on\|off` | | Rotate the collector automatically between members |
 | `/set_round_step N` | | Round per-head amounts to the nearest N (remainder goes to the fund) |
+| `/currency [code]` | | Show or set the group's currency (INR default; USD, EUR, GBP… with cents). Only before any money is recorded |
 | `/remind_dues` | | DM everyone carrying a balance |
 | `/dues_nudges on\|off` | | Weekly nudge to members who still owe |
 

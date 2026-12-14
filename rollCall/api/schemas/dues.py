@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 class DuesCloseGameRequest(BaseModel):
     id_token: str = Field(..., description="Signed identity token of the admin", max_length=4096)
-    subsidy: int = Field(0, ge=0, description="Amount to subsidise from the group fund (₹)")
+    subsidy: int = Field(0, ge=0, description="Amount to subsidise from the group fund (group currency, smallest unit — see currency)")
     rc_number: int = Field(0, ge=0, description="Which active rollcall to close: 0 = first, 1 = second, … (for groups with multiple simultaneous rollcalls)")
 
 
@@ -20,20 +20,20 @@ class DuesMarkPenaltyRequest(BaseModel):
 class DuesMarkPaidRequest(BaseModel):
     id_token: str = Field(..., max_length=4096)
     member_name: str = Field(..., description="First name, @username, or proxy name", max_length=100)
-    amount: Optional[int] = Field(None, gt=0, description="Amount paid (₹); omit to use full outstanding balance")
+    amount: Optional[int] = Field(None, gt=0, description="Amount paid (group currency, smallest unit — see currency); omit to use full outstanding balance")
 
 
 class DuesWaiveRequest(BaseModel):
     id_token: str = Field(..., max_length=4096)
     member_name: str = Field(..., max_length=100)
-    amount: int = Field(..., gt=0, description="Amount to waive (₹)")
+    amount: int = Field(..., gt=0, description="Amount to waive (group currency, smallest unit — see currency)")
     reason: str = Field("", description="Reason for the waiver (shown in ledger)", max_length=500)
 
 
 class DuesReimburseRequest(BaseModel):
     id_token: str = Field(..., max_length=4096)
     member_name: str = Field(..., max_length=100)
-    amount: int = Field(..., gt=0, description="Reimbursement amount (₹)")
+    amount: int = Field(..., gt=0, description="Reimbursement amount (group currency, smallest unit — see currency)")
     reason: str = Field('', max_length=500)
 
 
@@ -59,13 +59,13 @@ class DuesCancelGameRequest(BaseModel):
 
 class DuesFundExpenseRequest(BaseModel):
     id_token: str = Field(..., max_length=4096)
-    amount: int = Field(..., gt=0, description="Expense amount (₹)")
+    amount: int = Field(..., gt=0, description="Expense amount (group currency, smallest unit — see currency)")
     description: str = Field(..., min_length=1, description="What the money was spent on", max_length=500)
 
 
 class DuesFundTopupRequest(BaseModel):
     id_token: str = Field(..., max_length=4096)
-    amount: int = Field(..., gt=0, description="Amount added to fund (₹)")
+    amount: int = Field(..., gt=0, description="Amount added to fund (group currency, smallest unit — see currency)")
     description: str = Field("", description="Reason for the top-up", max_length=500)
 
 
@@ -77,19 +77,20 @@ class DuesSetCollectorRequest(BaseModel):
 
 class DuesUpsertTierRequest(BaseModel):
     id_token: str = Field(..., max_length=4096)
-    amount: int = Field(..., gt=0, description="Penalty amount in whole rupees (₹)")
+    amount: int = Field(..., gt=0, description="Penalty amount, group currency's smallest unit (see currency)")
     description: str = Field("", description="Human-readable description of when this tier applies", max_length=500)
 
 
 class DuesSelfPaidRequest(BaseModel):
     id_token: str = Field(..., max_length=4096)
-    amount: Optional[int] = Field(None, gt=0, description="Amount paid (₹); omit to use full outstanding balance")
+    amount: Optional[int] = Field(None, gt=0, description="Amount paid (group currency, smallest unit — see currency); omit to use full outstanding balance")
 
 
 class DuesSettingsPatchRequest(BaseModel):
     id_token: str = Field(..., max_length=4096)
-    upi_vpa: Optional[str] = Field(None, description="UPI VPA for payment instructions, e.g. name@bank", max_length=100)
-    dues_round_step: Optional[int] = Field(None, gt=0, description="Rounding step for per-head calculation (₹)")
+    upi_vpa: Optional[str] = Field(None, description="Where to pay: a UPI VPA (name@bank) for INR groups, any payment handle otherwise", max_length=120)
+    dues_round_step: Optional[int] = Field(None, gt=0, description="Rounding step for per-head calculation (group currency, smallest unit — see currency)")
+    currency: Optional[str] = Field(None, description="ISO code (money.CURRENCIES); only while the group has no money on record", max_length=8)
     dues_self_paid_mode: Optional[str] = Field(None, description="'auto' or 'off'", max_length=16)
 
 
@@ -115,6 +116,7 @@ class DuesMyResponse(BaseModel):
     entries: List[DuesEntry]
     upi_vpa: Optional[str] = None
     dues_self_paid_mode: str = "auto"
+    currency: Optional[dict] = None      # money.meta: how to show the amounts
 
 
 class DuesMemberBalance(BaseModel):
@@ -177,6 +179,8 @@ class DuesClosePreviewResponse(BaseModel):
 
 class DuesSettingsResponse(BaseModel):
     upi_vpa: Optional[str] = None
+    currency: Optional[dict] = None      # money.meta: {code, symbol, decimals}
+    currencies: List[str] = Field(default_factory=list)   # codes /currency accepts
     dues_round_step: int
     dues_enabled: bool
     dues_self_paid_mode: str = "auto"

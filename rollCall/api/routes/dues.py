@@ -152,6 +152,7 @@ async def get_my_dues(
         entries=[DuesEntry(**e) for e in result["entries"]],
         upi_vpa=settings.get("upi_vpa"),
         dues_self_paid_mode=settings.get("dues_self_paid_mode") or "auto",
+        currency=__import__("money").meta(chat_id),
     )
 
 
@@ -256,8 +257,11 @@ async def get_settings(
     await _require_admin(chat_id, id_token)
 
     settings = dues_svc.get_dues_settings(chat_id)
+    import money as _money
     return DuesSettingsResponse(
         upi_vpa=settings.get("upi_vpa"),
+        currency=_money.meta(chat_id),
+        currencies=sorted(_money.CURRENCIES),
         dues_round_step=settings.get("dues_round_step") or 10,
         dues_enabled=bool(chat.get("dues_enabled")),
         dues_self_paid_mode=settings.get("dues_self_paid_mode") or "auto",
@@ -618,6 +622,9 @@ async def update_settings(
 
     if body.upi_vpa is not None:
         dues_svc.set_upi(chat_id, body.upi_vpa, actor_uid, actor_name)
+    if body.currency is not None:
+        # First, so a step/handle in the same request is read in the new currency.
+        dues_svc.set_currency(chat_id, body.currency, actor_uid, actor_name)
     if body.dues_round_step is not None:
         dues_svc.set_round_step(chat_id, body.dues_round_step, actor_uid, actor_name)
     if body.dues_self_paid_mode is not None:
@@ -765,6 +772,9 @@ async def dues_qr(
     chat_id = int(chat["chat_id"])
     require_scoped_identity(id_token, _qr_scope(chat_id))
 
+    import money as _money
+    if not _money.upi_ok(chat_id):
+        raise HTTPException(status_code=404, detail="QR codes are for UPI (INR) groups.")
     settings = dues_svc.get_dues_settings(chat_id)
     vpa = settings.get("upi_vpa")
     if not vpa:

@@ -339,12 +339,18 @@ def close_receipt_card(
     in_count: int,
     fund_balance: int,
     balances: List[dict],
+    money=None,
 ) -> BytesIO:
     """Generate a receipt card after /settle_dues.
 
     balances is a list of {member_name, balance} dicts (positive = owes,
-    negative = credit). Sorted by balance descending.
+    negative = credit). Sorted by balance descending. money: amount → text
+    for the image (default "Rs.300", the INR look); other currencies pass
+    their ISO code ("USD 12.50") — the card font may lack their symbol.
     """
+    if money is None:
+        def money(v):
+            return f"Rs.{v}"
     W     = 640
     PAD   = 28
     HDR_H = 80
@@ -384,16 +390,16 @@ def close_receipt_card(
         draw.text((x, yy), label, font=f_label, fill=_C_MUTED)
         draw.text((x, yy + 18), value, font=f_value, fill=value_color)
 
-    _kv(PAD, y, "Ground cost", f"Rs.{ground_cost}")
-    _kv(mx,  y, "Per head",    f"Rs.{per_head}", _C_ACCENT)
+    _kv(PAD, y, "Ground cost", money(ground_cost))
+    _kv(mx,  y, "Per head",    money(per_head), _C_ACCENT)
     y += 46
     _kv(PAD, y, "Players",     str(in_count))
     if subsidy > 0:
-        _kv(mx, y, "Fund subsidy", f"-Rs.{subsidy}", _C_SETTLED)
+        _kv(mx, y, "Fund subsidy", "-" + money(subsidy), _C_SETTLED)
     y += 46
     draw.line([(PAD, y), (W - PAD, y)], fill=_C_DIVIDER, width=1)
     y += PAD // 2
-    draw.text((PAD, y), f"Fund balance after: Rs.{fund_balance}", font=f_label, fill=_C_MUTED)
+    draw.text((PAD, y), f"Fund balance after: {money(fund_balance)}", font=f_label, fill=_C_MUTED)
     y += PAD
 
     # ── Balances ──────────────────────────────────────────────────────────────
@@ -408,7 +414,7 @@ def close_receipt_card(
                 draw.rectangle([PAD, y, W - PAD, y + ROW_H - 2], fill=_C_STRIP_ODD)
             clean = _ellipsize(_sanitize(b["member_name"], "Member"), 28)
             draw.text((PAD + 6, y + 6), clean, font=f_name, fill=_C_TEXT)
-            bal_str = f"Rs.{b['balance']}"
+            bal_str = money(b['balance'])
             bw = _text_w(draw, bal_str, f_bal)
             draw.text((W - PAD - bw, y + 6), bal_str, font=f_bal, fill=_C_OWED)
             y += ROW_H

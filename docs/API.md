@@ -174,7 +174,7 @@ webhook off; only an owner can switch it back on.
 | `rollcall.closed` | it ended; `"cancelled": true` if it was called off |
 | `vote.changed` | a member's entry was written (`in`/`out`/`maybe`/`waitlist`). Also sent for a rename or a new comment, so the same status can repeat — treat it as "this entry is now X" |
 | `vote.removed` | a member was taken off the rollcall |
-| `dues.posted` | a dues ledger entry was added (charge, payment, adjustment) |
+| `dues.posted` | a dues ledger entry was added (charge, payment, adjustment). `amount` is a whole number in the group's currency's smallest unit: `currency` (ISO code, e.g. `INR`, `USD`) and `currency_decimals` (0 for INR — whole rupees; 2 for USD — cents) say how to read it, so `amount: 1250` with `currency_decimals: 2` is 12.50 |
 | `lineup.published` | an admin published the lineup; `data` is the same object as `GET …/lineup` (without `rollcall_id`, which is on `data` as for every event). Opt in: existing webhooks don't get new event types until the owner ticks them |
 | `ping` | the Test button |
 

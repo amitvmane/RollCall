@@ -220,17 +220,22 @@ def set_location(
     return serialize_rollcall(rc, rc_number)
 
 
-def require_readable_fee(fee: str) -> int | None:
-    """Validate free-text fee input; returns the amount (None for empty =
-    clear). Raises incorrectParameter for no/ambiguous/non-positive amount."""
+def require_readable_fee(fee: str, chat_id=None) -> int | None:
+    """Validate free-text fee input; returns the amount in the group's stored
+    units (None for empty = clear). Raises incorrectParameter for
+    no/ambiguous/non-positive amount."""
     if not (fee or "").strip():
         return None
+    import money as _money
     from services.dues import parse_fee_amount
-    amount = parse_fee_amount(fee)
+    dec = _money.decimals(chat_id) if chat_id is not None else 0
+    amount = parse_fee_amount(fee, dec)
     if amount is None or amount <= 0:
+        sym = _money.symbol(chat_id) if chat_id is not None else "₹"
+        how = ("whole amounts, e.g. /ef 1200, /ef 1,200 or /ef " + sym + "1,500" if dec == 0
+               else f"up to {dec} decimals, e.g. /ef 120, /ef 120.50 or /ef {sym}1,200")
         raise incorrectParameter(
-            f"Couldn't read a fee amount from '{fee.strip()}'. Use whole rupees, "
-            "e.g. /ef 1200, /ef 1,200 or /ef ₹1,500 (no shorthand like 1.2k)."
+            f"Couldn't read a fee amount from '{fee.strip()}'. Use {how} (no shorthand like 1.2k)."
         )
     return amount
 
@@ -249,7 +254,7 @@ def set_event_fee(
     than settled as ₹1 later."""
     from services.common import cap_text
     cap_text(fee, "fee")
-    require_readable_fee(fee)
+    require_readable_fee(fee, chat_id)
     rc = resolve_rollcall_or_raise(chat_id, rc_number)
     rc.event_fee = fee.strip() or None
     rc.save()

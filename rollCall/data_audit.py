@@ -25,6 +25,7 @@ import hashlib
 import logging
 
 import db
+import money as _money
 
 CHECKS = ("stats", "money", "rollcalls", "admins")
 LEDGER_TABLES = {
@@ -208,7 +209,7 @@ def check_money(chat_id: int, names: bool = False) -> list[str]:
     balances = db.get_all_dues_balances(chat_id, nonzero_only=False)
     shown = sum(int(b["balance"] or 0) for b in balances)
     if shown != ledger:
-        fails.append(f"dues balances add to ₹{shown}, ledger sums to ₹{ledger}")
+        fails.append(f"dues balances add to {_money.fmt(chat_id, shown)}, ledger sums to {_money.fmt(chat_id, ledger)}")
 
     seen: dict = {}
     for b in balances:
@@ -225,21 +226,21 @@ def check_money(chat_id: int, names: bool = False) -> list[str]:
             fails.append(f"{w}: listed twice in the dues balances")
         seen[key] = True
         if one != int(b["balance"] or 0):
-            fails.append(f"{w}: own balance ₹{one} ≠ ₹{b['balance']} in the group list")
+            fails.append(f"{w}: own balance {_money.fmt(chat_id, one)} ≠ {_money.fmt(chat_id, b['balance'])} in the group list")
 
     fund_rows = _one(f"SELECT COALESCE(SUM(amount), 0) FROM fund_transactions WHERE chat_id = {ph}",
                      chat_id)
     if db.get_fund_balance(chat_id) != fund_rows:
-        fails.append(f"fund balance ₹{db.get_fund_balance(chat_id)} ≠ transactions ₹{fund_rows}")
+        fails.append(f"fund balance {_money.fmt(chat_id, db.get_fund_balance(chat_id))} ≠ transactions {_money.fmt(chat_id, fund_rows)}")
 
     for c in _rows(f"SELECT * FROM game_closures WHERE chat_id = {ph}", chat_id):
         net = int(c["ground_cost"]) - int(c["subsidy"] or 0)
         per_head, n, rem = int(c["per_head"]), int(c["in_count"]), int(c["remainder"] or 0)
         if per_head < 0 or rem < 0:
-            fails.append(f"game {c['rollcall_id']} closure: per head ₹{per_head}, remainder ₹{rem}")
+            fails.append(f"game {c['rollcall_id']} closure: per head {_money.fmt(chat_id, per_head)}, remainder {_money.fmt(chat_id, rem)}")
         elif per_head * n - net != rem:
-            fails.append(f"game {c['rollcall_id']} closure: ₹{per_head} × {n} − ₹{net} "
-                         f"= ₹{per_head * n - net}, stored remainder ₹{rem}")
+            fails.append(f"game {c['rollcall_id']} closure: {_money.fmt(chat_id, per_head)} × {n} − {_money.fmt(chat_id, net)} "
+                         f"= {_money.fmt(chat_id, per_head * n - net)}, stored remainder {_money.fmt(chat_id, rem)}")
     return fails
 
 

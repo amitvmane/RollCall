@@ -45,6 +45,7 @@ from bot_state import (
 )
 from rollcall_manager import manager
 from services import dues as dues_svc
+import money as _money
 
 _MAX_SESSIONS = 64
 _MAX_LISTED = 20   # no pagination in this round — same scope boundary as the settle_dues picker
@@ -81,14 +82,14 @@ def _resolve_row(session: "_PaymentSession", idx: int, key: str):
     return None
 
 
-def _fmt_balance_label(row: dict) -> str:
-    return f"{row['member_name']} — ₹{row['balance']}"[:64]
+def _fmt_balance_label(chat_id: int, row: dict) -> str:
+    return f"{row['member_name']} — {_money.fmt(chat_id, row['balance'])}"[:64]
 
 
 def _list_view(session: "_PaymentSession") -> Tuple[str, InlineKeyboardMarkup]:
     kb = InlineKeyboardMarkup(row_width=1)
     for idx, row in enumerate(session.balances):
-        kb.add(InlineKeyboardButton(_fmt_balance_label(row), callback_data=f"pay_pick:{idx}:{_row_key(row)}"))
+        kb.add(InlineKeyboardButton(_fmt_balance_label(session.chat_id, row), callback_data=f"pay_pick:{idx}:{_row_key(row)}"))
     if not session.balances:
         return "✅ No outstanding balances.", kb
     return "💰 *Outstanding balances* — tap a name to mark paid:", kb
@@ -97,10 +98,10 @@ def _list_view(session: "_PaymentSession") -> Tuple[str, InlineKeyboardMarkup]:
 def _player_action_view(session: "_PaymentSession", idx: int) -> Tuple[str, InlineKeyboardMarkup]:
     row = session.balances[idx]
     key = _row_key(row)
-    text = f"💰 *{_esc_md(row['member_name'])}* owes ₹{row['balance']}\nMark as paid:"
+    text = f"💰 *{_esc_md(row['member_name'])}* owes {_money.fmt(session.chat_id, row['balance'])}\nMark as paid:"
     kb = InlineKeyboardMarkup(row_width=2)
     kb.add(
-        InlineKeyboardButton(f"✅ Full ₹{row['balance']}", callback_data=f"pay_full:{idx}:{key}"),
+        InlineKeyboardButton(f"✅ Full {_money.fmt(session.chat_id, row['balance'])}", callback_data=f"pay_full:{idx}:{key}"),
         InlineKeyboardButton("✏️ Partial", callback_data=f"pay_partial:{idx}:{key}"),
     )
     kb.row(
@@ -125,7 +126,7 @@ def _history_view(session: "_PaymentSession", idx: int) -> Tuple[str, InlineKeyb
         sign = "+" if e["amount"] > 0 else ""
         ts = str(e.get("created_at", ""))[:10]
         memo = _esc_md(e.get("memo") or "")
-        lines.append(f"  {sign}₹{e['amount']} {_esc_md(e['entry_type'])} {memo} [{ts}]")
+        lines.append(f"  {sign}{_money.fmt(session.chat_id, e['amount'])} {_esc_md(e['entry_type'])} {memo} [{ts}]")
     kb = InlineKeyboardMarkup(row_width=1)
     kb.add(InlineKeyboardButton("⬅ Back", callback_data=f"pay_back:{idx}:{_row_key(row)}"))
     return "\n".join(lines), kb
@@ -234,7 +235,7 @@ async def payment_panel_callback(call):
             await bot.answer_callback_query(call.id)
             await safe_edit_text(
                 cid, mid,
-                f"✏️ Reply with the amount (₹) *{_esc_md(row['member_name'])}* paid.",
+                f"✏️ Reply with the amount ({_money.symbol(session.chat_id).strip()}) *{_esc_md(row['member_name'])}* paid.",
                 parse_mode="Markdown",
             )
             await safe_edit_markup(cid, mid, InlineKeyboardMarkup())
@@ -267,7 +268,8 @@ def _is_payment_reply(m) -> bool:
     return (m.from_user is not None
             and m.text is not None
             and _pending_live(_pending_payment_input, (m.chat.id, m.from_user.id))
-            and m.text.strip().isdigit())
+            and _money.looks_like_amount(m.text.strip())
+            and not m.text.strip().startswith(("-", "−")))
 
 
 @bot.message_handler(func=_is_payment_reply)
@@ -278,7 +280,7 @@ async def payment_partial_reply(message):
         pending = _pending_payment_input.pop((cid, uid), None)
         if not pending:
             return
-        amount = int(message.text.strip())
+        amount = _money.parse(cid, message.text.strip())
         actor_name = message.from_user.first_name or message.from_user.username or "Admin"
         pending_uid = pending.get("user_id")
         known = pending_uid if pending_uid is not None else pending["member_name"]

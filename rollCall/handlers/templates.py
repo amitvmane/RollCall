@@ -20,6 +20,7 @@ from functions import admin_rights, weekly_minutes, WEEKDAY_MAP
 from rollcall_manager import manager
 from services import templates as templates_svc
 from utils.text import callback_key, match_callback_name
+import money as _money
 
 
 def _ts() -> str:
@@ -202,7 +203,7 @@ def _fmt_pending_once_entry(p: dict) -> str:
     when = str(p.get("scheduled_at") or "")
     meta = " · ".join(filter(None, [
         p.get("location"),
-        f"₹{p['fee']}" if p.get("fee") else None,
+        f"{_money.symbol(p.get('chat_id'))}{p['fee']}" if p.get("fee") else None,
         f"cap {p['limit']}" if p.get("limit") else None,
     ]))
     meta_line = f"\n   {html.escape(meta)}" if meta else ""

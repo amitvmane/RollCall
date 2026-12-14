@@ -39,6 +39,7 @@ from bot_state import (
 from rollcall_manager import manager
 from services import dues as dues_svc
 from utils.text import callback_key, match_callback_name
+import money as _money
 
 # Cap on concurrently tracked panels; oldest evicted first. A panel that was
 # never dismissed just expires — tapping it says "run /erc again".
@@ -114,7 +115,7 @@ def _tier_view(session: "_PenaltySession", tiers: list) -> Tuple[str, InlineKeyb
             ghost_tag = " (no-show)" if session.ghost_eligible else " (ghost tracking off)"
         else:
             ghost_tag = ""
-        label    = f"{'🔴' if is_ditch else '🟡'} {name} ₹{amt}{ghost_tag}{badge}"
+        label    = f"{'🔴' if is_ditch else '🟡'} {name} {_money.fmt(session.chat_id, amt)}{ghost_tag}{badge}"
         kb.add(InlineKeyboardButton(label, callback_data=f"pen_t:{rc}:{callback_key(name)}"))
     kb.add(InlineKeyboardButton("✅ Done", callback_data=f"pen_d:{rc}"))
     return text, kb
@@ -142,7 +143,7 @@ def _player_view(
     else:
         ghost_note = ""
     text = (
-        f"⚠️ *{_esc_md(tier_name)}* (₹{tier['amount']}) — tap to select players\n"
+        f"⚠️ *{_esc_md(tier_name)}* ({_money.fmt(session.chat_id, tier['amount'])}) — tap to select players\n"
         f"_{_esc_md(tier.get('description') or 'Tap Apply when done.')}_"
         f"{ghost_note}"
     )
@@ -396,7 +397,7 @@ async def penalty_panel_callback(call):
                 ghost_note = " (recorded as ghosts)" if is_ditch and session.ghost_eligible else ""
                 await send_md_fallback(
                     cid,
-                    f"⚠️ Penalty *{_esc_md(tier_name)}* (₹{tier['amount']}) applied to: {names_str}{ghost_note}",
+                    f"⚠️ Penalty *{_esc_md(tier_name)}* ({_money.fmt(cid, tier['amount'])}) applied to: {names_str}{ghost_note}",
                 )
             if errors:
                 await bot.send_message(cid, "⚠️ Some penalties could not be applied:\n" + "\n".join(errors))

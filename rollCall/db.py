@@ -440,6 +440,7 @@ def create_tables():
                     upi_vpa TEXT DEFAULT NULL,
                     treasury_upi TEXT DEFAULT NULL,
                     dues_round_step INTEGER DEFAULT 10,
+                    currency TEXT DEFAULT 'INR',
                     penalty_late_t1 INTEGER DEFAULT 50,
                     penalty_late_t2 INTEGER DEFAULT 75,
                     penalty_late_t3 INTEGER DEFAULT 100,
@@ -612,6 +613,7 @@ def create_tables():
                     upi_vpa TEXT DEFAULT NULL,
                     treasury_upi TEXT DEFAULT NULL,
                     dues_round_step INTEGER DEFAULT 10,
+                    currency TEXT DEFAULT 'INR',
                     penalty_late_t1 INTEGER DEFAULT 50,
                     penalty_late_t2 INTEGER DEFAULT 75,
                     penalty_late_t3 INTEGER DEFAULT 100,
@@ -1360,6 +1362,9 @@ _RECONCILE_COLUMNS = {
         ("upi_vpa",                "upi_vpa TEXT DEFAULT NULL",                "upi_vpa TEXT DEFAULT NULL"),
         ("treasury_upi",           "treasury_upi TEXT DEFAULT NULL",           "treasury_upi TEXT DEFAULT NULL"),
         ("dues_round_step",        "dues_round_step INTEGER DEFAULT 10",       "dues_round_step INTEGER DEFAULT 10"),
+        # money.py: the group's currency (ISO code). INR = whole rupees, as
+        # every amount was before; it can change only while no money is on record.
+        ("currency",               "currency TEXT DEFAULT 'INR'",              "currency VARCHAR(8) DEFAULT 'INR'"),
         ("penalty_late_t1",        "penalty_late_t1 INTEGER DEFAULT 50",       "penalty_late_t1 INTEGER DEFAULT 50"),
         ("penalty_late_t2",        "penalty_late_t2 INTEGER DEFAULT 75",       "penalty_late_t2 INTEGER DEFAULT 75"),
         ("penalty_late_t3",        "penalty_late_t3 INTEGER DEFAULT 100",      "penalty_late_t3 INTEGER DEFAULT 100"),
@@ -2472,7 +2477,7 @@ def get_chat_by_group_web_token(token: str) -> Optional[Dict]:
 _VALID_CHAT_FIELDS = {
     'shh_mode', 'admin_rights', 'timezone', 'absent_limit',
     'ghost_tracking_enabled', 'group_name', 'group_web_token',
-    'upi_vpa', 'treasury_upi', 'dues_round_step',
+    'upi_vpa', 'treasury_upi', 'dues_round_step', 'currency',
     'penalty_late_t1', 'penalty_late_t2', 'penalty_late_t3', 'penalty_ditch',
     'dues_enabled', 'dues_self_paid_mode',
     'auto_buzz_hours', 'dues_weekly_nudge', 'dues_report_enabled', 'last_idle_nudge',
@@ -7186,7 +7191,10 @@ def add_dues_entry(
             entry_id = cur.fetchone()[0]
         _webhook("dues.posted", chat_id=chat_id, rollcall_id=rollcall_id,
                  data={"entry_id": entry_id, "member": {"user_id": user_id, "name": member_name},
-                       "entry_type": entry_type, "amount": amount, "memo": memo})
+                       "entry_type": entry_type, "amount": amount, "memo": memo,
+                       # v1 additions: how to read `amount` (money.py) —
+                       # smallest unit of this currency.
+                       **_currency_fields(chat_id)})
         return entry_id
     except Exception:
         logging.exception("add_dues_entry failed")
@@ -7840,6 +7848,32 @@ def get_latest_ended_rollcall(chat_id: int) -> Optional[Dict]:
     except Exception:
         logging.exception("get_latest_ended_rollcall failed")
         return None
+
+
+def _currency_fields(chat_id) -> Dict:
+    try:
+        import money
+        m = money.meta(chat_id)
+        return {"currency": m["code"], "currency_decimals": m["decimals"]}
+    except Exception:
+        return {"currency": "INR", "currency_decimals": 0}
+
+
+def chat_has_money(chat_id: int) -> bool:
+    """Whether a group has any money on record (dues ledger or fund) — once
+    it does, its currency can't change: stored amounts would be re-read at
+    another currency's scale (money.py)."""
+    try:
+        with _cursor() as cursor:
+            p = ph()
+            for table in ("dues_entries", "fund_transactions"):
+                cursor.execute(f"SELECT 1 FROM {table} WHERE chat_id = {p} LIMIT 1", (chat_id,))
+                if cursor.fetchone():
+                    return True
+            return False
+    except Exception:
+        logging.exception("chat_has_money failed")
+        return True          # unsure → refuse the change
 
 
 def get_completed_games(chat_id: int) -> List[Dict]:

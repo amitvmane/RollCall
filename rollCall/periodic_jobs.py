@@ -27,6 +27,7 @@ from datetime import datetime, timedelta, timezone
 import pytz
 
 from bot_state import bot, _log_task_exc
+import money as _money
 
 IDLE_DAYS = 14
 IDLE_RENUDGE_DAYS = 30
@@ -466,9 +467,9 @@ async def _monthly_digests() -> None:
                     await bot.send_message(
                         chat_id,
                         f"🏦 Treasury statement — {label}\n\n"
-                        f"⬆️ In: ₹{inflow}\n"
-                        f"⬇️ Out: ₹{outflow}\n"
-                        f"💰 Fund balance: ₹{balance}\n\n"
+                        f"⬆️ In: {_money.fmt(chat_id, inflow)}\n"
+                        f"⬇️ Out: {_money.fmt(chat_id, outflow)}\n"
+                        f"💰 Fund balance: {_money.fmt(chat_id, balance)}\n\n"
                         f"Full history: /fund_history",
                     )
         except Exception:

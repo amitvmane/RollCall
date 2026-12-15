@@ -931,6 +931,22 @@ async def phase_remaining_surface():
     record("/health is silent for non-owners", not out_nonadmin,
            f"non-owner got a reply: {str(out_nonadmin)[:120]}")
 
+    # /gifs — the owner's tag-post GIF lists, in a private chat only.
+    out = await feed("/gifs", ALICE, chat_id=ALICE[0])
+    ok, d = contains(out, "Tag-post GIFs", "No-show")
+    record("/gifs shows the owner the GIF lists (private chat)", ok
+           and {"gifs:v:noshow", "gifs:v:late"} <= set(buttons_of(out)), d)
+    out = await feed("/gifs", ALICE)
+    ok, d = contains(out, "private chat")
+    record("/gifs in a group points the owner to a private chat", ok, d)
+    out = await feed("/gifs", BOB, chat_id=BOB[0])
+    ok, d = contains(out, "Only the bot owner")
+    record("/gifs refuses anyone but the owner", ok, d)
+    out = await feed_cb("gifs:v:late", ALICE, chat_id=ALICE[0])
+    ok, d = contains(out, "Late GIFs", "#1")
+    record("/gifs → Late lists the GIFs with preview / off / remove",
+           ok and any(b.startswith("gifs:t:") for b in buttons_of(out)), d)
+
     record("no ERROR-level logs during surface phases", len(_errors) == 0,
            f"{len(_errors)} errors: {error_msgs()[:5]}" if _errors else "")
 

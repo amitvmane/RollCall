@@ -1132,3 +1132,16 @@ body.tg-mode .brand-group-sel{background:rgba(127,127,127,.16);color:var(--text)
 .gr-late{margin-left:auto;border:1px solid var(--border,rgba(127,127,127,.3));background:transparent;
   border-radius:999px;padding:2px 10px;font-size:.8rem;cursor:pointer;color:inherit}
 .gr-late.on{background:rgba(245,158,11,.18);border-color:rgba(245,158,11,.6)}
+
+/* Owner: tag-post GIF lists (home) */
+.og-kind{margin-top:12px}
+.og-kind-hdr{font-weight:700;font-size:.9rem;margin-bottom:4px}
+.og-count{font-weight:500;color:var(--sub);font-size:.78rem;margin-left:6px}
+.og-row{display:flex;align-items:center;gap:6px;padding:5px 0;border-bottom:1px solid var(--border);font-size:.84rem}
+.og-row.og-off .og-name{opacity:.5}
+.og-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.og-btn{padding:4px 9px;font-size:.76rem;border-radius:8px;flex-shrink:0}
+.og-add{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.og-add input{flex:1 1 160px;min-width:0;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;font-size:.85rem;background:var(--card);color:var(--text)}
+.og-add .btn{padding:8px 14px}
+.og-add .rt-note{flex-basis:100%}

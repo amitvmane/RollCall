@@ -941,6 +941,77 @@ const WIDTHS = [
     await page.close();
   }
 
+  // ── Owner: tag-post GIFs (home, app owner only) ─────────────────────────
+  // The lists every group's after-game post rides on. Rendered at 320px from
+  // the owner's own API; add / switch off / remove send the right calls.
+  {
+    const page = await browser.newPage();
+    await page.setViewport({ width: 320, height: 900, isMobile: true, hasTouch: true });
+    await page.setRequestInterception(true);
+    const calls = [];
+    let gifs = {
+      noshow: [{ id: 9, name: "Casper the very long ghost GIF name that must not overflow", url: null, on: true }],
+      late: [{ id: 1, name: "GIF #1 (giphy.com)", url: "https://media.giphy.com/media/x/giphy.gif", on: true },
+             { id: 2, name: "GIF #2 (giphy.com)", url: "https://media.giphy.com/media/y/giphy.gif", on: false }],
+    };
+    const json = (req, body, status = 200) => req.respond({ status, contentType: "application/json", body: JSON.stringify(body) });
+    page.on("request", req => {
+      const u = req.url().split("?")[0];
+      if (!req.url().startsWith(BASE)) return req.respond({ status: 200, contentType: "text/plain", body: "" });
+      if (/\/api\/v1\/web\/owner\/gifs/.test(u)) {
+        if (req.method() !== "GET") {
+          calls.push({ method: req.method(), path: u.replace(/.*\/owner\/gifs/, ""), body: req.postData() ? JSON.parse(req.postData()) : null });
+          if (req.method() === "POST" && u.endsWith("/owner/gifs")) gifs = { ...gifs, noshow: [...gifs.noshow, { id: 10, name: "Boo", url: "https://x.example/boo.gif", on: true }] };
+          return json(req, { ok: true });
+        }
+        return json(req, gifs);
+      }
+      if (/\/owner\/app-usage$/.test(u)) return json(req, {}, 403);
+      req.continue();
+    });
+    const errs = [];
+    page.on("pageerror", e => errs.push(String(e.message)));
+    await page.evaluateOnNewDocument(() => {
+      localStorage.clear();
+      localStorage.setItem("rc_verified_tg_user_id", "100");
+      localStorage.setItem("rc_verified_tg_name", "Owner");
+      localStorage.setItem("rc_identity_token", "100.9999999999.deadbeef");
+    });
+    await page.goto(`${BASE}/web/`, { waitUntil: "load" });
+    const shown = await page.waitForFunction(() => {
+      const b = document.getElementById("home-owner-gifs");
+      return b && !b.classList.contains("hidden") && b.querySelectorAll(".og-row").length === 3;
+    }, { timeout: 8000 }).then(() => true, () => false);
+    if (!shown) {
+      failures.push("owner gifs: section never rendered with both lists");
+    } else {
+      const s = await page.evaluate(() => ({
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+        offDimmed: document.querySelectorAll(".og-row.og-off").length,
+        links: [...document.querySelectorAll("#home-owner-gifs .og-name a")].map(a => a.getAttribute("rel")),
+      }));
+      if (s.overflow > 1) failures.push(`owner gifs: overflows by ${s.overflow}px at 320`);
+      if (s.offDimmed !== 1) failures.push(`owner gifs: ${s.offDimmed} rows shown as off, expected 1`);
+      if (!s.links.length || s.links.some(r => !/noopener/.test(r || ""))) failures.push("owner gifs: GIF links must open with rel=noopener");
+
+      await page.type("#og-url", "https://x.example/boo.gif");
+      await page.type("#og-label", "Boo");
+      await page.evaluate(() => [...document.querySelectorAll("#home-owner-gifs button")].find(b => /Add/.test(b.textContent)).click());
+      await page.waitForFunction(() => document.querySelectorAll("#home-owner-gifs .og-row").length === 4, { timeout: 4000 }).catch(() => {});
+      const add = calls.find(c => c.method === "POST" && c.path === "");
+      if (!add || add.body.kind !== "noshow" || add.body.url !== "https://x.example/boo.gif" || add.body.label !== "Boo")
+        failures.push(`owner gifs: Add sent ${JSON.stringify(add)}`);
+      await page.evaluate(() => document.querySelector("#home-owner-gifs .og-row .og-btn").click());
+      await new Promise(r => setTimeout(r, 400));
+      const off = calls.find(c => c.path === "/9/on");
+      if (!off || off.body.on !== false) failures.push(`owner gifs: switching #9 off sent ${JSON.stringify(off)}`);
+    }
+    if (errs.length) failures.push(`owner gifs: JS error — ${errs[0]}`);
+    await page.evaluate(() => localStorage.clear());
+    console.log("  owner gifs: both lists, add / switch off, 320px");
+    await page.close();
+  }
+
   // ── Portal ──────────────────────────────────────────────────────────────
   // The portal is a separate app with its own IIFE-scoped JS, so none of the
   // group page's coverage says anything about it. It now carries the same

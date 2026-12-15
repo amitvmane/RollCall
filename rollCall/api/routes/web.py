@@ -407,6 +407,75 @@ async def owner_app_usage(id_token: Optional[str] = Depends(identity_from_header
     return app_usage.owner_report()
 
 
+# ── Tag-post GIFs (app owner only — services/tag_gifs) ─────────────────────
+
+class _OwnerGifAdd(BaseModel):
+    kind: str
+    url: str
+    label: str = ""
+
+
+class _OwnerGifOn(BaseModel):
+    on: bool
+
+
+def _gif_owner(id_token) -> int:
+    from services import tag_gifs
+    uid = require_identity(id_token)
+    if not tag_gifs.is_owner(uid):
+        raise HTTPException(status_code=403, detail="Only the app owner can change the GIFs.")
+    return uid
+
+
+def _gif_view(e: dict) -> dict:
+    from services import tag_gifs
+    url = e["ref"] if tag_gifs.is_url(e["ref"]) else None
+    return {"id": e["id"], "name": tag_gifs.name(e), "url": url, "on": bool(e.get("on"))}
+
+
+@router.get("/web/owner/gifs", include_in_schema=False)
+async def owner_gifs(id_token: Optional[str] = Depends(identity_from_header)) -> dict:
+    from services import tag_gifs
+    _gif_owner(id_token)
+    lists = tag_gifs.listing()
+    return {k: [_gif_view(e) for e in lists[k]] for k in tag_gifs.KINDS}
+
+
+@router.post("/web/owner/gifs", include_in_schema=False)
+async def owner_gif_add(body: _OwnerGifAdd, id_token: Optional[str] = Depends(identity_from_header)) -> dict:
+    """Add a GIF by https link. Telegram is asked to show it to the owner
+    first (in their chat with the bot): a link it can't use is never added —
+    it would only turn every group's post back into text."""
+    from services import tag_gifs
+    from exceptions import incorrectParameter
+    uid = _gif_owner(id_token)
+    tag_gifs.kind_of(body.kind)
+    ref = tag_gifs.check_ref(body.url)
+    if not tag_gifs.is_url(ref):
+        raise incorrectParameter("Paste an https:// link to the GIF (or send the GIF to the bot in Telegram).")
+    try:
+        from bot_state import bot
+        await bot.send_animation(uid, ref, caption="👁 Added from the web page — this is how it will look.")
+    except Exception as exc:
+        raise incorrectParameter(tag_gifs.preview_failed_reason(exc))
+    return _gif_view(tag_gifs.add(body.kind, ref, body.label, uid))
+
+
+@router.post("/web/owner/gifs/{gif_id}/on", include_in_schema=False)
+async def owner_gif_on(gif_id: int, body: _OwnerGifOn,
+                       id_token: Optional[str] = Depends(identity_from_header)) -> dict:
+    from services import tag_gifs
+    _gif_owner(id_token)
+    return _gif_view(tag_gifs.set_on(gif_id, body.on))
+
+
+@router.delete("/web/owner/gifs/{gif_id}", include_in_schema=False)
+async def owner_gif_remove(gif_id: int, id_token: Optional[str] = Depends(identity_from_header)) -> dict:
+    from services import tag_gifs
+    _gif_owner(id_token)
+    return _gif_view(tag_gifs.remove(gif_id))
+
+
 @router.get(
     "/web/group/{group_token}",
     response_model=WebGroupResponse,

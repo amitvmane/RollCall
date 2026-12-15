@@ -1250,6 +1250,22 @@ COMMANDS = [
         "summary": "Send a message to all bot chats",
         "details": "Bot-owner only. Broadcasts a message to every chat the bot is in. Use sparingly.",
     },
+    {
+        "name": "gifs", "aliases": [], "scope": "super_admin", "category": "Super Admin",
+        "args": "[add late|noshow <https link> [name]]", "sample": "/gifs",
+        "summary": "Choose the GIFs for the after-game late / no-show post",
+        "details": (
+            "Bot-owner only, in a private chat with the bot. Two lists, used by every group's "
+            "post after the game review: 👻 No-show (someone ghosted) and ⏰ Late. The post rides on "
+            "a random switched-on GIF — no-show when anyone ghosted, else late when anyone was late; "
+            "with none switched on it's plain text.\n\n"
+            "• Send the bot a GIF in private → pick ⏰ Late or 👻 No-show.\n"
+            "• /gifs → both lists: 👁 preview, ⏸ switch off / ▶ on, 🗑 remove.\n"
+            "• /gifs add noshow <https link> [name] → Telegram is asked to show it to you first; "
+            "a link it can't use is not added.\n"
+            "Also on the web page (home → 🎞 Tag-post GIFs), owner only."
+        ),
+    },
 ]
 
 

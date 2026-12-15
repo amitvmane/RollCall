@@ -110,10 +110,15 @@ who_key `u<id>`/`p<lower name>`), read by `identity_stats` (`late_arrivals`),
 `/stats`, the web Stats card and the reviews. Dues groups mark lateness with
 the penalty panel's late tiers, which write the same record. The web review
 (`/ghost/review`) takes `late_user_ids` / `late_proxy_names`. Done (Telegram
-or web) posts the tag message — when anyone was late, as the caption of a
-random GIF from `late_arrivals.LATE_GIFS` (owner's picks, checked by
-`LIVE_GIF_CHECK=1 pytest tests/test_late_gifs_live.py`; a failed GIF falls back
-to text; a fix edits the caption) — (on for every group; `/late_tags off` or the web
+or web) posts the tag message as the caption of a random GIF from the bot
+owner's lists (`services/tag_gifs`: 👻 no-show when anyone ghosted, else ⏰
+late when anyone was late; none switched on → text). The owner manages them
+with `/gifs` (private chat; sending the bot a GIF adds it) and on the web home
+page; stored as one JSON value, `system_config["tag_gifs"]`, defaulting to
+`late_arrivals.LATE_GIFS` (checked by `LIVE_GIF_CHECK=1 pytest
+tests/test_late_gifs_live.py`) and no no-show GIFs. A link is added only after
+Telegram shows it to the owner; a failed GIF falls back to text; a fix edits
+the caption — (on for every group; `/late_tags off` or the web
 toggle sets `chats.late_tags_off`; HTML; never in shh; nothing when nobody was
 late or a no-show) — nothing before Done. For a day after Done (no notice, the
 button just stops working) the summary's

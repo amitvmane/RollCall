@@ -5256,29 +5256,12 @@ def get_proxy_attendance_count(chat_id: int, proxy_name: str) -> int:
 
 
 def get_proxy_stats(chat_id: int, proxy_name: str) -> Dict:
-    """Return a single proxy's aggregate stats: total rollcalls participated
-    in (any status), attended (final-IN), and per-status vote breakdown.
-    For proxies the per-status breakdown is per-rollcall (proxy_users is
-    UNIQUE(rollcall_id, name) so each row = one final status per session)
-    — not per-vote like the real-user total_in counter."""
-    try:
-        with _cursor() as cursor:
-            ph = '%s' if db_type == 'postgresql' else '?'
-            cursor.execute(f"""
-                SELECT COUNT(*),
-                       SUM(CASE WHEN {_proxy_played_sql('pu', 'r')} THEN 1 ELSE 0 END),
-                       SUM(CASE WHEN pu.status = 'in'       THEN 1 ELSE 0 END),
-                       SUM(CASE WHEN pu.status = 'out'      THEN 1 ELSE 0 END),
-                       SUM(CASE WHEN pu.status = 'maybe'    THEN 1 ELSE 0 END),
-                       SUM(CASE WHEN pu.status = 'waitlist' THEN 1 ELSE 0 END)
-                FROM proxy_users pu
-                JOIN rollcalls r ON pu.rollcall_id = r.id
-                WHERE r.chat_id = {ph} AND pu.name = {ph} AND {_completed_sql('r')}
-            """, (chat_id, proxy_name))
-            return _games_row(cursor.fetchone())
-    except Exception as e:
-        logging.exception(f"Error fetching proxy stats: {e}")
-        return dict(_ZERO_GAMES)
+    """Return a single guest name's record: games answered, played, and the
+    final answer per game. Names match case-insensitively, as the leaderboard
+    and streaks match them — a guest added as "Mohan" one week and "mohan"
+    the next is one person (an exact match showed /stats 3/3 beside a
+    leaderboard 4/4, prod 2026-12-15) — and each game counts once."""
+    return get_person_game_breakdown(chat_id, (), (proxy_name,))
 
 
 def get_group_attendance_totals(chat_id: int) -> Dict:

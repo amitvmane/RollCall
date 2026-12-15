@@ -145,6 +145,27 @@ class TestAuditPassesOnOldData(LegacyGroup):
             self.assertLess(int(dict(cur.fetchone())["n"]), p["total_sessions_voted"])
 
 
+class TestGuestNameInTwoSpellings(LegacyGroup):
+    """Prod 2026-12-15: a guest added as "Mohan" in some games and "mohan" in
+    others is one person on the leaderboard and in streaks (both match names
+    case-insensitively), but /stats matched the exact spelling — leaderboard
+    4/4, /stats 3/3, "best streak 2, played 1"."""
+
+    async def test_stats_card_counts_every_spelling(self):
+        from services import stats as stats_svc
+        await self._game(ins=[A], guests=["Mohan"])
+        await self._game(ins=[A], guests=["mohan"])
+        await self._game(ins=[A], guests=["Mohan"])
+        p = stats_svc.proxy_stats(CHAT_ID, "Mohan")
+        self.assertEqual((p["sessions_attended"], p["total_sessions_voted"]), (3, 3))
+        self.assertEqual(p["best_streak"], 3)
+        board = stats_svc.leaderboard(CHAT_ID, limit=100, players_only=False)["entries"]
+        mohan = [e for e in board if (e["display_name"] or "").lower() == "mohan"]
+        self.assertEqual(len(mohan), 1)
+        self.assertEqual((mohan[0]["sessions_attended"], mohan[0]["total_sessions_voted"]), (3, 3))
+        self.assertEqual(data_audit.check_stats(CHAT_ID), [])
+
+
 class TestEachCheckBites(LegacyGroup):
     """Break one thing; the matching check must name it."""
 

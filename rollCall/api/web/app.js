@@ -5430,7 +5430,7 @@ function _settleGameHtml(p){
   if(can.length){
     h+=`<details class="dues-step"${p.collector_name?"":" open"}><summary>📦 Collector${p.collector_name?": "+esc(p.collector_name):""}</summary>
       <select id="settle-collector" class="dues-select"><option value="">—</option>${can.map(pl=>`<option value="${pl.user_id}"${pl.user_id===p.collector_uid?" selected":""}>${esc(pl.member_name)}</option>`).join("")}</select>
-      <label class="dues-check"><input type="checkbox" id="settle-col-paid"${p.collector_paid_ground?" checked":""}/> Paid the ground</label>
+      <select id="settle-col-paid" class="dues-select" aria-label="Did the collector pay the ground?"><option value="0"${p.collector_paid_ground?"":" selected"}>Didn't pay the ground</option><option value="1"${p.collector_paid_ground?" selected":""}>Paid the ground (credit them)</option></select>
       <button class="btn btn-secondary" style="width:100%" data-on-click="saveSettleCollector">Save collector</button></details>`;
   }
   h+=`<div class="dues-subsidy-row">
@@ -5487,7 +5487,7 @@ window.saveSettleCollector=async function(){
   const p=_settleGame;const uid=+document.getElementById("settle-collector")?.value;
   if(!p||!uid){toast("Pick who collects.",2500);return;}
   try{
-    await _duesPost(`/game/${p.rollcall_id}/collector`,{user_id:uid,paid_ground:!!document.getElementById("settle-col-paid")?.checked});
+    await _duesPost(`/game/${p.rollcall_id}/collector`,{user_id:uid,paid_ground:document.getElementById("settle-col-paid")?.value==="1"});
     toast("📦 Collector saved",2000);
     await refreshDues();
   }catch(e){toast(e.message,4000);}

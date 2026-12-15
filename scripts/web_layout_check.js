@@ -992,6 +992,17 @@ const WIDTHS = [
       }));
       if (s.overflow > 1) failures.push(`owner gifs: overflows by ${s.overflow}px at 320`);
       if (s.offDimmed !== 1) failures.push(`owner gifs: ${s.offDimmed} rows shown as off, expected 1`);
+      const small = await page.evaluate(() => {
+        const out = [];
+        for (const el of document.querySelectorAll("#home-owner-gifs button, #home-owner-gifs select, #home-owner-gifs input, #home-owner-gifs a")) {
+          const r = el.getBoundingClientRect();
+          if (el.offsetParent === null || !r.width) continue;
+          if (Math.min(r.width, r.height) < 40) out.push(`${el.id || el.className || el.tagName} ${Math.round(r.width)}x${Math.round(r.height)}`);
+          if (el.tagName === "INPUT" && parseFloat(getComputedStyle(el).fontSize) < 16) out.push(`${el.id} text ${getComputedStyle(el).fontSize}`);
+        }
+        return out;
+      });
+      if (small.length) failures.push(`owner gifs: small tap targets / zooming fields — ${small.slice(0, 4).join(", ")}`);
       if (!s.links.length || s.links.some(r => !/noopener/.test(r || ""))) failures.push("owner gifs: GIF links must open with rel=noopener");
 
       await page.type("#og-url", "https://x.example/boo.gif");
@@ -1822,6 +1833,19 @@ const WIDTHS = [
       if (s2.penRows !== 4) failures.push(`dues: ${s2.penRows} penalty rows, expected one per IN player (4)`);
       if (s2.colOpts !== 4) failures.push(`dues: collector picker has ${s2.colOpts} options, expected — + 3 members (guests can't collect)`);
       if (s2.overflow > 1) failures.push(`dues: settle card overflows by ${s2.overflow}px at 320`);
+      // Same bar as web_device_matrix.js (whose fixtures keep dues off):
+      // controls ≥ 40px, fields ≥ 16px text (iOS zooms on smaller).
+      const small = await p.evaluate(() => {
+        const out = [];
+        for (const el of document.querySelectorAll("#dues-close-body button, #dues-close-body select, #dues-close-body input, #dues-balances-body .dues-more-btn")) {
+          const r = el.getBoundingClientRect();
+          if (el.offsetParent === null || !r.width) continue;
+          if (Math.min(r.width, r.height) < 40) out.push(`${el.id || el.className} ${Math.round(r.width)}x${Math.round(r.height)}`);
+          if (/^(INPUT|SELECT)$/.test(el.tagName) && el.tagName === "INPUT" && parseFloat(getComputedStyle(el).fontSize) < 16) out.push(`${el.id} text ${getComputedStyle(el).fontSize}`);
+        }
+        return out;
+      });
+      if (small.length) failures.push(`dues: small tap targets / zooming fields — ${small.slice(0, 4).join(", ")}`);
 
       await p.evaluate(() => [...document.querySelectorAll("#dues-close-body button")].find(b => /Close game/.test(b.textContent)).click());
       await p.waitForFunction(() => !document.getElementById("dues-confirm-modal")?.classList.contains("hidden"), { timeout: 3000 }).catch(() => {});

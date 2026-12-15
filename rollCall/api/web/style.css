@@ -740,7 +740,7 @@ body.tg-mode .comment-input{background:var(--card);color:var(--text);border-colo
 .dues-pay-who{font-size:.78rem;color:var(--sub);margin-top:4px}
 .dues-lbl{display:block;font-size:.78rem;font-weight:700;color:var(--sub);margin:6px 0 4px}
 .dues-select{padding:7px 8px;border:1.5px solid var(--border);border-radius:8px;font-size:.84rem;background:var(--card);color:var(--text);max-width:100%}
-#settle-game,#settle-collector{width:100%}
+#settle-game,#settle-collector,#settle-col-paid{width:100%;margin-top:6px}
 .dues-hint{font-size:.78rem;color:var(--sub);background:var(--bg);border-radius:8px;padding:8px 10px;margin:8px 0}
 .dues-step{margin:8px 0;font-size:.83rem}
 .dues-step>summary{cursor:pointer;font-weight:700;color:var(--sub);padding:6px 0}
@@ -748,7 +748,6 @@ body.tg-mode .comment-input{background:var(--card);color:var(--text);border-colo
 .dues-pen-row{display:flex;gap:6px;align-items:center;padding:4px 0}
 .dues-pen-row>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dues-pen-row .btn{margin-top:0;padding:6px 10px;font-size:.78rem}
-.dues-check{display:flex;gap:6px;align-items:center;font-size:.8rem;margin:6px 0}
 .linklike{background:none;border:none;color:var(--accent,var(--sub));text-decoration:underline;cursor:pointer;font-size:.75rem;padding:0 0 0 4px}
 .dues-close-preview{background:var(--bg);border-radius:8px;padding:12px;margin:8px 0;font-size:.82rem}
 .dues-close-preview-row{display:flex;justify-content:space-between;padding:3px 0}
@@ -1145,3 +1144,15 @@ body.tg-mode .brand-group-sel{background:rgba(127,127,127,.16);color:var(--text)
 .og-add input{flex:1 1 160px;min-width:0;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;font-size:.85rem;background:var(--card);color:var(--text)}
 .og-add .btn{padding:8px 14px}
 .og-add .rt-note{flex-basis:100%}
+/* Tap targets ≥ 40px and 16px text in fields (iOS zooms on smaller) —
+   scripts/web_device_matrix.js. New dues settle card + owner GIF controls. */
+.og-add select,.og-add input,.og-add .btn,.og-btn{min-height:40px}
+.og-btn{min-width:40px}
+.og-add input,.og-add select{font-size:16px}
+.og-name a{display:inline-block;min-height:40px;line-height:40px}
+.dues-select{min-height:40px}
+.dues-pen-row .btn,.dues-step .btn,.dues-more-row .dues-act{min-height:40px}
+.dues-tbl .dues-more-btn{min-height:40px;min-width:40px}
+.linklike{min-height:40px;min-width:40px}
+#settle-fee,#close-subsidy{font-size:16px}
+.dues-subsidy-row input{min-height:40px}

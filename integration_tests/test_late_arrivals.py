@@ -316,9 +316,13 @@ class TestLateGif(_Review):
         self.assertTrue(url.endswith(".gif"))
         self.assertIn(f"⏰ Late: @{A['username']}", bot.send_animation.call_args.kwargs["caption"])
 
-    async def test_no_shows_alone_get_text_not_a_gif(self):
+    async def test_no_shows_alone_get_a_gif_too(self):
+        # One GIF list for late players and no-shows alike (owner's choice,
+        # 2026-12-15 — services/tag_gifs); it was text for no-shows before.
         await self._done(ghosts=[C])
-        self.assertEqual(get_mock_bot().send_animation.call_count, 0)
+        bot = get_mock_bot()
+        self.assertEqual(bot.send_animation.call_count, 1)
+        self.assertIn(bot.send_animation.call_args.args[1], late_svc.LATE_GIFS)
         self.assertEqual(len(self._tag_posts()), 1)
 
     async def test_a_gif_that_fails_falls_back_to_text(self):

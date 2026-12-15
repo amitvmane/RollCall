@@ -410,7 +410,6 @@ async def owner_app_usage(id_token: Optional[str] = Depends(identity_from_header
 # ── Tag-post GIFs (app owner only — services/tag_gifs) ─────────────────────
 
 class _OwnerGifAdd(BaseModel):
-    kind: str
     url: str
     label: str = ""
 
@@ -437,8 +436,7 @@ def _gif_view(e: dict) -> dict:
 async def owner_gifs(id_token: Optional[str] = Depends(identity_from_header)) -> dict:
     from services import tag_gifs
     _gif_owner(id_token)
-    lists = tag_gifs.listing()
-    return {k: [_gif_view(e) for e in lists[k]] for k in tag_gifs.KINDS}
+    return {"gifs": [_gif_view(e) for e in tag_gifs.listing()]}
 
 
 @router.post("/web/owner/gifs", include_in_schema=False)
@@ -449,7 +447,6 @@ async def owner_gif_add(body: _OwnerGifAdd, id_token: Optional[str] = Depends(id
     from services import tag_gifs
     from exceptions import incorrectParameter
     uid = _gif_owner(id_token)
-    tag_gifs.kind_of(body.kind)
     ref = tag_gifs.check_ref(body.url)
     if not tag_gifs.is_url(ref):
         raise incorrectParameter("Paste an https:// link to the GIF (or send the GIF to the bot in Telegram).")
@@ -458,7 +455,7 @@ async def owner_gif_add(body: _OwnerGifAdd, id_token: Optional[str] = Depends(id
         await bot.send_animation(uid, ref, caption="👁 Added from the web page — this is how it will look.")
     except Exception as exc:
         raise incorrectParameter(tag_gifs.preview_failed_reason(exc))
-    return _gif_view(tag_gifs.add(body.kind, ref, body.label, uid))
+    return _gif_view(tag_gifs.add(ref, body.label, uid))
 
 
 @router.post("/web/owner/gifs/{gif_id}/on", include_in_schema=False)

@@ -931,21 +931,21 @@ async def phase_remaining_surface():
     record("/health is silent for non-owners", not out_nonadmin,
            f"non-owner got a reply: {str(out_nonadmin)[:120]}")
 
-    # /gifs — the owner's tag-post GIF lists, in a private chat only.
+    # /gifs — the owner's one tag-post GIF list, in a private chat only.
     out = await feed("/gifs", ALICE, chat_id=ALICE[0])
-    ok, d = contains(out, "Tag-post GIFs", "No-show")
-    record("/gifs shows the owner the GIF lists (private chat)", ok
-           and {"gifs:v:noshow", "gifs:v:late"} <= set(buttons_of(out)), d)
+    ok, d = contains(out, "Tag-post GIFs", "late players and no-shows alike", "#1")
+    record("/gifs shows the owner the one GIF list with preview / off / remove (private chat)",
+           ok and any(b.startswith("gifs:t:") for b in buttons_of(out)), d)
     out = await feed("/gifs", ALICE)
     ok, d = contains(out, "private chat")
     record("/gifs in a group points the owner to a private chat", ok, d)
     out = await feed("/gifs", BOB, chat_id=BOB[0])
     ok, d = contains(out, "Only the bot owner")
     record("/gifs refuses anyone but the owner", ok, d)
-    out = await feed_cb("gifs:v:late", ALICE, chat_id=ALICE[0])
-    ok, d = contains(out, "Late GIFs", "#1")
-    record("/gifs → Late lists the GIFs with preview / off / remove",
-           ok and any(b.startswith("gifs:t:") for b in buttons_of(out)), d)
+    out = await feed_cb("gifs:t:1", ALICE, chat_id=ALICE[0])
+    ok, d = contains(out, "⏸ #1")
+    record("/gifs → switching #1 off redraws the list", ok, d)
+    await feed_cb("gifs:t:1", ALICE, chat_id=ALICE[0])      # back on for later phases
 
     record("no ERROR-level logs during surface phases", len(_errors) == 0,
            f"{len(_errors)} errors: {error_msgs()[:5]}" if _errors else "")
@@ -1431,7 +1431,7 @@ async def phase_late_arrivals():
     await feed_cb(f"ghost_late_{rc_id}_{_VOTERS[0][0]}", ALICE, chat_id=chat)
     out = await feed_cb(f"ghost_done_{rc_id}", ALICE, chat_id=chat)
     gifs = [(a, kw) for n, a, kw in out if n == "send_animation"]
-    record("Done records the late mark and posts a random late GIF with the tags as its caption",
+    record("Done records the late mark and posts one random GIF from the owner's list, tags as its caption",
            late_svc.late_keys(rc_id) == {f"u{_VOTERS[0][0]}"} and len(gifs) == 1
            and gifs[0][0][1] in late_svc.LATE_GIFS and "⏰ Late:" in gifs[0][1].get("caption", "")
            and gifs[0][1].get("parse_mode") == "HTML",

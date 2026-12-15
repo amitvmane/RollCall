@@ -129,8 +129,8 @@ _CAPTION_MAX = 1024          # Telegram's limit for a media caption
 
 async def _send_or_edit_tags(cid: int, rc_db_id: int) -> None:
     """Send the tag post, or edit it after a fix. It rides as the caption of
-    a random GIF from the owner's lists (services/tag_gifs: no-show when
-    someone ghosted, else late when someone was late);
+    one random GIF from the owner's list (services/tag_gifs — the same list
+    for late players and no-shows);
     a GIF Telegram can't fetch, or a caption over the limit, falls back to a
     plain message, so the post itself is never lost."""
     try:
@@ -158,14 +158,12 @@ async def _send_or_edit_tags(cid: int, rc_db_id: int) -> None:
             return
         if not text:
             return
-        # The owner's GIF lists (services/tag_gifs): a no-show GIF when
-        # someone ghosted, else a late GIF when someone was late; none → text.
+        # One GIF per post, picked at random from the owner's one list
+        # (services/tag_gifs) — for late players and no-shows alike. Only a
+        # post that names someone gets here (tag_post returns None otherwise);
+        # nothing switched on → text.
         from services import tag_gifs
-        gif = None
-        if ghosts:
-            gif = tag_gifs.pick("noshow")
-        if gif is None and late_svc.anyone_late(rc_db_id, ghosts):
-            gif = tag_gifs.pick("late")
+        gif = tag_gifs.pick()
         if gif and len(text) <= _CAPTION_MAX:
             try:
                 sent = await bot.send_animation(cid, gif, caption=text, parse_mode="HTML")

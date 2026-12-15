@@ -345,7 +345,7 @@ For adding non-Telegram members to a rollcall. Proxy names are limited to **40 c
 |---|---|
 | `/toggle_ghost_tracking` | Enable or disable no-show tracking |
 | `/late_tags [on\|off]` | Tag late players and no-shows after the post-game review, on a GIF from the owner's lists — on unless switched off |
-| `/gifs` | **Bot owner only, private chat.** Choose the GIFs for that post: 👻 no-show and ⏰ late lists — send the bot a GIF to add it, preview / switch off / remove, or `/gifs add noshow <https link>`. Also on the web home page |
+| `/gifs` | **Bot owner only, private chat.** Choose the GIFs for that post — one list for late players and no-shows; each post shows one, picked at random from the switched-on ones. Send the bot a GIF to add it, preview / switch off / remove, or `/gifs add <https link>`. Also on the web home page |
 | `/set_absent_limit N` | Set no-show threshold for reconfirmation prompts (default `1`) |
 | `/absent_stats` | Show ghost leaderboard |
 | `/mark_absent` | Manually mark no-shows from a past session |

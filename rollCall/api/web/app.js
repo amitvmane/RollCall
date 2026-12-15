@@ -3437,9 +3437,9 @@ async function _loadOwnerUsage(){
   }catch(_){box.classList.add("hidden");}
 }
 
-// App owner only (services/tag_gifs): the GIFs every group's after-game
-// late / no-show post rides on. Same lists as /gifs in Telegram.
-const _GIF_KINDS=[["noshow","👻 No-show"],["late","⏰ Late"]];
+// App owner only (services/tag_gifs): ONE list of GIFs; every group's post
+// after the game review (late players and no-shows alike) rides on one of
+// the switched-on GIFs, picked at random. Same list as /gifs in Telegram.
 async function _ownerGifsFetch(path,opts={}){
   const res=await fetch(`/api/v1/web/owner/gifs${path}`,{...opts,
     headers:{"X-Identity-Token":_idToken||"","Content-Type":"application/json"},signal:AbortSignal.timeout(15000)});
@@ -3454,33 +3454,29 @@ async function _loadOwnerGifs(){
   catch(_){box.classList.add("hidden");}
 }
 function _ownerGifsHtml(d){
-  const list=(kind,label)=>{
-    const items=(d[kind]||[]).map(g=>`<div class="og-row${g.on?"":" og-off"}">
-        <span class="og-name">${g.url?`<a href="${esc(g.url)}" target="_blank" rel="noopener noreferrer">${esc(g.name)}</a>`:esc(g.name)}</span>
-        <button class="btn btn-secondary og-btn" data-on-click="ownerGifOn" data-args="${rcArgs(g.id,!g.on)}">${g.on?"⏸ Off":"▶ On"}</button>
-        <button class="btn btn-secondary og-btn" data-on-click="ownerGifRemove" data-args="${rcArgs(g.id,g.name)}" aria-label="Remove ${esc(g.name)}">🗑</button>
-      </div>`).join("");
-    const on=(d[kind]||[]).filter(g=>g.on).length;
-    return `<div class="og-kind"><div class="og-kind-hdr">${label} <span class="og-count">${on} on of ${(d[kind]||[]).length}</span></div>${items||'<div class="vp-summary">None yet.</div>'}</div>`;
-  };
+  const gifs=d.gifs||[];
+  const on=gifs.filter(g=>g.on).length;
+  const items=gifs.map(g=>`<div class="og-row${g.on?"":" og-off"}">
+      <span class="og-name">${g.url?`<a href="${esc(g.url)}" target="_blank" rel="noopener noreferrer">${esc(g.name)}</a>`:esc(g.name)}</span>
+      <button class="btn btn-secondary og-btn" data-on-click="ownerGifOn" data-args="${rcArgs(g.id,!g.on)}">${g.on?"⏸ Off":"▶ On"}</button>
+      <button class="btn btn-secondary og-btn" data-on-click="ownerGifRemove" data-args="${rcArgs(g.id,g.name)}" aria-label="Remove ${esc(g.name)}">🗑</button>
+    </div>`).join("");
   return `<h2 style="font-size:1.1rem;font-weight:700;margin-bottom:4px">🎞 Tag-post GIFs</h2>
-    <div class="rt-note">🔒 Only you can change these. Every group's post after the game review rides on a random switched-on GIF — no-show when anyone ghosted, else late. None on → plain text.</div>
-    ${_GIF_KINDS.map(([k,l])=>list(k,l)).join("")}
+    <div class="rt-note">🔒 Only you can change these. Every group's post after the game review — late players and no-shows alike — shows one of the switched-on GIFs, picked at random. None on → plain text.</div>
+    <div class="og-kind"><div class="og-kind-hdr">GIFs <span class="og-count">${on} on of ${gifs.length}</span></div>${items||'<div class="vp-summary">None yet.</div>'}</div>
     <div class="og-add">
-      <select id="og-kind" class="dues-select" aria-label="Which list">${_GIF_KINDS.map(([k,l])=>`<option value="${k}">${l}</option>`).join("")}</select>
       <input id="og-url" type="url" inputmode="url" placeholder="https://… .gif link" aria-label="GIF link"/>
       <input id="og-label" type="text" maxlength="60" placeholder="Name (optional)" aria-label="Name"/>
       <button class="btn btn-primary" data-on-click="ownerGifAdd">➕ Add</button>
-      <div class="rt-note">Telegram shows it to you in your chat with the bot first — a link it can't use isn't added. Or send the GIF to the bot and pick a list.</div>
+      <div class="rt-note">Telegram shows it to you in your chat with the bot first — a link it can't use isn't added. Or send the GIF to the bot.</div>
     </div>`;
 }
 window.ownerGifAdd=async function(){
-  const kind=document.getElementById("og-kind")?.value;
   const url=(document.getElementById("og-url")?.value||"").trim();
   const label=(document.getElementById("og-label")?.value||"").trim();
   if(!url){toast("Paste the GIF's https:// link.",2500);return;}
   try{
-    await _ownerGifsFetch("",{method:"POST",body:JSON.stringify({kind,url,label})});
+    await _ownerGifsFetch("",{method:"POST",body:JSON.stringify({url,label})});
     toast("✅ Added",2000);await _loadOwnerGifs();
   }catch(e){toast(e.message,4500);}
 };

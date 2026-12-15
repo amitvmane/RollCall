@@ -24,8 +24,9 @@ LATE_EMOJI = ("🐢", "🦥", "🐌", "😴", "🛌", "🚶", "⌛")
 
 # "You're late" GIFs chosen by the owner (2026-12-14), each checked by hand
 # (all animated GIFs, 32 KB–1.4 MB, well under Telegram's 20 MB for a file
-# sent by URL). One is picked at random for the tag post when anyone was
-# late, the post as its caption. Telegram fetches the URL itself; if that
+# sent by URL). They are the starting list of the owner's tag-post GIFs
+# (services/tag_gifs, /gifs): one is picked at random for the post after the
+# review, the post as its caption. Telegram fetches the URL itself; if that
 # fails, the post goes out as text. tests/test_late_gifs_live.py re-checks
 # every URL is still a GIF (network; skipped offline).
 LATE_GIFS = (
@@ -38,11 +39,6 @@ LATE_GIFS = (
 )
 
 
-def anyone_late(rollcall_id: int, ghost_ids: set) -> bool:
-    """Someone marked late who isn't also a no-show — the GIF's cue."""
-    ghost_keys = {who_key(g if isinstance(g, int) else None, g if isinstance(g, str) else None)
-                  for g in ghost_ids}
-    return bool(late_keys(rollcall_id) - ghost_keys)
 GHOST_EMOJI = ("👻", "🫥", "🙈", "🕳️")
 
 

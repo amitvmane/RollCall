@@ -949,11 +949,11 @@ const WIDTHS = [
     await page.setViewport({ width: 320, height: 900, isMobile: true, hasTouch: true });
     await page.setRequestInterception(true);
     const calls = [];
-    let gifs = {
-      noshow: [{ id: 9, name: "Casper the very long ghost GIF name that must not overflow", url: null, on: true }],
-      late: [{ id: 1, name: "GIF #1 (giphy.com)", url: "https://media.giphy.com/media/x/giphy.gif", on: true },
-             { id: 2, name: "GIF #2 (giphy.com)", url: "https://media.giphy.com/media/y/giphy.gif", on: false }],
-    };
+    let gifs = { gifs: [
+      { id: 9, name: "Casper the very long ghost GIF name that must not overflow", url: null, on: true },
+      { id: 1, name: "GIF #1 (giphy.com)", url: "https://media.giphy.com/media/x/giphy.gif", on: true },
+      { id: 2, name: "GIF #2 (giphy.com)", url: "https://media.giphy.com/media/y/giphy.gif", on: false },
+    ] };
     const json = (req, body, status = 200) => req.respond({ status, contentType: "application/json", body: JSON.stringify(body) });
     page.on("request", req => {
       const u = req.url().split("?")[0];
@@ -961,7 +961,7 @@ const WIDTHS = [
       if (/\/api\/v1\/web\/owner\/gifs/.test(u)) {
         if (req.method() !== "GET") {
           calls.push({ method: req.method(), path: u.replace(/.*\/owner\/gifs/, ""), body: req.postData() ? JSON.parse(req.postData()) : null });
-          if (req.method() === "POST" && u.endsWith("/owner/gifs")) gifs = { ...gifs, noshow: [...gifs.noshow, { id: 10, name: "Boo", url: "https://x.example/boo.gif", on: true }] };
+          if (req.method() === "POST" && u.endsWith("/owner/gifs")) gifs = { gifs: [...gifs.gifs, { id: 10, name: "Boo", url: "https://x.example/boo.gif", on: true }] };
           return json(req, { ok: true });
         }
         return json(req, gifs);
@@ -983,7 +983,7 @@ const WIDTHS = [
       return b && !b.classList.contains("hidden") && b.querySelectorAll(".og-row").length === 3;
     }, { timeout: 8000 }).then(() => true, () => false);
     if (!shown) {
-      failures.push("owner gifs: section never rendered with both lists");
+      failures.push("owner gifs: section never rendered with the list");
     } else {
       const s = await page.evaluate(() => ({
         overflow: document.documentElement.scrollWidth - window.innerWidth,
@@ -1010,7 +1010,7 @@ const WIDTHS = [
       await page.evaluate(() => [...document.querySelectorAll("#home-owner-gifs button")].find(b => /Add/.test(b.textContent)).click());
       await page.waitForFunction(() => document.querySelectorAll("#home-owner-gifs .og-row").length === 4, { timeout: 4000 }).catch(() => {});
       const add = calls.find(c => c.method === "POST" && c.path === "");
-      if (!add || add.body.kind !== "noshow" || add.body.url !== "https://x.example/boo.gif" || add.body.label !== "Boo")
+      if (!add || "kind" in add.body || add.body.url !== "https://x.example/boo.gif" || add.body.label !== "Boo")
         failures.push(`owner gifs: Add sent ${JSON.stringify(add)}`);
       await page.evaluate(() => document.querySelector("#home-owner-gifs .og-row .og-btn").click());
       await new Promise(r => setTimeout(r, 400));
@@ -1019,7 +1019,7 @@ const WIDTHS = [
     }
     if (errs.length) failures.push(`owner gifs: JS error — ${errs[0]}`);
     await page.evaluate(() => localStorage.clear());
-    console.log("  owner gifs: both lists, add / switch off, 320px");
+    console.log("  owner gifs: one list, add / switch off, 320px");
     await page.close();
   }
 

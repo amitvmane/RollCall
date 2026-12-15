@@ -439,3 +439,18 @@ class TestSelfPayForged(_Base):
             ph = "%s" if db.db_type == "postgresql" else "?"
             cur.execute(f"SELECT 1 FROM chats WHERE chat_id = {ph}", (fake,))
             self.assertIsNone(cur.fetchone(), "no chat row for a forged id")
+
+
+class TestSeasonBoundary(_WebBase):
+
+    async def test_a_game_ending_the_second_the_season_starts_can_be_settled(self):
+        """CI load test, 2026-12-15: /enable_dues and the game's end in the same
+        second — the strict `ended_at > epoch` made the game pre-season, and
+        Settle now failed in every group."""
+        rc_id = await self._ended_game("Same second", "300", USERS[:3])
+        ended = str(db.get_rollcall(rc_id)["ended_at"])[:19]
+        db.update_chat_settings(CHAT_ID, dues_epoch=ended)
+        self.assertFalse(db.rollcall_predates_dues_epoch(CHAT_ID, rc_id))
+        self.assertIn(rc_id, [g["rollcall_id"] for g in self.get("/unsettled").json()["games"]])
+        r = self.post("/close-game", {"rollcall_id": rc_id, "subsidy": 0})
+        self.assertEqual(r.status_code, 200, r.text)

@@ -564,10 +564,8 @@ async def phase_dues():
     # A game that ended without a fee used to be unsettleable: the card said
     # "₹0/head" and every button answered "run /ef" — which can't reach an
     # ended game. Now the card asks for the cost.
-    # This whole run lasts about a second, so the season (stamped by
-    # /enable_dues above) "starts" in the same second this game ends — and
-    # only games ending strictly after it are settleable. Start it earlier.
-    __import__("db").update_chat_settings(CHAT_ID, dues_epoch="2000-01-01 00:00:00")
+    # The whole run lasts about a second: this game ends in the same second
+    # /enable_dues started the season, and must still be settleable.
     await feed("/src No Fee Game", ALICE)
     for u in (ALICE, BOB, CAROL):
         bot_state._rate_limits.clear()      # the fake clock keeps Phase 19's votes "recent"

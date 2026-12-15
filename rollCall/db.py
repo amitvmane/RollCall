@@ -7676,7 +7676,10 @@ def _dues_epoch_clause(chat_id: int, ph: str):
     epoch = (get_or_create_chat(chat_id) or {}).get("dues_epoch")
     if not epoch:
         return "", ()
-    return f" AND r.ended_at > {ph}", (epoch,)
+    # >=, not >: a game ending in the very second a season starts (dues just
+    # switched on, or /new_season) belongs to it — it was never part of the
+    # balances a reset cleared. Strict > made such a game unsettleable.
+    return f" AND r.ended_at >= {ph}", (epoch,)
 
 
 def rollcall_predates_dues_epoch(chat_id: int, rollcall_id: int) -> bool:

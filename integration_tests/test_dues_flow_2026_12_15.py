@@ -347,3 +347,95 @@ class TestHubPanelSelfPay(_Base):
         db.update_chat_settings(CHAT_ID, dues_self_paid_mode="off")
         await self_pay_callback(make_call(f"selfpay:{CHAT_ID}:100", USERS[1], chat_id=USERS[1]["id"]))
         self.assertEqual(self._balance(USERS[1]["id"]), 100, "off → refused")
+
+
+# ── Review fixes (same day) ────────────────────────────────────────────────
+
+class TestReviewFixes(_WebBase):
+
+    async def _settled(self, title="R", fee="300", players=None):
+        rc_id = await self._ended_game(title, fee, players or USERS[:3])
+        await dues_svc.close_game(CHAT_ID, 0, ADMIN_USER["id"], "Admin", target_rollcall_id=rc_id)
+        return rc_id
+
+    async def test_a_web_body_name_never_renames_a_member(self):
+        await self._settled()
+        uid = USERS[0]["id"]
+        self.post("/waive", {"member_name": "zzz stray", "user_id": uid, "amount": 10})
+        names = {b["user_id"]: b["member_name"] for b in db.get_all_dues_balances(CHAT_ID)}
+        self.assertEqual(names[uid], "User1")
+
+    async def test_a_forged_settle_button_cannot_settle_an_open_rollcall(self):
+        from handlers.dues import settle_confirm_callback
+        await self._ended_game("Done", "300", USERS[:3])
+        rc = await self.start_rc("Still open")
+        rc.event_fee = "300"
+        rc.save()
+        await self.vote_in(USERS[5])
+        await settle_confirm_callback(self.call(f"settle_confirm:{rc.id}:0"))
+        self.assertIsNone(db.get_game_closure(rc.id))
+        self.assertIsNotNone(self.rc(0))
+
+    async def test_empty_game_close_refuses_a_game_with_players(self):
+        from handlers.dues import settle_empty_callback
+        rc_id = await self._ended_game("Had players", "300", USERS[:3])
+        await settle_empty_callback(self.call(f"settle_empty:{rc_id}"))
+        self.assertIsNone(db.get_game_closure(rc_id), "players were IN — not closed at zero")
+
+    async def test_web_dismisses_a_game_nobody_played(self):
+        rc_id = await self._ended_game("Nobody", "300", [])
+        self.assertEqual(self.get(f"/game/{rc_id}").json()["in_count"], 0)
+        r = self.post(f"/game/{rc_id}/dismiss", {})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertIsNotNone(db.get_game_closure(rc_id))
+        played = await self._ended_game("Played", "300", USERS[:2])
+        self.assertEqual(self.post(f"/game/{played}/dismiss", {}).status_code, 409)
+
+    async def test_a_game_before_the_season_cannot_be_settled_by_id(self):
+        rc_id = await self._ended_game("Old season", "300", USERS[:3])
+        with db._cursor(commit=True) as cur:
+            ph = "%s" if db.db_type == "postgresql" else "?"
+            cur.execute(f"UPDATE rollcalls SET ended_at = {ph} WHERE id = {ph}", ("2000-01-01 00:00:00", rc_id))
+        dues_svc.stamp_dues_epoch(CHAT_ID)
+        self.assertTrue(db.rollcall_predates_dues_epoch(CHAT_ID, rc_id))
+        r = self.post("/close-game", {"rollcall_id": rc_id, "subsidy": 0})
+        self.assertEqual(r.status_code, 422, r.text)
+        self.assertIsNone(db.get_game_closure(rc_id))
+
+    async def test_qr_pays_the_same_person_the_card_names(self):
+        rc_id = await self._ended_game("QR", "300", USERS[:3])
+        dues_svc.set_collector(CHAT_ID, "", False, ADMIN_USER["id"], "Admin",
+                               collector_upi="coll@okaxis", rollcall_id=rc_id, known_identity=USERS[2]["id"])
+        await dues_svc.close_game(CHAT_ID, 0, ADMIN_USER["id"], "Admin", target_rollcall_id=rc_id)
+        from api.identity import issue_scoped_token
+        from api.routes.dues import _qr_scope
+        tok = issue_scoped_token(USERS[0]["id"], _qr_scope(CHAT_ID), ttl_seconds=60)
+        seen = []
+        import io
+        with patch("utils.card_gen.qr_png", side_effect=lambda vpa, amt: seen.append(vpa) or io.BytesIO(b"png")):
+            r = self.client.get(f"/api/v1/web/group/{self.gt}/dues/qr", params={"id_token": tok, "amount": 100})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(seen, ["coll@okaxis"])
+
+    async def test_settle_card_pick_reuses_the_collectors_upi(self):
+        from handlers.dues import settle_collector_callback
+        first = await self._ended_game("First", "300", USERS[:3])
+        dues_svc.set_collector(CHAT_ID, "", False, ADMIN_USER["id"], "Admin",
+                               collector_upi="u2@okaxis", rollcall_id=first, known_identity=USERS[1]["id"])
+        await dues_svc.close_game(CHAT_ID, 0, ADMIN_USER["id"], "Admin", target_rollcall_id=first)
+        second = await self._ended_game("Second", "300", USERS[:3])
+        await settle_collector_callback(self.call(f"setcol:{second}:{USERS[1]['id']}"))
+        self.assertEqual(db.get_rollcall(second)["collector_upi"], "u2@okaxis")
+
+
+class TestSelfPayForged(_Base):
+
+    async def test_a_made_up_group_id_creates_nothing(self):
+        from handlers.dues import self_pay_callback
+        fake = -100_999_777
+        await self_pay_callback(make_call(f"selfpay:{fake}:100", USERS[0], chat_id=USERS[0]["id"]))
+        self.assertEqual(db.get_dues_balance(fake, user_id=USERS[0]["id"]), 0)
+        with db._cursor() as cur:
+            ph = "%s" if db.db_type == "postgresql" else "?"
+            cur.execute(f"SELECT 1 FROM chats WHERE chat_id = {ph}", (fake,))
+            self.assertIsNone(cur.fetchone(), "no chat row for a forged id")

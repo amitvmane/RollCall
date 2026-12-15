@@ -480,9 +480,10 @@ async def close_game(
     _active_rc_idx: int | None = None  # set when an active RC needs ending post-validation
 
     if target_rollcall_id is not None:
-        row = db.get_rollcall(target_rollcall_id)
-        if row is None or row.get("chat_id") != chat_id:
-            raise duesNothingToClose("That game was not found for this group.")
+        # Same gate as every other by-id settle step: this group's, ended,
+        # not cancelled, not settled, this season. A forged settle button
+        # naming an OPEN rollcall would otherwise settle it without ending it.
+        row = _unsettled_game_or_raise(chat_id, target_rollcall_id)
         rc_db_id = row["id"]
         title = row.get("title") or "<Empty>"
         ground_cost = _parse_ground_cost(row.get("event_fee"), chat_id)
@@ -723,6 +724,12 @@ def close_empty_game(
         raise duesNothingToClose("That game was not found for this group.")
     if db.get_game_closure(rollcall_id) is not None:
         raise duesGameAlreadyClosed(f"'{row.get('title') or rollcall_id}' has already been closed.")
+    # Only a game nobody played: closing one WITH players at zero would let
+    # every one of them off (a forged 🗑 button, or players added since).
+    if row.get("is_active"):
+        raise incorrectParameter("That game is still open — end it first.")
+    if db.get_rollcall_in_users(rollcall_id):
+        raise incorrectParameter("Players were IN for this game — settle it instead.")
 
     title = row.get("title") or "<Empty>"
     db.create_game_closure(
@@ -2064,10 +2071,13 @@ def _member_for(chat_id: int, token: str, known_identity) -> dict:
     balances row, an IN-list row) when it has one, else resolve the name."""
     if known_identity is not None:
         if isinstance(known_identity, int):
-            name = (token or "").strip()
-            if not name:
-                info = db.get_member_display_info(chat_id, known_identity) or {}
-                name = info.get("first_name") or info.get("username") or str(known_identity)
+            # The name written beside an id comes from the group's own record,
+            # never from the caller: a web body's member_name is free text, and
+            # the balances list shows MAX(member_name) — a stray "x" would
+            # become how that member is listed.
+            info = db.get_member_display_info(chat_id, known_identity) or {}
+            name = (info.get("first_name") or info.get("username")
+                    or (token or "").strip() or str(known_identity))
             return _canonicalize_member(chat_id, known_identity, name)
         return _canonicalize_member(chat_id, None, str(known_identity))
     return _resolve_member(chat_id, token, dues_names=_known_proxy_names(chat_id))
@@ -2108,7 +2118,9 @@ def pay_to(chat_id: int, user_id: int | None) -> dict:
     treasury = settings.get("treasury_upi")
     if treasury == game:
         treasury = None
-    return {"game": game, "collector_name": who, "game_title": title, "treasury": treasury}
+    # handle: the one address a single "pay" button / QR uses.
+    return {"game": game, "collector_name": who, "game_title": title, "treasury": treasury,
+            "handle": game or treasury}
 
 
 def _unsettled_game_or_raise(chat_id: int, rollcall_id: int) -> dict:
@@ -2123,6 +2135,10 @@ def _unsettled_game_or_raise(chat_id: int, rollcall_id: int) -> dict:
         raise duesGameAlreadyClosed(
             f"'{row.get('title') or 'That game'}' is already settled. "
             "Use /cancel_game_dues to reverse it first.")
+    if db.rollcall_predates_dues_epoch(chat_id, rollcall_id):
+        raise incorrectParameter(
+            f"'{row.get('title') or 'That game'}' was played before the current season "
+            "(/new_season) — it can't be settled now. Use /adjust_dues for a one-off.")
     return row
 
 

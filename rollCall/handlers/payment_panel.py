@@ -133,7 +133,7 @@ def _history_view(session: "_PaymentSession", idx: int) -> Tuple[str, InlineKeyb
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
-async def send_payment_panel(chat_id: int, intro: str = "") -> None:
+async def send_payment_panel(chat_id: int) -> None:
     """Send the payment-marking panel — bare /mark_paid, the /dues hub, and
     right after a game is settled ("who still owes"). Updates in place as
     people are marked paid."""
@@ -141,8 +141,6 @@ async def send_payment_panel(chat_id: int, intro: str = "") -> None:
     balances = [b for b in balances if b["balance"] > 0][:_MAX_LISTED]
     session = _PaymentSession(chat_id=chat_id, balances=balances)
     text, kb = _list_view(session)
-    if intro and session.balances:
-        text = intro + "\n" + text
     sent = await bot.send_message(chat_id, text, parse_mode="Markdown", reply_markup=kb)
     _sessions[(chat_id, sent.message_id)] = session
     while len(_sessions) > _MAX_SESSIONS:

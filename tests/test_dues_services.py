@@ -400,9 +400,18 @@ _CLOSE_GAME_DB_DEFAULTS = dict(
 
 
 def _patch_close(**overrides):
-    """Return a patch.multiple context for close_game with overrides."""
+    """Return a patch.multiple context for close_game with overrides.
+
+    A by-id close reads the game through db.get_rollcall_in_chat (this
+    group's only) and checks the season; a test that fakes get_rollcall gets
+    the matching in-chat lookup, so both stay one source."""
     kwargs = dict(_CLOSE_GAME_DB_DEFAULTS)
+    kwargs.setdefault("rollcall_predates_dues_epoch", MagicMock(return_value=False))
     kwargs.update(overrides)
+    if "get_rollcall" in overrides and "get_rollcall_in_chat" not in overrides:
+        row_of = overrides["get_rollcall"]
+        kwargs["get_rollcall_in_chat"] = MagicMock(side_effect=lambda rid, cid: (
+            (lambda r: r if r and r.get("chat_id") == cid else None)(row_of(rid))))
     return patch.multiple("services.dues.db", **kwargs)
 
 

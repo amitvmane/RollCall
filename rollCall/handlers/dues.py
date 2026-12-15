@@ -386,7 +386,7 @@ async def show_settle_confirm(cid: int, rollcall_id: int, title: str, mid: int |
     if ground_cost <= 0:
         # Ended without a fee: /ef can't reach an ended game, so ask here.
         text = (f"💰 *{_esc_md(title)}* has no ground cost yet.\n"
-                f"Tap below and reply with what the ground cost ({_money.symbol(cid).strip()}).")
+                f"Tap below, then reply with the ground cost ({_money.symbol(cid).strip()}).")
         markup = InlineKeyboardMarkup(row_width=2)
         markup.row(
             InlineKeyboardButton("✏️ Enter ground cost", callback_data=f"settle_fee:{rollcall_id}"),
@@ -501,6 +501,9 @@ async def settle_fee_callback(call):
         if row is None:
             return
         title = row.get("title") or "<Empty>"
+        if _db.get_game_closure(rollcall_id) is not None:
+            await bot.answer_callback_query(call.id, "Already settled — nothing to change.", show_alert=True)
+            return
         _prune_pending(_pending_subsidy_input)
         _pending_subsidy_input[(cid, call.from_user.id)] = {
             "rollcall_id": rollcall_id, "title": title, "kind": "fee",
@@ -587,10 +590,14 @@ async def settle_collector_callback(call):
                        for u in _db.get_rollcall_in_users(rollcall_id)):
                 await bot.answer_callback_query(call.id, "They weren't IN for this game.", show_alert=True)
                 return
+            # Their UPI from the last game they collected for (the same memory
+            # /pick_collector offers), so the close post names where to pay.
+            remembered = _db.get_last_collector_upi(cid, uid) if _money.upi_ok(cid) else None
             async with manager.get_chat_write_lock(cid):
                 result = dues_svc.set_collector(
                     cid, "", None, call.from_user.id, actor,
-                    rollcall_id=rollcall_id, known_identity=uid)
+                    rollcall_id=rollcall_id, known_identity=uid,
+                    collector_upi=remembered)
         else:
             await bot.answer_callback_query(call.id)
             return
@@ -1348,7 +1355,7 @@ async def cancel_game_dues(message):
             f"{closure['in_count']} player{'s' if closure['in_count'] != 1 else ''} "
             f"× {_money.fmt(cid, closure['per_head'])} (ground {_money.fmt(cid, closure['ground_cost'])})\n\n"
             "Every charge from this game is reversed (payments stay as credits) "
-            "and it goes back to /settle_dues to be re-closed."
+            "and it goes back to /settle\\_dues to be re-closed."   # escaped: a bare _ is unbalanced Markdown — Telegram refused the whole card
         )
         from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
         markup = InlineKeyboardMarkup(row_width=2)
@@ -2466,6 +2473,13 @@ async def self_pay_callback(call):
         _, gid_s, amount_s = call.data.split(":")
         gid, amount = int(gid_s), int(amount_s)
         uid = call.from_user.id
+        # Callback data is forgeable: read nothing that would create a chat
+        # row for a made-up id. Someone who owes nothing there stops here.
+        if _db.get_dues_balance(gid, user_id=uid) <= 0:
+            await bot.answer_callback_query(call.id, "✅ You don't owe anything there.", show_alert=True)
+            from telebot.types import InlineKeyboardMarkup
+            await safe_edit_markup(call.message.chat.id, call.message.message_id, InlineKeyboardMarkup())
+            return
         chat = _db.get_or_create_chat(gid)
         if not chat.get("dues_enabled"):
             await bot.answer_callback_query(call.id, "Dues is off for that group now.", show_alert=True)

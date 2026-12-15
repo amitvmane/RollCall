@@ -5134,7 +5134,7 @@ function renderMemberDues(){
       </div>`;
       const d=_duesMemberData;
       if(d.collector_name)html+=`<div class="dues-pay-who">To ${esc(d.collector_name)}, who collected for ${esc(d.game_title||"your last game")}</div>`;
-      if(d.treasury_upi)html+=`<div class="dues-pay-who">Penalties go to ${esc(d.treasury_upi)}</div>`;
+      if(d.treasury_upi&&d.treasury_upi!==vpa)html+=`<div class="dues-pay-who">Penalties go to ${esc(d.treasury_upi)}</div>`;
       // src is populated async below once a short-lived QR token is minted —
       // the <img> tag itself can't send the X-Identity-Token header, so the
       // long-lived id_token never goes in this URL (see dues_qr_token route).
@@ -5345,6 +5345,10 @@ function renderCloseGame(){
 function _settleGameHtml(p){
   if(!p)return `<p class="dues-ledger-empty">Couldn't load that game — refresh to try again.</p>`;
   let h=`<div class="dues-close-preview"><div class="dues-close-preview-row"><span><b>${esc(p.title)}</b></span><span>${p.in_count} IN</span></div></div>`;
+  if(!p.in_count){
+    return h+`<div class="dues-hint">Nobody was IN for this game — there's nothing to split.</div>
+      <button class="btn btn-secondary" style="width:100%;padding:12px" data-on-click="dismissSettleGame">🗑 Take it off the list</button>`;
+  }
   if(p.review_open)h+=`<div class="dues-hint">👻 The no-show review for this game is still open — do it first so no-shows are recorded.</div>`;
   if(p.needs_fee){
     return h+`<div class="dues-hint">This game ended without a ground cost.</div>
@@ -5386,6 +5390,12 @@ window.pickSettleGame=async function(){
   _settleSel=v;
   try{_settleGame=await _duesGet(`/game/${v}`);}catch(e){toast(e.message,3500);}
   renderCloseGame();
+};
+
+window.dismissSettleGame=async function(){
+  const p=_settleGame;if(!p)return;
+  try{await _duesPost(`/game/${p.rollcall_id}/dismiss`,{});toast("🗑 Taken off the list",2200);await loadSettle();}
+  catch(e){toast(e.message,4000);}
 };
 
 window.editSettleFee=function(){

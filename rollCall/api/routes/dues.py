@@ -183,7 +183,7 @@ async def get_my_dues(
     return DuesMyResponse(
         balance=result["balance"],
         entries=[DuesEntry(**e) for e in result["entries"]],
-        upi_vpa=dest["game"],
+        upi_vpa=dest["handle"],
         collector_name=dest["collector_name"],
         game_title=dest["game_title"],
         treasury_upi=dest["treasury"],
@@ -653,11 +653,35 @@ async def game_collector(
     async with _mgr.get_chat_write_lock(chat_id):
         dues_svc.game_preview(chat_id, rollcall_id)
         ident, name = _in_player_identity(rollcall_id, body.user_id, None)
+        import money as _m
+        remembered = _db.get_last_collector_upi(chat_id, ident) if _m.upi_ok(chat_id) else None
         result = dues_svc.set_collector(
             chat_id, name, body.paid_ground, actor_uid, _actor_name(chat_id, actor_uid),
-            rollcall_id=rollcall_id, known_identity=ident)
+            rollcall_id=rollcall_id, known_identity=ident, collector_upi=remembered)
     await _announce(chat_id, result.get("announcement"))
     return result
+
+
+@router.post(
+    "/web/group/{group_token}/dues/game/{rollcall_id}/dismiss",
+    summary="Take a game nobody was IN for off the to-settle list (admin only) — Telegram's 🗑 Cancel this game",
+)
+async def game_dismiss(
+    rollcall_id: int,
+    body: DuesEnableRequest,
+    group_token: str = Path(...),
+) -> dict:
+    chat = _resolve_chat(group_token)
+    _require_dues(chat)
+    chat_id = int(chat["chat_id"])
+    actor_uid = await _require_admin(chat_id, body.id_token)
+    async with _mgr.get_chat_write_lock(chat_id):
+        p = dues_svc.game_preview(chat_id, rollcall_id)
+        if p["in_count"]:
+            raise HTTPException(status_code=409, detail="Players were IN for this game — settle it instead.")
+        result = dues_svc.close_empty_game(chat_id, rollcall_id, actor_uid, _actor_name(chat_id, actor_uid))
+    await _announce(chat_id, result.get("announcement"))
+    return {"rollcall_id": rollcall_id, "announcement": result.get("announcement")}
 
 
 @router.get(
@@ -974,13 +998,15 @@ async def dues_qr(
     chat = _resolve_chat(group_token)
     _require_dues(chat)
     chat_id = int(chat["chat_id"])
-    require_scoped_identity(id_token, _qr_scope(chat_id))
+    user_id = require_scoped_identity(id_token, _qr_scope(chat_id))
 
     import money as _money
     if not _money.upi_ok(chat_id):
         raise HTTPException(status_code=404, detail="QR codes are for UPI (INR) groups.")
-    settings = dues_svc.get_dues_settings(chat_id)
-    vpa = settings.get("upi_vpa")
+    # The same payee the card's text and Pay link name (the collector of
+    # their last game, else the group) — a QR paying someone else is worse
+    # than no QR.
+    vpa = dues_svc.pay_to(chat_id, user_id)["handle"]
     if not vpa:
         raise HTTPException(status_code=404, detail="UPI VPA not configured. Ask an admin to run /set_upi.")
 

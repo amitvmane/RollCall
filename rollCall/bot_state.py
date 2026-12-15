@@ -759,12 +759,16 @@ def _fmt_ended_at(ended_at) -> str:
 
 # ── Ghost keyboard builder ────────────────────────────────────────────────────
 
+# Telegram's cap on buttons in one inline keyboard.
+_GHOST_KB_MAX_BUTTONS = 100
+
 def _ghost_row(rc_db_id: int, u: dict, selected_ids: set, suffix: str = "",
-               late: set | None = None) -> list:
+               late: set | None = None, compact: bool = False) -> list:
     """One player's row in the post-game review: their name (showing the
     mark, tapping it only explains), then 👻 no-show, then ⏰ late — only one
     of the two can be on. `late=None` (a late drop-out, who never came):
-    no ⏰, only 👻."""
+    no ⏰, only 👻. `compact` (a big game — see _GHOST_KB_MAX_BUTTONS): the
+    name button IS the 👻 toggle, one button fewer per player."""
     from services.late_arrivals import who_key
     proxy_name = u.get('proxy_name')
     if proxy_name is not None:
@@ -776,6 +780,12 @@ def _ghost_row(rc_db_id: int, u: dict, selected_ids: set, suffix: str = "",
         ghost_data = f"ghost_tog_{rc_db_id}_{ident}"
     is_ghost = ident in selected_ids
     is_late = late is not None and who_key(u.get('user_id'), proxy_name) in late
+    if compact:
+        label = ("👻 ✓ " if is_ghost else "👻 ") + ("⏰ " if is_late else "") + f"{name}{suffix}"
+        row = [InlineKeyboardButton(label, callback_data=ghost_data)]
+        if late is not None:
+            row.append(_late_button(rc_db_id, u, late))
+        return row
     mark = "👻 " if is_ghost else ("⏰ " if is_late else "")
     row = [InlineKeyboardButton(f"{mark}{name}{suffix}", callback_data=f"ghost_info_{rc_db_id}"),
            InlineKeyboardButton("👻 ✓" if is_ghost else "👻", callback_data=ghost_data)]
@@ -810,17 +820,27 @@ def _build_ghost_select_keyboard(rc_db_id: int, in_users: list, selected_ids: se
     # Each IN player: [name] [👻 no-show] [⏰ late] (services/late_arrivals).
     # On time is the default; the two marks exclude each other.
     from services.late_arrivals import late_keys
+    from services import ghost as _ghost_svc
     late = late_keys(rc_db_id)
-    for u in in_users:
-        markup.row(*_ghost_row(rc_db_id, u, selected_ids, late=late))
-
+    # Already a no-show for this game (charged the no-show penalty): ticked.
+    selected_ids = set(selected_ids) | _ghost_svc.recorded(rc_db_id)
     out_users = out_users or []
+    # Telegram refuses a keyboard of more than 100 buttons — the review
+    # would never be posted (or never redraw). A big game gets the compact
+    # rows, [👻 name] [⏰], which fit as many players as the review always did.
+    shown_out = len(out_users) if show_out else 0
+    full = 3 * len(in_users) + 2 * shown_out + (1 if out_users else 0) + 1
+    compact = full > _GHOST_KB_MAX_BUTTONS
+    for u in in_users:
+        markup.row(*_ghost_row(rc_db_id, u, selected_ids, late=late, compact=compact))
+
     if out_users:
         if show_out:
             markup.add(InlineKeyboardButton(
                 "— dropped out late —", callback_data=f"ghost_lessout_{rc_db_id}"))
             for u in out_users:
-                markup.row(*_ghost_row(rc_db_id, u, selected_ids, suffix=" (was OUT)"))
+                markup.row(*_ghost_row(rc_db_id, u, selected_ids, suffix=" (was OUT)",
+                                       compact=compact))
         else:
             n_sel = sum(
                 1 for u in out_users

@@ -335,3 +335,35 @@ class TestLateGif(_Review):
     def test_the_gif_list_is_the_owners_six(self):
         self.assertEqual(len(late_svc.LATE_GIFS), 6)
         self.assertTrue(all(u.startswith("https://") and u.endswith(".gif") for u in late_svc.LATE_GIFS))
+
+
+class TestBigGameReviewFits(_Review):
+    """Telegram refuses a keyboard of more than 100 buttons: with three per
+    player ([name] [👻] [⏰]) a 34-player game's review would never post.
+    Past the cap the rows go compact ([👻 name] [⏰]) — as many players as
+    the review always fitted."""
+
+    def _kb(self, n_in, n_out=0, show_out=False, selected=()):
+        from bot_state import _build_ghost_select_keyboard
+        ins = [{"user_id": 9000 + i, "first_name": f"P{i}"} for i in range(n_in)]
+        outs = [{"user_id": 8000 + i, "first_name": f"O{i}"} for i in range(n_out)]
+        return _build_ghost_select_keyboard(self.rc_id, ins, set(selected),
+                                            out_users=outs, show_out=show_out)
+
+    async def test_a_normal_game_keeps_three_buttons_each(self):
+        await self._game()
+        self.rc_id = _last_rc_id()
+        for n in (22, 33):   # 33 × 3 + Done = exactly Telegram's 100
+            kb = self._kb(n)
+            self.assertEqual(len(kb.keyboard), n * 3 + 1)
+            self.assertEqual(kb.keyboard[0].callback_data, f"ghost_info_{self.rc_id}")
+
+    async def test_a_big_game_fits_and_the_name_marks_a_no_show(self):
+        await self._game()
+        self.rc_id = _last_rc_id()
+        for n_in, n_out, show in ((34, 0, False), (40, 5, False), (40, 5, True), (48, 0, False)):
+            kb = self._kb(n_in, n_out, show, selected={9000})
+            self.assertLessEqual(len(kb.keyboard), 100, (n_in, n_out, show))
+            self.assertEqual(kb.keyboard[0].callback_data, f"ghost_tog_{self.rc_id}_9000")
+            self.assertTrue(kb.keyboard[0].text.startswith("👻 ✓ "))
+            self.assertEqual(kb.keyboard[1].callback_data, f"ghost_late_{self.rc_id}_9000")

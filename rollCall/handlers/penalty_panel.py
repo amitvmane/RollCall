@@ -416,7 +416,7 @@ async def penalty_panel_callback(call):
                 async with manager.get_chat_write_lock(cid):
                     in_users = get_rollcall_in_users(rc)
                     from handlers.ghost import _decrement_attended
-                    _decrement_attended(cid, in_users, session.ghost_marked)
+                    _decrement_attended(cid, rc, in_users, session.ghost_marked)
                     mark_rollcall_absent_done(rc)
 
             title = session.title

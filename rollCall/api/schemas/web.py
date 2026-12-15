@@ -741,6 +741,7 @@ class WebGhostCandidate(BaseModel):
     proxy_name: Optional[str] = Field(None, description="Proxy name (added via /sif); null for a real user")
     name: str = Field(..., description="Display name")
     was_out: bool = Field(False, description="Ended the session in the OUT list — a late drop-out, shown separately")
+    recorded: bool = Field(False, description="Already a no-show for this game (charged the no-show penalty) — stays one")
 
 
 class WebGhostSession(BaseModel):

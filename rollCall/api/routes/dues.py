@@ -27,6 +27,7 @@ from fastapi.responses import Response
 import db as _db
 from api.identity import identity_from_header, require_identity, require_scoped_identity
 from api.web_admin import check_web_admin_live
+from identity_space import is_local_chat
 from api.schemas.dues import (
     DuesAddAdhocRequest,
     DuesAdjustRequest,
@@ -130,6 +131,23 @@ async def _announce(chat_id: int, text: Optional[str]) -> None:
             "ledger announcement failed for chat %s — group history is missing this mutation",
             chat_id,
         )
+
+
+async def _after_settle(chat_id: int, result: dict, rc_number: int = 0) -> None:
+    """What follows a settle on Telegram follows one made here too (one
+    implementation — handlers.dues._finish_settle_dues): the announcement,
+    QR, receipt, the settle reminder unpinned, "Who still owes" (not in shh),
+    and a note of any games still to settle. A web-only group has no chat
+    beyond the announcement's best-effort send."""
+    if is_local_chat(chat_id):
+        await _announce(chat_id, result.get("announcement"))
+        return
+    try:
+        from handlers.dues import _finish_settle_dues
+        await _finish_settle_dues(chat_id, result, rc_idx_fallback=rc_number)
+    except Exception:
+        log.exception("post-settle messages failed for chat %s — group history may be missing "
+                      "this settlement", chat_id)
 
 
 def _ledger_identity(chat_id: int, user_id, proxy_name, allow_member: bool = False):
@@ -373,7 +391,7 @@ async def close_game(
             target_rollcall_id=body.rollcall_id,
         )
 
-    await _announce(chat_id, result.get("announcement"))
+    await _after_settle(chat_id, result, body.rc_number)
     return {
         "rollcall_id": result["rollcall_id"],
         "title": result["title"],
@@ -619,22 +637,31 @@ async def game_penalty(
     chat_id = int(chat["chat_id"])
     actor_uid = await _require_admin(chat_id, body.id_token)
     actor_name = _actor_name(chat_id, actor_uid)
+    ghost_noted = False
     async with _mgr.get_chat_write_lock(chat_id):
-        dues_svc.game_preview(chat_id, rollcall_id)          # this group's, ended, unsettled
+        preview = dues_svc.game_preview(chat_id, rollcall_id)   # this group's, ended, unsettled
         ident, name = _in_player_identity(rollcall_id, body.user_id, body.proxy_name)
         res = dues_svc.charge_tier(chat_id, rollcall_id, body.tier_name,
                                    [{"member_name": name, "_identity": ident}],
                                    actor_uid, actor_name)
+        # The no-show penalty is also the no-show, as on Telegram's penalty
+        # panel — while this game's review is still open (after it, the
+        # review already decided who came). The review then shows them ticked
+        # and never forgives them (services.ghost.recorded).
+        if not res["errors"] and res["tier"].get("is_ditch") and preview["review_open"]:
+            from services import ghost as ghost_svc
+            ghost_svc.apply_marking(chat_id, rollcall_id, {ident}, ghost_svc.candidates(rollcall_id))
+            ghost_noted = True
     if res["errors"]:
         raise res["errors"][0][1]
     tier = res["tier"]
     import money as _m
     from utils.text import esc_md
     announcement = (f"⚠️ Penalty *{esc_md(tier['name'])}* ({_m.fmt(chat_id, tier['amount'])}) "
-                    f"applied to: {esc_md(name)}")
+                    f"applied to: {esc_md(name)}" + (" (recorded as a no-show)" if ghost_noted else ""))
     await _announce(chat_id, announcement)
     return {"member_name": name, "tier_name": tier["name"], "amount": tier["amount"],
-            "announcement": announcement}
+            "no_show_recorded": ghost_noted, "announcement": announcement}
 
 
 @router.post(
@@ -681,6 +708,12 @@ async def game_dismiss(
             raise HTTPException(status_code=409, detail="Players were IN for this game — settle it instead.")
         result = dues_svc.close_empty_game(chat_id, rollcall_id, actor_uid, _actor_name(chat_id, actor_uid))
     await _announce(chat_id, result.get("announcement"))
+    if not is_local_chat(chat_id):
+        try:
+            from handlers.dues import _clear_settle_nudge
+            await _clear_settle_nudge(chat_id, rollcall_id)
+        except Exception:
+            log.exception("settle reminder unpin after web dismiss failed for chat %s", chat_id)
     return {"rollcall_id": rollcall_id, "announcement": result.get("announcement")}
 
 

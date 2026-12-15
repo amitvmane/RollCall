@@ -5472,8 +5472,8 @@ window.chargePenalty=async function(i){
   const tier=document.getElementById(`pen-tier-${i}`)?.value;
   if(!pl||!tier){toast("Pick a penalty first.",2500);return;}
   try{
-    await _duesPost(`/game/${p.rollcall_id}/penalty`,{tier_name:tier,...(pl.user_id!=null?{user_id:pl.user_id}:{proxy_name:pl.member_name})});
-    toast(`⚠️ ${tier} charged to ${pl.member_name}`,2500);
+    const r=await _duesPost(`/game/${p.rollcall_id}/penalty`,{tier_name:tier,...(pl.user_id!=null?{user_id:pl.user_id}:{proxy_name:pl.member_name})});
+    toast(`⚠️ ${tier} charged to ${pl.member_name}${r&&r.no_show_recorded?" · 👻 recorded as a no-show":""}`,3000);
     const sel=document.getElementById(`pen-tier-${i}`);if(sel)sel.value="";
     _duesSummaryData=await _duesGet("/summary");renderBalancesTable();
   }catch(e){toast(e.message,4000);}
@@ -6795,9 +6795,16 @@ function _ghostSessionHtml(s){
   const when=s.ended_at?new Date(s.ended_at.endsWith("Z")?s.ended_at:s.ended_at+"Z"):null;
   const whenStr=when&&!isNaN(when)?when.toLocaleDateString(undefined,{weekday:"short",month:"short",day:"numeric"}):"";
 
+  // Charged the no-show penalty for this game: already a no-show, stays one.
+  s.candidates.forEach(c=>{if(c.recorded){sel.add(_ghostKey(c));late.delete(_ghostKey(c));}});
   const row=c=>{
     const k=_ghostKey(c);
     const on=sel.has(k);
+    if(c.recorded)return `<label class="gr-row on">
+      <input type="checkbox" checked disabled aria-label="${esc(c.name)} — already a no-show"/>
+      <span class="gr-name">${esc(c.name)}</span>
+      <span class="gr-tag">no-show penalty</span>
+    </label>`;
     return `<label class="gr-row${on?" on":""}">
       <input type="checkbox" ${on?"checked":""}
              data-on-change="toggleGhostPick" data-args="${rcArgs(s.rollcall_id,k)}"/>

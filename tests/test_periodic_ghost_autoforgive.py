@@ -45,7 +45,7 @@ class _Harness:
     def run(self):
         from periodic_jobs import _ghost_auto_forgive
 
-        def _dec(cid, in_users, selected):
+        def _dec(cid, rc_id, in_users, selected):
             self.decremented.append((cid, list(in_users), set(selected)))
 
         with patch("db.get_all_chat_ids", return_value=[CHAT]), \

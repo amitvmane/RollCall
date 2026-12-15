@@ -72,16 +72,27 @@ def apply_ghost_marking(cid: int, rc_db_id: int, selected: set, in_users: list) 
     return ghost_svc.apply_marking(cid, rc_db_id, selected, in_users)
 
 
-def _decrement_attended(cid: int, in_users: list, selected: set) -> int:
+def _decrement_attended(cid: int, rc_db_id: int, in_users: list, selected: set) -> int:
     """Forgive 1 absence for each IN user NOT in the selected-ghosts set.
 
     Delegates to services.ghost.forgive_attendees; see there for why only IN
     members are ever forgiven.
     """
-    n = ghost_svc.forgive_attendees(cid, in_users, selected)
+    n = ghost_svc.forgive_attendees(cid, rc_db_id, in_users, selected)
     if n:
         logging.info(f"[{_ts()}] decrement_attended: cid={cid}, decremented {n} user(s)")
     return n
+
+
+async def _refuse_recorded(call, rc_db_id: int, ident) -> bool:
+    """A player the no-show penalty already recorded for this game stays a
+    no-show: their 👻 / ⏰ can't be changed here (services.ghost.recorded)."""
+    if ident in ghost_svc.recorded(rc_db_id):
+        await bot.answer_callback_query(
+            call.id, "Already recorded as a no-show (the no-show penalty was charged).",
+            show_alert=True)
+        return True
+    return False
 
 
 def _late_summary(rc_db_id: int) -> str:
@@ -120,7 +131,9 @@ async def _post_late_tags(cid: int, rc_db_id: int, ghost_ids: set) -> None:
                 if datetime.now().timestamp() - v["at"] >= LATE_FIX_WINDOW_S]:
         _late_fix.pop(key, None)
     entry = _late_fix.setdefault((cid, rc_db_id), {"mid": None})
-    entry.update(at=datetime.now().timestamp(), ghosts=set(ghost_ids))
+    # Plus anyone the no-show penalty already recorded for this game.
+    entry.update(at=datetime.now().timestamp(),
+                 ghosts=set(ghost_ids) | ghost_svc.recorded(rc_db_id))
     await _send_or_edit_tags(cid, rc_db_id)
 
 
@@ -485,7 +498,7 @@ async def ghost_callback_handler(call):
             mark_rollcall_absent_done(rc_db_id)
             _ghost_selections.pop((cid, rc_db_id), None)
             # Everyone IN attended → forgive 1 absence each.
-            _decrement_attended(cid, get_rollcall_in_users(rc_db_id), set())
+            _decrement_attended(cid, rc_db_id, get_rollcall_in_users(rc_db_id), set())
             await bot.answer_callback_query(call.id, "✅ Got it!")
             await safe_edit_text(cid, call.message.message_id, "✅ Everyone on time — no late arrivals, no no-shows. Great session! 🎉")
             return
@@ -539,6 +552,8 @@ async def ghost_callback_handler(call):
                 await bot.answer_callback_query(
                     call.id, "That name isn't on this game's list any more.", show_alert=True)
                 return
+            if await _refuse_recorded(call, rc_db_id, proxy_name):
+                return
             key = (cid, rc_db_id)
             if key not in _ghost_selections:
                 saved = load_ghost_selections(cid, rc_db_id)
@@ -580,6 +595,8 @@ async def ghost_callback_handler(call):
                 await bot.answer_callback_query(
                     call.id, "That player isn't on this game's IN list.", show_alert=True)
                 return
+            if await _refuse_recorded(call, rc_db_id, ident):
+                return
             key = (cid, rc_db_id)
             if key not in _ghost_selections:
                 saved = load_ghost_selections(cid, rc_db_id)
@@ -606,6 +623,8 @@ async def ghost_callback_handler(call):
                 return
             rc_db_id = int(parts[2])
             user_id = int(parts[3])
+            if await _refuse_recorded(call, rc_db_id, user_id):
+                return
             key = (cid, rc_db_id)
             if key not in _ghost_selections:
                 saved = load_ghost_selections(cid, rc_db_id)
@@ -640,9 +659,10 @@ async def ghost_callback_handler(call):
             logging.info(f"[{_ts()}] ghost_done: key={key}, selected from map={selected}")
 
             late_line = _late_summary(rc_db_id)
-            if not selected:
+            already = ghost_svc.recorded(rc_db_id)
+            if not selected and not already:
                 # Selection canvas opened but no one tapped → everyone IN attended.
-                _decrement_attended(cid, get_rollcall_in_users(rc_db_id), set())
+                _decrement_attended(cid, rc_db_id, get_rollcall_in_users(rc_db_id), set())
                 await bot.answer_callback_query(call.id, "No no-shows — all marked as attended.")
                 await _post_late_tags(cid, rc_db_id, set())
                 await safe_edit_text(cid, call.message.message_id,
@@ -658,10 +678,14 @@ async def ghost_callback_handler(call):
             # drop-out was never on the attendance hook to begin with, so the
             # IN list stays the input here even though ghosts can come from
             # the OUT list too.
-            _decrement_attended(cid, get_rollcall_in_users(rc_db_id), selected)
+            _decrement_attended(cid, rc_db_id, get_rollcall_in_users(rc_db_id), selected)
 
             summary = "\n".join(lines)
-            await bot.answer_callback_query(call.id, f"{len(selected)} ghost(s) recorded.")
+            n_ghosts = len(set(selected) | already)
+            if already - set(selected):
+                summary += ("\n" if summary else "") + (
+                    f"👻 {len(already - set(selected))} already recorded with the no-show penalty")
+            await bot.answer_callback_query(call.id, f"{n_ghosts} ghost(s) recorded.")
             await _post_late_tags(cid, rc_db_id, selected)
             await safe_edit_text(cid, call.message.message_id,
                                  f"👻 Ghost session recorded!\n\n{summary}{late_line}",

@@ -1873,6 +1873,7 @@ async def web_ghost_sessions(
     sessions = []
     for row in _db.get_unprocessed_rollcalls(chat_id, days=days):
         rc_id = int(row["id"])
+        already = ghost_svc.recorded(rc_id)
         cands = [
             WebGhostCandidate(
                 user_id=c.get("user_id"),
@@ -1880,6 +1881,8 @@ async def web_ghost_sessions(
                 name=(c.get("proxy_name") or c.get("first_name")
                       or c.get("username") or str(c.get("user_id"))),
                 was_out=bool(c.get("was_out")),
+                recorded=(c.get("proxy_name") if c.get("proxy_name") is not None
+                          else c.get("user_id")) in already,
             )
             for c in ghost_svc.candidates(rc_id)
         ]
@@ -1929,8 +1932,9 @@ async def web_ghost_review(
     in_users = _db.get_rollcall_in_users(body.rollcall_id)
     in_ids = {u["user_id"] for u in in_users if u.get("user_id") is not None}
     in_names = {u["proxy_name"] for u in in_users if u.get("proxy_name") is not None}
-    late_ids = [u for u in dict.fromkeys(body.late_user_ids) if u in in_ids and u not in selected]
-    late_names = [n for n in dict.fromkeys(body.late_proxy_names) if n in in_names and n not in selected]
+    no_show = selected | ghost_svc.recorded(body.rollcall_id)
+    late_ids = [u for u in dict.fromkeys(body.late_user_ids) if u in in_ids and u not in no_show]
+    late_names = [n for n in dict.fromkeys(body.late_proxy_names) if n in in_names and n not in no_show]
     # Reviewing rewrites attendance counters and streaks; serialise it with
     # votes and /erc the same way every other mutating web route does.
     async with _mgr.get_chat_write_lock(chat_id):
@@ -1944,6 +1948,7 @@ async def web_ghost_review(
     from handlers.ghost import _post_late_tags
     await _post_late_tags(chat_id, body.rollcall_id,
                           set(body.ghost_user_ids) | set(body.ghost_proxy_names))
+    result.pop("ghost_ids", None)
 
     actor_name = await _actor_display_name(chat_id, actor_user_id)
     _db.log_admin_action(

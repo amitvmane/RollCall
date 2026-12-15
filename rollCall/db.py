@@ -4541,6 +4541,24 @@ def add_ghost_event(rollcall_id: int, chat_id: int, user_id: int = None, user_na
         return False
 
 
+def get_ghost_event_identities(rollcall_id: int) -> set:
+    """Who is already recorded a no-show for this game: user ids (int) and
+    guest names (str) — services.ghost.recorded."""
+    with _cursor() as cursor:
+        ph = '%s' if db_type == 'postgresql' else '?'
+        cursor.execute(
+            f"SELECT user_id, proxy_name FROM ghost_events WHERE rollcall_id = {ph}",
+            (rollcall_id,),
+        )
+        out = set()
+        for row in cursor.fetchall():
+            if row["proxy_name"] is not None:
+                out.add(row["proxy_name"])
+            elif row["user_id"] is not None:
+                out.add(int(row["user_id"]))
+        return out
+
+
 def get_rollcall_in_users(rollcall_id: int) -> List[Dict]:
     """Return all users (real + proxy) with status='in' for a given rollcall.
 

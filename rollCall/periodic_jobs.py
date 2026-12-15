@@ -588,7 +588,7 @@ async def _ghost_auto_forgive() -> None:
                 in_users = _db.get_rollcall_in_users(rc_id)
                 # selected=set() == "nobody ghosted", the same call the
                 # "✅ No, all showed up" button makes.
-                _decrement_attended(chat_id, in_users, set())
+                _decrement_attended(chat_id, rc_id, in_users, set())
                 _db.mark_rollcall_absent_done(rc_id)
                 swept += 1
                 logging.info(

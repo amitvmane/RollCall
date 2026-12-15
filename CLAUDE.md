@@ -258,8 +258,16 @@ the late-arrival record), `set_collector(rollcall_id=…)`, then
 `close_game(target_rollcall_id=…)`. The web never ends an open rollcall from
 the dues card. Where a member pays is `pay_to` (collector of the latest game
 they played, else the group handle). `/dues` is the hub; most dues commands
-are typed-only. After a settle the "Who still owes" payment panel is posted
-(admins and past collectors can use it).
+are typed-only. After a settle — Telegram or web, one
+`handlers.dues._finish_settle_dues` — the announcement, QR, receipt, the settle
+reminder unpinned and the "Who still owes" payment panel are posted (admins
+and past collectors can use it). Penalties are filed under their game
+(`charge_tier` passes `rollcall_id`; a game reversal leaves them standing).
+The no-show penalty is also the no-show while the game's review is open, on
+both surfaces; `services/ghost.recorded(rollcall_id)` is who already is one —
+marking never counts them twice, forgiving never forgives them (every
+`forgive_attendees` call passes the game id), the review shows them ticked
+and locked, and a no-show is never also late.
 
 ## Dues & Treasury ledger rule
 

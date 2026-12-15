@@ -2224,16 +2224,20 @@ def charge_tier(chat_id: int, rollcall_id: int, tier_name: str, members: list[di
     for i, m in enumerate(members):
         try:
             mark_penalty(chat_id, tier["name"], m["member_name"], actor_uid, actor_name,
-                         known_identity=m.get("_identity"))
+                         rollcall_id=rollcall_id, known_identity=m.get("_identity"))
             applied.append(i)
             names.append(m["member_name"])
         except Exception as exc:
             errors.append((m["member_name"], exc))
     if not tier.get("is_ditch") and tier.get("late_minutes_threshold") is not None:
         from services import late_arrivals as late_svc
+        from services import ghost as ghost_svc
+        no_shows = ghost_svc.recorded(rollcall_id)
         for i in applied:
             ident = members[i].get("_identity")
-            if ident is None or members[i].get("was_out"):
+            # A late drop-out or a recorded no-show never arrived: a late
+            # tier on them is a penalty, not a late arrival.
+            if ident is None or members[i].get("was_out") or ident in no_shows:
                 continue
             late_svc.set_late(chat_id, rollcall_id,
                               user_id=ident if isinstance(ident, int) else None,

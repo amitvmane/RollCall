@@ -22,6 +22,7 @@ from db import (
     decrement_ghost_count,
     get_ghost_count,
     get_ghost_count_by_proxy_name,
+    get_ghost_event_identities,
     get_ghost_leaderboard,
     get_rollcall_in_users,
     get_rollcall_out_users,
@@ -180,6 +181,23 @@ def candidates(rollcall_id: int) -> list:
     return rows
 
 
+def _not_late(chat_id: int, rollcall_id: int, **who) -> None:
+    """A no-show is never also late for the same game (the nightly audit's
+    rule) — clear a late mark when someone is recorded a no-show."""
+    from services import late_arrivals as late_svc
+    late_svc.set_late(chat_id, rollcall_id, late=False, marked_by=0, **who)
+
+
+def recorded(rollcall_id: int) -> set:
+    """Who is already a no-show for this game (user id int / guest name str).
+
+    Recorded the moment the no-show penalty is charged (Telegram penalty
+    panel, web settle card), before the review is closed. Marking skips
+    them, forgiving never forgives them, and the review shows them ticked.
+    """
+    return set(get_ghost_event_identities(rollcall_id) or ())
+
+
 def apply_marking(chat_id: int, rollcall_id: int, selected: set, candidate_rows: list) -> list:
     """Write ghost records for `selected` and return human-readable lines.
 
@@ -190,6 +208,10 @@ def apply_marking(chat_id: int, rollcall_id: int, selected: set, candidate_rows:
 
     Does NOT finalise the session — see review_session.
     """
+    # Already recorded for this game (the no-show penalty marks them as it
+    # charges, on either surface): never counted twice.
+    already = recorded(rollcall_id)
+    selected = {s for s in selected if s not in already}
     user_map = {u["user_id"]: u for u in candidate_rows if u.get("user_id") is not None}
     proxy_map = {u["proxy_name"]: u for u in candidate_rows if u.get("proxy_name") is not None}
     lines = []
@@ -204,6 +226,7 @@ def apply_marking(chat_id: int, rollcall_id: int, selected: set, candidate_rows:
             # The ghost event is what removes this game from their games
             # played and breaks their streak (both computed from history).
             add_ghost_event(rollcall_id, chat_id, item, name)
+            _not_late(chat_id, rollcall_id, user_id=item)
             lines.append(f"👻 {name} — ghosted {get_ghost_count(chat_id, item)} session(s) total")
         else:
             proxy_name = str(item)
@@ -212,12 +235,13 @@ def apply_marking(chat_id: int, rollcall_id: int, selected: set, candidate_rows:
                 continue
             increment_ghost_count(chat_id, -1, proxy_name, proxy_name=proxy_name)
             add_ghost_event(rollcall_id, chat_id, None, user_name=proxy_name, proxy_name=proxy_name)
+            _not_late(chat_id, rollcall_id, proxy_name=proxy_name)
             new_count = get_ghost_count_by_proxy_name(chat_id, proxy_name)
             lines.append(f"👻 {proxy_name} (via /sif) — ghosted {new_count} session(s) total")
     return lines
 
 
-def forgive_attendees(chat_id: int, in_users: list, selected: set) -> int:
+def forgive_attendees(chat_id: int, rollcall_id: int, in_users: list, selected: set) -> int:
     """Forgive one past absence for every IN member NOT marked a no-show.
 
     This is the half of the review that people actually feel: answering it is
@@ -226,8 +250,11 @@ def forgive_attendees(chat_id: int, in_users: list, selected: set) -> int:
     session, so marking (or not marking) them changes nothing here.
 
     decrement_ghost_count floors at 0, so selected=set() means "everyone
-    attended". Returns how many were forgiven.
+    attended". Anyone already recorded a no-show for this game (recorded())
+    is never forgiven, whatever the caller selected. Returns how many were
+    forgiven.
     """
+    selected = set(selected) | recorded(rollcall_id)
     n = 0
     for u in in_users:
         proxy_name = u.get("proxy_name")
@@ -256,6 +283,8 @@ def review_session(chat_id: int, rollcall_id: int, selected: set) -> dict:
     """
     rows = candidates(rollcall_id)
     lines = apply_marking(chat_id, rollcall_id, selected, rows)
-    forgiven = forgive_attendees(chat_id, get_rollcall_in_users(rollcall_id), selected)
+    forgiven = forgive_attendees(chat_id, rollcall_id, get_rollcall_in_users(rollcall_id), selected)
     mark_rollcall_absent_done(rollcall_id)
-    return {"ghosts": len(lines), "forgiven": forgiven, "lines": lines}
+    ghost_ids = recorded(rollcall_id)
+    return {"ghosts": len(ghost_ids), "forgiven": forgiven, "lines": lines,
+            "ghost_ids": ghost_ids}

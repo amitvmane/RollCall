@@ -860,7 +860,7 @@ class TestPaymentPanel(IntegrationBase):
         await self.dues_mark_paid(self.msg("/mark_paid", ADMIN_USER))
 
         texts = self.sent_texts()
-        self.assertTrue(any("Outstanding balances" in t for t in texts), texts)
+        self.assertTrue(any("Who still owes" in t for t in texts), texts)
         markup = self.last_sent_markup()
         labels = [btn.text for btn in markup.keyboard]
         self.assertTrue(any(USERS[0]["first_name"] in l for l in labels), labels)
@@ -909,7 +909,7 @@ class TestPaymentPanel(IntegrationBase):
         texts = self.sent_texts()
         self.assertTrue(any("paid" in t.lower() and "₹100" in t for t in texts), texts)
         # Refreshed list still shows the second member, not the paid-off first.
-        last_list_text = [t for t in texts if "Outstanding balances" in t][-1]
+        last_list_text = [t for t in texts if "Who still owes" in t][-1]
         self.assertNotIn(USERS[0]["first_name"], last_list_text)
 
     async def test_partial_payment_reply_reduces_balance(self):

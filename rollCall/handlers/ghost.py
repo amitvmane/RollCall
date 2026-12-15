@@ -93,10 +93,11 @@ def _late_summary(rc_db_id: int) -> str:
     return f"\n⏰ Late: {', '.join(names)}" if names else ""
 
 
-# After Done, late marks can be fixed for a while (no-show marks are final:
-# Done already applied the attendance counters). Fixing edits the tag post
+# After Done, the summary's "Fix late marks" button works for a day (no-show
+# marks are final: Done already applied the attendance counters). No notice
+# or countdown — it's there if someone wants it. Fixing edits the tag post
 # rather than posting again. (cid, rollcall id) → {at, mid, ghosts}.
-LATE_FIX_WINDOW_S = 2 * 3600
+LATE_FIX_WINDOW_S = 24 * 3600
 _late_fix: dict = {}
 
 
@@ -356,8 +357,7 @@ async def late_fix_callback(call):
             await bot.answer_callback_query(call.id, "That session isn't part of this group.", show_alert=True)
             return
         if not _late_fix_open(cid, rc_db_id):
-            await bot.answer_callback_query(call.id, "Marks can only be fixed for 2 hours after Done.",
-                                            show_alert=True)
+            await bot.answer_callback_query(call.id, "This button has expired.")
             await safe_edit_markup(cid, call.message.message_id, reply_markup=None)
             return
         from services import late_arrivals as late_svc

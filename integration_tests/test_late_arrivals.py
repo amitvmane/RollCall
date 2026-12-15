@@ -208,7 +208,7 @@ class TestWebReview(_Review):
 
 
 class TestFixWindow(_Review):
-    """After Done, late marks can be fixed for 2 hours; the tag post is
+    """After Done, late marks can be fixed for a day; the tag post is
     edited, not re-sent. No-show marks stay final (counters applied)."""
 
     async def _fix(self, data, user=ADMIN_USER):
@@ -246,12 +246,17 @@ class TestFixWindow(_Review):
         await self._fix(f"latefix_t_{self.rc_id}_{C['id']}")
         self.assertNotIn(f"u{C['id']}", late_svc.late_keys(self.rc_id))
 
-    async def test_window_closes_after_two_hours(self):
+    async def test_button_works_for_a_day_then_quietly_expires(self):
         import handlers.ghost as g
         await self._reviewed_with_tags()
-        g._late_fix[(CHAT_ID, self.rc_id)]["at"] -= g.LATE_FIX_WINDOW_S + 1
+        g._late_fix[(CHAT_ID, self.rc_id)]["at"] -= 23 * 3600     # still open next day-ish
         await self._fix(f"latefix_t_{self.rc_id}_{B['id']}")
-        self.assertNotIn(f"u{B['id']}", late_svc.late_keys(self.rc_id))
+        self.assertIn(f"u{B['id']}", late_svc.late_keys(self.rc_id))
+        g._late_fix[(CHAT_ID, self.rc_id)]["at"] -= 3600 + 1      # past a day
+        await self._fix(f"latefix_t_{self.rc_id}_{A['id']}")
+        self.assertIn(f"u{A['id']}", late_svc.late_keys(self.rc_id), "expired: nothing changed")
+        ans = get_mock_bot().answer_callback_query.call_args
+        self.assertFalse(ans.kwargs.get("show_alert"), "no pop-up, just a quiet toast")
 
 
 class TestAccountMerge(_Review):

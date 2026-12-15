@@ -66,6 +66,8 @@ class TestDuesGetRoutesRequireHeaderIdentity(unittest.TestCase):
     def test_my_dues_200_with_valid_header(self):
         with patch("api.routes.dues._db.get_chat_by_group_web_token", return_value=CHAT), \
              patch("api.routes.dues.dues_svc.my_dues", return_value={"balance": 100, "entries": []}), \
+             patch("api.routes.dues.dues_svc.pay_to", return_value={"game": None, "collector_name": None,
+                                                                    "game_title": None, "treasury": None}), \
              patch("api.routes.dues.dues_svc.get_dues_settings", return_value={}):
             r = _client().get("/api/v1/web/group/grp123/dues/my", headers={"X-Identity-Token": self.token})
         self.assertEqual(r.status_code, 200)

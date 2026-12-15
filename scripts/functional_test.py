@@ -559,6 +559,68 @@ async def phase_dues():
     ok, d = contains(out, "line")
     record("/import_dues rejects the batch when a line is malformed", ok, d)
 
+    print("\n=== Phase 20c: Settle card — missing fee, collector, who owes, hub, I've paid ===\n")
+
+    # A game that ended without a fee used to be unsettleable: the card said
+    # "₹0/head" and every button answered "run /ef" — which can't reach an
+    # ended game. Now the card asks for the cost.
+    await feed("/src No Fee Game", ALICE)
+    for u in (ALICE, BOB, CAROL):
+        bot_state._rate_limits.clear()      # the fake clock keeps Phase 19's votes "recent"
+        await feed("/in", u)
+    out = await feed("/erc", ALICE)
+    nf_id = next((d.split(":")[1] for d in buttons_of(out) if d.startswith("settle_now:")), None)
+    record("ended dues game posts a Settle-now nudge", nf_id is not None, f"buttons: {buttons_of(out)}")
+    if nf_id:
+        await feed_cb(f"settle_now:{nf_id}", ALICE)
+        # The penalty panel opens first (tiers exist); Done hands over to the
+        # settle card in the same message — tap Done on the panel's own id.
+        from handlers import penalty_panel as _pp
+        mid = next((m for (c, m), sess in _pp._sessions.items()
+                    if c == CHAT_ID and str(sess.rollcall_id) == nf_id), None)
+        _outbound.clear()
+        await bot.process_new_updates([make_callback_update(
+            f"pen_d:{nf_id}", ALICE[0], ALICE[1], ALICE[2], src_msg_id=mid)])
+        out = list(_outbound)
+        ok, d = contains(out, "no ground cost")
+        record("settle card asks for a missing ground cost", ok and f"settle_fee:{nf_id}" in buttons_of(out), d)
+        record("no ₹0 close buttons on a game with no cost",
+               not any(b.startswith("settle_confirm:") for b in buttons_of(out)), str(buttons_of(out)))
+        await feed_cb(f"settle_fee:{nf_id}", ALICE)
+        out = await feed("600", ALICE)
+        ok, d = contains(out, "/head")
+        record("replying with the cost shows the split", ok and f"setcol_l:{nf_id}" in buttons_of(out), d)
+
+        out = await feed_cb(f"setcol_l:{nf_id}", ALICE)
+        pick = f"setcol:{nf_id}:{BOB[0]}"
+        record("collector picker lists the IN players", pick in buttons_of(out), str(buttons_of(out)))
+        out = await feed_cb(pick, ALICE)
+        ok, d = contains(out, "Collector", "Bob")
+        record("picking a collector announces it", ok, d)
+        await feed_cb(f"setcol_b:{nf_id}", ALICE)
+        out = await feed_cb(f"settle_confirm:{nf_id}:0", ALICE)
+        ok, d = contains(out, "Game closed", "Who still owes")
+        record("settling posts the close and a who-still-owes panel", ok, d)
+
+    out = await feed("/dues", ALICE)
+    record("/dues is a hub with a button per job",
+           {"dueshub:settle", "dueshub:owe", "dueshub:fund"} <= set(buttons_of(out)), str(buttons_of(out)))
+    out = await feed_cb("dueshub:owe", ALICE)
+    ok, d = contains(out, "owes")
+    record("hub → Who owes opens the payment panel", ok, d)
+
+    out = await feed("/my_dues", CAROL)
+    t = text_of(out)
+    raw = [w for w in (" share", " adjustment", " payment", " penalty") if w in t.replace("Game share", "")]
+    record("/my_dues shows readable entry labels, not ledger types", "Game share" in t and not raw, t[:200])
+    owed = __import__("db").get_dues_balance(CHAT_ID, user_id=CAROL[0])
+    if owed > 0:
+        out = await feed_cb(f"selfpay:{CHAT_ID}:{owed}", CAROL, chat_id=CAROL[0])
+        ok, d = contains(out, "Recorded")
+        record("✅ I've paid in a reminder DM records the payment", ok, d)
+        record("…and leaves nothing owed",
+               __import__("db").get_dues_balance(CHAT_ID, user_id=CAROL[0]) == 0)
+
     out = await feed("/import_dues", ALICE)
     record("/import_dues with no lines explains usage", bool(out))
 

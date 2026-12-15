@@ -733,6 +733,23 @@ body.tg-mode .comment-input{background:var(--card);color:var(--text);border-colo
 .dues-tbl .settled{color:var(--dues-settled);font-weight:700}
 .dues-tbl .mark-paid-btn{background:none;border:1.5px solid var(--dues-settled);color:var(--dues-settled);border-radius:6px;padding:3px 10px;font-size:.75rem;cursor:pointer;white-space:nowrap;font-weight:600}
 .dues-tbl .mark-paid-btn:hover{background:var(--dues-settled);color:#fff}
+.dues-tbl .dues-row-acts{white-space:nowrap;text-align:right}
+.dues-tbl .dues-more-btn{background:none;border:1.5px solid var(--border);color:var(--sub);border-radius:6px;padding:3px 8px;margin-left:4px;font-size:.75rem;cursor:pointer}
+.dues-more-row td{background:var(--bg)}
+.dues-more-row .dues-act{padding:6px 10px;font-size:.78rem;margin:2px 4px 2px 0;border-radius:8px}
+.dues-pay-who{font-size:.78rem;color:var(--sub);margin-top:4px}
+.dues-lbl{display:block;font-size:.78rem;font-weight:700;color:var(--sub);margin:6px 0 4px}
+.dues-select{padding:7px 8px;border:1.5px solid var(--border);border-radius:8px;font-size:.84rem;background:var(--card);color:var(--text);max-width:100%}
+#settle-game,#settle-collector{width:100%}
+.dues-hint{font-size:.78rem;color:var(--sub);background:var(--bg);border-radius:8px;padding:8px 10px;margin:8px 0}
+.dues-step{margin:8px 0;font-size:.83rem}
+.dues-step>summary{cursor:pointer;font-weight:700;color:var(--sub);padding:6px 0}
+.dues-step .btn{padding:8px;border-radius:8px;margin-top:6px}
+.dues-pen-row{display:flex;gap:6px;align-items:center;padding:4px 0}
+.dues-pen-row>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dues-pen-row .btn{margin-top:0;padding:6px 10px;font-size:.78rem}
+.dues-check{display:flex;gap:6px;align-items:center;font-size:.8rem;margin:6px 0}
+.linklike{background:none;border:none;color:var(--accent,var(--sub));text-decoration:underline;cursor:pointer;font-size:.75rem;padding:0 0 0 4px}
 .dues-close-preview{background:var(--bg);border-radius:8px;padding:12px;margin:8px 0;font-size:.82rem}
 .dues-close-preview-row{display:flex;justify-content:space-between;padding:3px 0}
 .dues-close-preview-row.total{font-weight:700;border-top:1px solid var(--border);padding-top:8px;margin-top:4px;font-size:.9rem}

@@ -1666,6 +1666,116 @@ const WIDTHS = [
     await p2.close();
   }
 
+  // ── Dues admin (2026-12-15) ───────────────────────────────────────────────
+  // The settle card names a game by id (never "the open rollcall"), asks for
+  // a missing ground cost, and each balance row has its own actions. Checked
+  // at 320px with real requests captured, so a regression to the old
+  // "close whatever is first" call shows up here, not in a group's ledger.
+  {
+    const p = await browser.newPage();
+    await p.setViewport({ width: 320, height: 800, isMobile: true, hasTouch: true });
+    await p.setRequestInterception(true);
+    const posts = [];
+    let feeSet = false;
+    const json = (req, body) => req.respond({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    const game = () => ({
+      rollcall_id: 41, title: "Sunday Turf", ground_cost: feeSet ? 1200 : 0, needs_fee: !feeSet,
+      in_count: 4, subsidy: 0, max_subsidy: 500, per_head: feeSet ? 300 : 0, remainder: 0,
+      fund_balance: 500, collector_uid: null, collector_name: null, collector_paid_ground: false,
+      review_open: true,
+      players: [{ user_id: 1, member_name: "Amit" }, { user_id: 2, member_name: "Priya Ramaswamy-Krishnan" },
+                { user_id: null, member_name: "Ravi K" }, { user_id: 4, member_name: "Sam" }],
+      tiers: [{ name: "late15", amount: 50, is_ditch: false, late: true }, { name: "ditch", amount: 100, is_ditch: true, late: false }],
+    });
+    p.on("request", req => {
+      const u = req.url().split("?")[0];
+      if (!req.url().startsWith(BASE)) return req.respond({ status: 200, contentType: "text/plain", body: "" });
+      if (req.method() === "POST" && /\/dues\//.test(u)) {
+        posts.push({ path: u.replace(/.*\/dues/, ""), body: JSON.parse(req.postData() || "{}") });
+        if (/\/game\/41\/fee$/.test(u)) feeSet = true;
+        return json(req, { ok: true });
+      }
+      if (/\/web\/group\/testtoken123$/.test(u)) return json(req, { ...GROUP, dues_enabled: true });
+      if (/\/dues\/my$/.test(u)) return json(req, { balance: 300, entries: [{ entry_type: "share", amount: 300, member_name: "Amit" }],
+        upi_vpa: "coll@okaxis", collector_name: "Priya", game_title: "Last Sunday", treasury_upi: "fund@ybl", dues_self_paid_mode: "auto" });
+      if (/\/dues\/fund$/.test(u)) return json(req, { fund_balance: 500 });
+      if (/\/dues\/settings$/.test(u)) return json(req, { upi_vpa: "group@upi", dues_round_step: 10, dues_self_paid_mode: "auto", currency: { code: "INR", symbol: "₹", decimals: 0 } });
+      if (/\/dues\/summary$/.test(u)) return json(req, { fund_balance: 500, balances: [
+        { member_name: "Amit", balance: 300, user_id: 1 }, { member_name: "Ravi K", balance: 150, user_id: null },
+        { member_name: "Sam", balance: -50, user_id: 4 }] });
+      if (/\/dues\/unsettled$/.test(u)) return json(req, { games: [{ rollcall_id: 41, title: "Sunday Turf", ended_at: "2030-09-06 14:00" },
+                                                                   { rollcall_id: 39, title: "Wednesday", ended_at: "2030-09-03 21:00" }] });
+      if (/\/dues\/closures$/.test(u)) return json(req, { closures: [{ rollcall_id: 37, title: "Last Sunday", per_head: 250, in_count: 12, closed_at: "2030-08-30 15:00" }] });
+      if (/\/dues\/game\/41$/.test(u)) return json(req, game());
+      if (/\/dues\/tiers$/.test(u)) return json(req, { tiers: [] });
+      req.continue();
+    });
+    const errs = [];
+    p.on("pageerror", e => errs.push(String(e.message)));
+    await p.evaluateOnNewDocument(() => {
+      localStorage.clear();
+      localStorage.setItem("rc_verified_tg_user_id", "168415137");
+      localStorage.setItem("rc_verified_tg_name", "Amit");
+      localStorage.setItem("rc_identity_token", "168415137.9999999999.deadbeef");
+    });
+    await p.goto(`${BASE}/web/group/testtoken123`, { waitUntil: "load" });
+    const ready = await p.waitForFunction(() => document.getElementById("settle-fee")
+      && document.querySelector("#dues-balances-body .dues-more-btn"), { timeout: 8000 }).then(() => true, () => false);
+    if (!ready) {
+      failures.push("dues: settle card or balances never rendered");
+    } else {
+      await p.evaluate(() => { window.showView && window.showView("dues");
+        document.querySelectorAll("#dues-admin-card .hidden, #dues-admin-body .hidden").forEach(e => {
+          if (/dues-(close|balances)-body/.test(e.id)) e.classList.remove("hidden"); }); });
+      const s1 = await p.evaluate(() => ({
+        games: document.querySelectorAll("#settle-game option").length,
+        hint: /no-show review/i.test(document.getElementById("dues-close-body").innerText),
+        payWho: /Priya/.test(document.getElementById("dues-pay-row").innerText),
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+      }));
+      if (s1.games !== 2) failures.push(`dues: game picker shows ${s1.games} games, expected 2`);
+      if (!s1.hint) failures.push("dues: open no-show review not mentioned on the settle card");
+      if (!s1.payWho) failures.push("dues: member card doesn't say which collector to pay");
+      if (s1.overflow > 1) failures.push(`dues: page overflows by ${s1.overflow}px at 320`);
+
+      await p.type("#settle-fee", "1200");
+      await p.evaluate(() => [...document.querySelectorAll("#dues-close-body button")].find(b => /Save ground cost/.test(b.textContent)).click());
+      await p.waitForFunction(() => document.getElementById("close-subsidy"), { timeout: 4000 }).catch(() => {});
+      const s2 = await p.evaluate(() => ({
+        perHead: document.getElementById("preview-per-head")?.textContent || "",
+        penRows: document.querySelectorAll(".dues-pen-row").length,
+        colOpts: document.querySelectorAll("#settle-collector option").length,
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+      }));
+      if (!/300/.test(s2.perHead)) failures.push(`dues: per head after saving the fee reads "${s2.perHead}"`);
+      if (s2.penRows !== 4) failures.push(`dues: ${s2.penRows} penalty rows, expected one per IN player (4)`);
+      if (s2.colOpts !== 4) failures.push(`dues: collector picker has ${s2.colOpts} options, expected — + 3 members (guests can't collect)`);
+      if (s2.overflow > 1) failures.push(`dues: settle card overflows by ${s2.overflow}px at 320`);
+
+      await p.evaluate(() => [...document.querySelectorAll("#dues-close-body button")].find(b => /Close game/.test(b.textContent)).click());
+      await p.waitForFunction(() => !document.getElementById("dues-confirm-modal")?.classList.contains("hidden"), { timeout: 3000 }).catch(() => {});
+      await p.evaluate(() => document.getElementById("dm-confirm-btn").click());
+      await new Promise(r => setTimeout(r, 500));
+      const close = posts.find(x => x.path === "/close-game");
+      if (!close || close.body.rollcall_id !== 41) failures.push(`dues: Close game didn't name the game by id (${JSON.stringify(close)})`);
+
+      await p.evaluate(() => { document.querySelectorAll("#dues-balances-body .dues-more-btn")[1].click(); });
+      await p.evaluate(() => document.querySelector("#dues-more-1 .dues-act[data-act='waive']").click());
+      await p.waitForFunction(() => !document.getElementById("dm-reason")?.classList.contains("hidden"), { timeout: 3000 }).catch(() => {});
+      await p.evaluate(() => { document.getElementById("dm-input").value = "50"; document.getElementById("dm-reason").value = "rain"; document.getElementById("dm-confirm-btn").click(); });
+      await new Promise(r => setTimeout(r, 400));
+      const w = posts.find(x => x.path === "/waive");
+      // Second action in a row: the sheet's Confirm must work again (it
+      // stayed disabled after the first success until a reload).
+      if (!w || w.body.proxy_name !== "Ravi K" || w.body.amount !== 50 || w.body.reason !== "rain")
+        failures.push(`dues: waive on a guest row (after closing a game) sent ${JSON.stringify(w)}`);
+    }
+    if (errs.length) failures.push(`dues: JS error — ${errs[0]}`);
+    await p.evaluate(() => localStorage.clear());
+    console.log("  dues: settle by id (fee → split → penalties → collector → close), row actions, 320px");
+    await p.close();
+  }
+
   // A crowd opening the page at once from one address (venue Wi-Fi, carrier
   // NAT) gets a 429 on the group load: the page waits and tries again, it
   // doesn't show "Rate limit: 60 requests / 60s" as if the link were bad.

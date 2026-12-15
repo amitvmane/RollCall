@@ -9,6 +9,7 @@ class DuesCloseGameRequest(BaseModel):
     id_token: str = Field(..., description="Signed identity token of the admin", max_length=4096)
     subsidy: int = Field(0, ge=0, description="Amount to subsidise from the group fund (group currency, smallest unit — see currency)")
     rc_number: int = Field(0, ge=0, description="Which active rollcall to close: 0 = first, 1 = second, … (for groups with multiple simultaneous rollcalls)")
+    rollcall_id: Optional[int] = Field(None, description="Settle exactly this ended game (from GET dues/unsettled). Preferred: rc_number ends an open rollcall.")
 
 
 class DuesMarkPenaltyRequest(BaseModel):
@@ -19,12 +20,16 @@ class DuesMarkPenaltyRequest(BaseModel):
 
 class DuesMarkPaidRequest(BaseModel):
     id_token: str = Field(..., max_length=4096)
+    user_id: Optional[int] = Field(None, description="The member's user id from the balances list — skips name lookup")
+    proxy_name: Optional[str] = Field(None, description="A guest's name from the balances list (when user_id is null)", max_length=100)
     member_name: str = Field(..., description="First name, @username, or proxy name", max_length=100)
     amount: Optional[int] = Field(None, gt=0, description="Amount paid (group currency, smallest unit — see currency); omit to use full outstanding balance")
 
 
 class DuesWaiveRequest(BaseModel):
     id_token: str = Field(..., max_length=4096)
+    user_id: Optional[int] = Field(None, description="The member's user id from the balances list — skips name lookup")
+    proxy_name: Optional[str] = Field(None, description="A guest's name from the balances list (when user_id is null)", max_length=100)
     member_name: str = Field(..., max_length=100)
     amount: int = Field(..., gt=0, description="Amount to waive (group currency, smallest unit — see currency)")
     reason: str = Field("", description="Reason for the waiver (shown in ledger)", max_length=500)
@@ -32,6 +37,8 @@ class DuesWaiveRequest(BaseModel):
 
 class DuesReimburseRequest(BaseModel):
     id_token: str = Field(..., max_length=4096)
+    user_id: Optional[int] = Field(None, description="The member's user id from the balances list — skips name lookup")
+    proxy_name: Optional[str] = Field(None, description="A guest's name from the balances list (when user_id is null)", max_length=100)
     member_name: str = Field(..., max_length=100)
     amount: int = Field(..., gt=0, description="Reimbursement amount (group currency, smallest unit — see currency)")
     reason: str = Field('', max_length=500)
@@ -94,6 +101,33 @@ class DuesSettingsPatchRequest(BaseModel):
     dues_self_paid_mode: Optional[str] = Field(None, description="'auto' or 'off'", max_length=16)
 
 
+class DuesAdjustRequest(BaseModel):
+    id_token: str = Field(..., max_length=4096)
+    member_name: str = Field(..., max_length=100)
+    user_id: Optional[int] = Field(None)
+    proxy_name: Optional[str] = Field(None, max_length=100)
+    amount: int = Field(..., description="Signed: positive = owes more, negative = credit (smallest unit)")
+    reason: str = Field("", max_length=500)
+
+
+class DuesGameFeeRequest(BaseModel):
+    id_token: str = Field(..., max_length=4096)
+    fee: str = Field(..., min_length=1, max_length=120, description="Ground cost as typed, e.g. 1200 or ₹1,200")
+
+
+class DuesGamePenaltyRequest(BaseModel):
+    id_token: str = Field(..., max_length=4096)
+    tier_name: str = Field(..., max_length=100)
+    user_id: Optional[int] = Field(None, description="An IN player's user id")
+    proxy_name: Optional[str] = Field(None, max_length=100, description="An IN guest's name")
+
+
+class DuesGameCollectorRequest(BaseModel):
+    id_token: str = Field(..., max_length=4096)
+    user_id: int = Field(..., description="An IN player's user id (guests can't collect)")
+    paid_ground: bool = Field(False, description="True if they fronted the ground cost")
+
+
 class DuesEnableRequest(BaseModel):
     id_token: str = Field(..., max_length=4096)
 
@@ -115,6 +149,9 @@ class DuesMyResponse(BaseModel):
     balance: int
     entries: List[DuesEntry]
     upi_vpa: Optional[str] = None
+    collector_name: Optional[str] = None   # upi_vpa is this collector's (latest game they played)
+    game_title: Optional[str] = None
+    treasury_upi: Optional[str] = None     # penalties/fund, when different
     dues_self_paid_mode: str = "auto"
     currency: Optional[dict] = None      # money.meta: how to show the amounts
 
@@ -122,6 +159,7 @@ class DuesMyResponse(BaseModel):
 class DuesMemberBalance(BaseModel):
     member_name: str
     balance: int
+    user_id: Optional[int] = None
 
     model_config = {"extra": "ignore"}
 

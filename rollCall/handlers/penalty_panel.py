@@ -350,41 +350,20 @@ async def penalty_panel_callback(call):
                         show_alert=True,
                     )
                     return
-                for idx in sorted(indices):
-                    m = session.members[idx]
-                    try:
-                        dues_svc.mark_penalty(
-                            cid, tier_name, m["member_name"],
-                            actor.id, actor_name,
-                            known_identity=m["_identity"],
-                        )
-                        applied_names.append(m["member_name"])
-                        applied_idx.add(idx)
-                    except Exception as exc:
-                        from bot_state import _USER_FACING_EXCEPTIONS, _GENERIC_ERROR_MSG
-                        if isinstance(exc, _USER_FACING_EXCEPTIONS):
-                            errors.append(f"{m['member_name']}: {exc}")
-                        else:
-                            logging.exception(
-                                "mark_penalty failed for %s (chat=%s tier=%s)",
-                                m["member_name"], cid, tier_name,
-                            )
-                            errors.append(f"{m['member_name']}: {_GENERIC_ERROR_MSG}")
-
-                # A late tier (time-based, money) is also the late-arrival
-                # record stats read (services/late_arrivals) — one mark.
-                if not is_ditch and tier.get("late_minutes_threshold") is not None:
-                    from services import late_arrivals as late_svc
-                    for i in applied_idx:
-                        ident = session.members[i]["_identity"]
-                        # A late drop-out (was OUT) never arrived — a late
-                        # tier on them is a penalty, not a late arrival.
-                        if ident is None or session.members[i].get("was_out"):
-                            continue
-                        late_svc.set_late(
-                            cid, rc, user_id=ident if isinstance(ident, int) else None,
-                            proxy_name=None if isinstance(ident, int) else ident,
-                            late=True, marked_by=actor.id)
+                order = sorted(indices)
+                res = dues_svc.charge_tier(
+                    cid, rc, tier_name, [session.members[i] for i in order],
+                    actor.id, actor_name)
+                applied_idx = {order[j] for j in res["applied"]}
+                applied_names = list(res["names"])
+                from bot_state import _USER_FACING_EXCEPTIONS, _GENERIC_ERROR_MSG
+                for member_name, exc in res["errors"]:
+                    if isinstance(exc, _USER_FACING_EXCEPTIONS):
+                        errors.append(f"{member_name}: {exc}")
+                    else:
+                        logging.error("mark_penalty failed for %s (chat=%s tier=%s)",
+                                      member_name, cid, tier_name, exc_info=exc)
+                        errors.append(f"{member_name}: {_GENERIC_ERROR_MSG}")
 
                 # Ghost tracking side-effects for ditch tier
                 if is_ditch and session.ghost_eligible:

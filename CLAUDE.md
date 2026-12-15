@@ -115,7 +115,8 @@ random GIF from `late_arrivals.LATE_GIFS` (owner's picks, checked by
 `LIVE_GIF_CHECK=1 pytest tests/test_late_gifs_live.py`; a failed GIF falls back
 to text; a fix edits the caption) — (on for every group; `/late_tags off` or the web
 toggle sets `chats.late_tags_off`; HTML; never in shh; nothing when nobody was
-late or a no-show) — nothing before Done. For 2 hours after Done the summary's
+late or a no-show) — nothing before Done. For a day after Done (no notice, the
+button just stops working) the summary's
 "✏️ Fix late marks" (`latefix_*`) corrects late marks and EDITS the tag post;
 no-show marks stay final (Done already applied the counters). The web route
 and the Telegram review only accept IN players, never a no-show. Distinct
@@ -241,6 +242,19 @@ against an independent ledger.
 ## Logging
 
 Prefer `logging.exception("context")` inside `except` blocks — it captures the traceback automatically. Do not use `traceback.format_exc()` interpolation. The bot supports `STRUCTURED_LOGS=true` to emit one-line JSON to stdout for log aggregators, and `SENTRY_DSN=...` (with `sentry-sdk` installed as an optional dep) for error reporting.
+
+## Settling a game (Telegram and web)
+
+Both surfaces settle ONE game named by its id, through the same service
+functions in `services/dues.py`: `game_preview` / `unsettled_games` (what a
+settle card shows), `set_game_fee` (an ended game with no fee — /ef only
+reaches open rollcalls), `charge_tier` (penalties; a late tier also writes
+the late-arrival record), `set_collector(rollcall_id=…)`, then
+`close_game(target_rollcall_id=…)`. The web never ends an open rollcall from
+the dues card. Where a member pays is `pay_to` (collector of the latest game
+they played, else the group handle). `/dues` is the hub; most dues commands
+are typed-only. After a settle the "Who still owes" payment panel is posted
+(admins and past collectors can use it).
 
 ## Dues & Treasury ledger rule
 

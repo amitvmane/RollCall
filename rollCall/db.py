@@ -7120,6 +7120,28 @@ def get_latest_game_closure(chat_id: int) -> Optional[Dict]:
         return None
 
 
+def get_latest_closure_with_share(chat_id: int, user_id: int) -> Optional[Dict]:
+    """The newest settled game this member was charged a share in (where to
+    pay their game fee — services.dues.pay_to), or None."""
+    try:
+        with _cursor() as cursor:
+            ph = "%s" if db_type == "postgresql" else "?"
+            cursor.execute(
+                f"""SELECT gc.* FROM game_closures gc
+                    WHERE gc.chat_id = {ph}
+                      AND EXISTS (SELECT 1 FROM dues_entries d
+                                  WHERE d.rollcall_id = gc.rollcall_id
+                                    AND d.user_id = {ph} AND d.entry_type = 'share')
+                    ORDER BY gc.id DESC LIMIT 1""",
+                (chat_id, user_id),
+            )
+            row = cursor.fetchone()
+            return dict(row) if row else None
+    except Exception:
+        logging.exception("get_latest_closure_with_share failed")
+        return None
+
+
 def has_ever_been_collector(chat_id: int, user_id: int) -> bool:
     """True if user_id was the collector on ANY past game closure for this chat.
 

@@ -91,8 +91,8 @@ def _list_view(session: "_PaymentSession") -> Tuple[str, InlineKeyboardMarkup]:
     for idx, row in enumerate(session.balances):
         kb.add(InlineKeyboardButton(_fmt_balance_label(session.chat_id, row), callback_data=f"pay_pick:{idx}:{_row_key(row)}"))
     if not session.balances:
-        return "✅ No outstanding balances.", kb
-    return "💰 *Outstanding balances* — tap a name to mark paid:", kb
+        return "✅ No outstanding balances — everyone has paid.", kb
+    return "💰 *Who still owes* — tap a name to mark paid:", kb
 
 
 def _player_action_view(session: "_PaymentSession", idx: int) -> Tuple[str, InlineKeyboardMarkup]:
@@ -125,8 +125,7 @@ def _history_view(session: "_PaymentSession", idx: int) -> Tuple[str, InlineKeyb
     for e in entries:
         sign = "+" if e["amount"] > 0 else ""
         ts = str(e.get("created_at", ""))[:10]
-        memo = _esc_md(e.get("memo") or "")
-        lines.append(f"  {sign}{_money.fmt(session.chat_id, e['amount'])} {_esc_md(e['entry_type'])} {memo} [{ts}]")
+        lines.append(f"  {sign}{_money.fmt(session.chat_id, e['amount'])} {_esc_md(dues_svc.entry_text(e))} [{ts}]")
     kb = InlineKeyboardMarkup(row_width=1)
     kb.add(InlineKeyboardButton("⬅ Back", callback_data=f"pay_back:{idx}:{_row_key(row)}"))
     return "\n".join(lines), kb
@@ -134,30 +133,39 @@ def _history_view(session: "_PaymentSession", idx: int) -> Tuple[str, InlineKeyb
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
-async def send_payment_panel(chat_id: int) -> None:
-    """Send the payment-marking panel — bare /mark_paid entry point."""
-    balances = dues_svc.all_dues(chat_id, nonzero_only=True)["balances"][:_MAX_LISTED]
+async def send_payment_panel(chat_id: int, intro: str = "") -> None:
+    """Send the payment-marking panel — bare /mark_paid, the /dues hub, and
+    right after a game is settled ("who still owes"). Updates in place as
+    people are marked paid."""
+    balances = dues_svc.all_dues(chat_id, nonzero_only=True)["balances"]
+    balances = [b for b in balances if b["balance"] > 0][:_MAX_LISTED]
     session = _PaymentSession(chat_id=chat_id, balances=balances)
     text, kb = _list_view(session)
+    if intro and session.balances:
+        text = intro + "\n" + text
     sent = await bot.send_message(chat_id, text, parse_mode="Markdown", reply_markup=kb)
     _sessions[(chat_id, sent.message_id)] = session
     while len(_sessions) > _MAX_SESSIONS:
         _sessions.pop(next(iter(_sessions)))
 
 
-async def _payment_admin_ok(call) -> bool:
-    """Financial write — same admin gate as the penalty panel / settle_dues cards."""
+async def _payment_role(call):
+    """'admin', 'collector' (anyone who has collected for this group — the
+    same people /mark_paid <name> already trusts), or None after refusing."""
     cid = call.message.chat.id
     if await is_chat_admin(cid, call.from_user.id):
-        return True
+        return "admin"
+    if db.has_ever_been_collector(cid, call.from_user.id):
+        return "collector"
     await bot.answer_callback_query(
-        call.id, "⛔ Only admins can mark payments", show_alert=True
+        call.id, "⛔ Only admins or the collector can mark payments", show_alert=True
     )
-    return False
+    return None
 
 
 async def _refresh_list(cid: int, mid: int, session: "_PaymentSession") -> None:
-    session.balances = dues_svc.all_dues(cid, nonzero_only=True)["balances"][:_MAX_LISTED]
+    session.balances = [b for b in dues_svc.all_dues(cid, nonzero_only=True)["balances"]
+                        if b["balance"] > 0][:_MAX_LISTED]
     text, kb = _list_view(session)
     await safe_edit_text(cid, mid, text, parse_mode="Markdown")
     await safe_edit_markup(cid, mid, kb)
@@ -172,7 +180,8 @@ async def payment_panel_callback(call):
         mid  = call.message.message_id
         data = call.data
 
-        if not await _payment_admin_ok(call):
+        role = await _payment_role(call)
+        if role is None:
             return
 
         session = _sessions.get((cid, mid))
@@ -219,7 +228,7 @@ async def payment_panel_callback(call):
                 known = row["user_id"] if row["user_id"] is not None else row["member_name"]
                 result = dues_svc.mark_paid(
                     cid, row["member_name"], actor.id, actor_name,
-                    amount=None, is_admin=True, known_identity=known,
+                    amount=None, is_admin=role == "admin", known_identity=known,
                 )
             await send_md_fallback(cid, result["announcement"])
             await _refresh_list(cid, mid, session)
@@ -230,7 +239,7 @@ async def payment_panel_callback(call):
             _prune_pending(_pending_payment_input)
             _pending_payment_input[(cid, call.from_user.id)] = {
                 "member_name": row["member_name"], "user_id": row["user_id"], "mid": mid,
-                "_ts": datetime.now().timestamp(),
+                "is_admin": role == "admin", "_ts": datetime.now().timestamp(),
             }
             await bot.answer_callback_query(call.id)
             await safe_edit_text(
@@ -288,7 +297,7 @@ async def payment_partial_reply(message):
         async with manager.get_chat_write_lock(cid):
             result = dues_svc.mark_paid(
                 cid, pending["member_name"], uid, actor_name,
-                amount=amount, is_admin=True, known_identity=known,
+                amount=amount, is_admin=bool(pending.get("is_admin")), known_identity=known,
             )
         await send_md_fallback(cid, result["announcement"])
 

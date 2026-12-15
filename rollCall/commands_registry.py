@@ -802,6 +802,7 @@ COMMANDS = [
     },
     {
         "name": "fund_history", "aliases": ["fh"], "scope": "user", "category": "Dues & Fund",
+        "menu": False,  # typed-only; reachable from the /dues hub
         "args": "[page]", "sample": "/fh 2",
         "summary": "Paginated fund transaction history",
         "details": "Lists fund in/out entries newest first. Pass a page number for older entries.",
@@ -856,6 +857,7 @@ COMMANDS = [
     },
     {
         "name": "mark_ditch", "aliases": ["mdt"], "scope": "admin", "category": "Dues & Fund",
+        "menu": False,  # typed-only; reachable from the /dues hub
         "args": "player_name", "sample": "/mark_ditch Bob",
         "summary": "Assess the no-show (ditch) penalty",
         "details": (
@@ -866,6 +868,7 @@ COMMANDS = [
     },
     {
         "name": "mark_penalty", "aliases": [], "scope": "admin", "category": "Dues & Fund",
+        "menu": False,  # typed-only; reachable from the /dues hub
         "args": "tier_name player_name", "sample": "/mark_penalty late_short Alice",
         "summary": "Manual fallback — charge any named tier to a player",
         "details": (
@@ -904,6 +907,7 @@ COMMANDS = [
     },
     {
         "name": "import_dues", "aliases": [], "scope": "admin", "category": "Dues & Fund",
+        "menu": False,  # typed-only; reachable from the /dues hub
         "args": "[preview] + one 'name amount [reason]' per line",
         "sample": "/import_dues preview",
         "summary": "Bulk-add existing balances, one member per line",
@@ -923,6 +927,7 @@ COMMANDS = [
     },
     {
         "name": "set_collector", "aliases": [], "scope": "admin", "category": "Dues & Fund",
+        "menu": False,  # typed-only; reachable from the /dues hub
         "args": "name [paid] [upi@bank] [::N]", "sample": "/set_collector Ravi paid ravi@upi",
         "summary": "Designate a member as the game's cash collector",
         "details": (
@@ -942,6 +947,7 @@ COMMANDS = [
     },
     {
         "name": "pick_collector", "aliases": [], "scope": "admin", "category": "Dues & Fund",
+        "menu": False,  # typed-only; reachable from the /dues hub
         "args": "[::N]", "sample": "/pick_collector",
         "summary": "Pick the collector from a button panel",
         "details": (
@@ -956,6 +962,7 @@ COMMANDS = [
     },
     {
         "name": "rotate_collector", "aliases": [], "scope": "admin", "category": "Dues & Fund",
+        "menu": False,  # typed-only; reachable from the /dues hub
         "args": "[on | off]", "sample": "/rotate_collector on",
         "summary": "Round-robin collector auto-assignment",
         "details": (
@@ -968,12 +975,14 @@ COMMANDS = [
     },
     {
         "name": "reimburse", "aliases": [], "scope": "admin", "category": "Dues & Fund",
+        "menu": False,  # typed-only; reachable from the /dues hub
         "args": "name amount [reason]", "sample": "/reimburse Ravi 600 fronted ground",
         "summary": "Issue a reimbursement credit to a member",
         "details": "Writes a negative dues entry (credit) for the given amount.",
     },
     {
         "name": "add_adhoc", "aliases": [], "scope": "admin", "category": "Dues & Fund",
+        "menu": False,  # typed-only; reachable from the /dues hub
         "args": "name", "sample": "/add_adhoc NewPlayer",
         "summary": "Charge a late-joining player the last game's per-head fee",
         "details": (
@@ -998,8 +1007,14 @@ COMMANDS = [
     {
         "name": "dues", "aliases": [], "scope": "admin", "category": "Dues & Fund",
         "args": "", "sample": "/dues",
-        "summary": "Full group dues ledger (admin view)",
-        "details": "Shows every member's current balance. Use /my_dues for your own balance.",
+        "summary": "Dues hub — who owes, settle a game, fund, penalties, setup",
+        "details": (
+            "Shows how many people owe and how much, the fund balance and games still to settle, "
+            "with a button for each job: 💰 Settle a game · 📒 Who owes (mark people paid) · "
+            "📋 Full ledger · 🏦 Fund · ⚠️ Penalties · ⚙️ Setup. "
+            "Less common dues commands are typed-only (still in /help admin). "
+            "Use /my_dues for your own balance."
+        ),
     },
     {
         "name": "log_expense", "aliases": ["le"], "scope": "admin", "category": "Dues & Fund",
@@ -1009,6 +1024,7 @@ COMMANDS = [
     },
     {
         "name": "fund_topup", "aliases": [], "scope": "admin", "category": "Dues & Fund",
+        "menu": False,  # typed-only; reachable from the /dues hub
         "args": "amount [description]", "sample": "/fund_topup 500 donations",
         "summary": "Manually add money to the group fund",
         "details": "Credits the group fund. Use for special contributions or corrections.",
@@ -1021,6 +1037,7 @@ COMMANDS = [
     },
     {
         "name": "set_upi", "aliases": [], "scope": "admin", "category": "Dues & Fund",
+        "menu": False,  # typed-only; reachable from the /dues hub
         "args": "vpa@bank", "sample": "/set_upi amit@upi",
         "summary": "Set the fallback group UPI for game fee payments",
         "details": (
@@ -1033,6 +1050,7 @@ COMMANDS = [
     },
     {
         "name": "set_treasury_upi", "aliases": [], "scope": "admin", "category": "Dues & Fund",
+        "menu": False,  # typed-only; reachable from the /dues hub
         "args": "vpa@bank", "sample": "/set_treasury_upi treasurer@upi",
         "summary": "Set the treasury UPI for penalties and fund payments",
         "details": (
@@ -1046,12 +1064,14 @@ COMMANDS = [
     },
     {
         "name": "penalties", "aliases": [], "scope": "admin", "category": "Dues & Fund",
+        "menu": False,  # typed-only; reachable from the /dues hub
         "args": "", "sample": "/penalties",
         "summary": "List all defined penalty tiers",
         "details": "Shows all named penalty tiers and their amounts. Use /add_penalty to create or update one.",
     },
     {
         "name": "add_penalty", "aliases": [], "scope": "admin", "category": "Dues & Fund",
+        "menu": False,  # typed-only; reachable from the /dues hub
         "args": "name amount [mins:N] [ditch] [description]",
         "sample": "/add_penalty very_late 100 mins:20 significantly late",
         "summary": "Add or update a penalty tier with optional auto-trigger thresholds",
@@ -1070,12 +1090,14 @@ COMMANDS = [
     },
     {
         "name": "remove_penalty", "aliases": [], "scope": "admin", "category": "Dues & Fund",
+        "menu": False,  # typed-only; reachable from the /dues hub
         "args": "name", "sample": "/remove_penalty early_leave",
         "summary": "Remove a penalty tier",
         "details": "Deletes the named tier. Existing ledger entries using this tier are unaffected.",
     },
     {
         "name": "set_round_step", "aliases": [], "scope": "admin", "category": "Dues & Fund",
+        "menu": False,  # typed-only; reachable from the /dues hub
         "args": "step", "sample": "/set_round_step 5",
         "summary": "Set the per-head fee rounding step",
         "details": (
@@ -1116,6 +1138,7 @@ COMMANDS = [
     },
     {
         "name": "new_season", "aliases": ["dues_reset"], "scope": "admin", "category": "Dues & Fund",
+        "menu": False,  # typed-only; reachable from the /dues hub
         "args": "", "sample": "/new_season",
         "summary": "Close the season — reset all balances to ₹0",
         "details": (
@@ -1130,6 +1153,7 @@ COMMANDS = [
     },
     {
         "name": "dues_setup", "aliases": [], "scope": "admin", "category": "Dues & Fund",
+        "menu": False,  # typed-only; reachable from the /dues hub
         "args": "", "sample": "/dues_setup",
         "summary": "Show the dues setup status card",
         "details": (
@@ -1141,6 +1165,7 @@ COMMANDS = [
     },
     {
         "name": "dues_nudges", "aliases": [], "scope": "admin", "category": "Dues & Fund",
+        "menu": False,  # typed-only; reachable from the /dues hub
         "args": "[on | off]", "sample": "/dues_nudges on",
         "summary": "Weekly automatic dues reminders",
         "details": (
@@ -1153,6 +1178,7 @@ COMMANDS = [
     },
     {
         "name": "disable_dues", "aliases": [], "scope": "admin", "category": "Dues & Fund",
+        "menu": False,  # typed-only; reachable from the /dues hub
         "args": "", "sample": "/disable_dues",
         "summary": "Disable Dues & Treasury for this group",
         "details": (
@@ -1163,6 +1189,7 @@ COMMANDS = [
     },
     {
         "name": "dues_snapshot", "aliases": ["ds"], "scope": "admin", "category": "Dues & Fund",
+        "menu": False,  # typed-only; reachable from the /dues hub
         "args": "", "sample": "/dues_snapshot",
         "summary": "Post current dues state to the group",
         "details": (
@@ -1177,6 +1204,7 @@ COMMANDS = [
     },
     {
         "name": "dues_export", "aliases": ["de"], "scope": "admin", "category": "Dues & Fund",
+        "menu": False,  # typed-only; reachable from the /dues hub
         "args": "", "sample": "/dues_export",
         "summary": "Export dues ledger as a CSV file",
         "details": (
@@ -1189,6 +1217,7 @@ COMMANDS = [
     },
     {
         "name": "dues_report", "aliases": ["dr"], "scope": "admin", "category": "Dues & Fund",
+        "menu": False,  # typed-only; reachable from the /dues hub
         "args": "[weekly|off]", "sample": "/dues_report weekly",
         "summary": "Enable/disable the weekly auto-posted dues snapshot",
         "details": (

@@ -225,6 +225,15 @@ async def _finish_settle_dues(cid: int, result: dict, rc_idx_fallback: int = 0) 
             settle_nudge=False,
         )
 
+    # Who still owes — the collector/admin marks people paid from it, and it
+    # updates in place (handlers.payment_panel).
+    try:
+        if not manager.get_shh_mode(cid):
+            from handlers.payment_panel import send_payment_panel
+            await send_payment_panel(cid)
+    except Exception:
+        logging.exception("who-still-owes panel after settle failed for chat %s", cid)
+
     await _send_remaining_unsettled_nudge(cid)
 
 
@@ -372,13 +381,36 @@ async def show_settle_confirm(cid: int, rollcall_id: int, title: str, mid: int |
     if ground_cost > 0 and in_count > 0:
         per_head, _ = dues_svc.compute_shares(ground_cost, 0, in_count, step)
     fund_balance = dues_svc.fund_summary(cid)["fund_balance"]
+    from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 
+    if ground_cost <= 0:
+        # Ended without a fee: /ef can't reach an ended game, so ask here.
+        text = (f"💰 *{_esc_md(title)}* has no ground cost yet.\n"
+                f"Tap below and reply with what the ground cost ({_money.symbol(cid).strip()}).")
+        markup = InlineKeyboardMarkup(row_width=2)
+        markup.row(
+            InlineKeyboardButton("✏️ Enter ground cost", callback_data=f"settle_fee:{rollcall_id}"),
+            InlineKeyboardButton("❌ Cancel", callback_data=f"settle_cancel:{rollcall_id}"),
+        )
+        if mid is not None:
+            await safe_edit_text(cid, mid, text, parse_mode="Markdown")
+            await safe_edit_markup(cid, mid, markup)
+        else:
+            await bot.send_message(cid, text, parse_mode="Markdown", reply_markup=markup)
+        return
+
+    collector = row.get("collector_name")
+    collector_line = ""
+    if collector:
+        collector_line = f"\n📦 Collector: {_esc_md(collector)}" + (
+            " (paid the ground)" if row.get("collector_paid_ground") else "")
+    elif _db.get_or_create_chat(cid).get("collector_rotation"):
+        collector_line = "\n📦 Collector: next in rotation"
     text = (
         f"💰 *{_esc_md(title)}* — ready to close\n"
         f"{_money.fmt(cid, ground_cost)} ÷ {in_count} player{'s' if in_count != 1 else ''} → {_money.fmt(cid, per_head)}/head (no subsidy)\n"
-        f"Fund balance: {_money.fmt(cid, fund_balance)}"
+        f"Fund balance: {_money.fmt(cid, fund_balance)}{collector_line}"
     )
-    from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
     markup = InlineKeyboardMarkup(row_width=3)
     markup.row(
         InlineKeyboardButton("No subsidy", callback_data=f"settle_confirm:{rollcall_id}:0"),
@@ -388,6 +420,10 @@ async def show_settle_confirm(cid: int, rollcall_id: int, title: str, mid: int |
     )
     markup.row(
         InlineKeyboardButton("✏️ Custom amount", callback_data=f"settle_custom:{rollcall_id}"),
+        InlineKeyboardButton("📦 Collector", callback_data=f"setcol_l:{rollcall_id}"),
+    )
+    markup.row(
+        InlineKeyboardButton("✏️ Ground cost", callback_data=f"settle_fee:{rollcall_id}"),
         InlineKeyboardButton("❌ Cancel", callback_data=f"settle_cancel:{rollcall_id}"),
     )
     if mid is not None:
@@ -453,6 +489,119 @@ async def settle_custom_callback(call):
         await reply_error(call.message, exc)
 
 
+@bot.callback_query_handler(func=lambda call: call.data and call.data.startswith("settle_fee:"))
+async def settle_fee_callback(call):
+    """Ask for the ground cost of an ended game (missing or to correct)."""
+    try:
+        cid = call.message.chat.id
+        if not await _settle_admin_ok(call):
+            return
+        rollcall_id = int(call.data.split(":", 1)[1])
+        row = await _own_game_or_refuse(call, cid, rollcall_id)
+        if row is None:
+            return
+        title = row.get("title") or "<Empty>"
+        _prune_pending(_pending_subsidy_input)
+        _pending_subsidy_input[(cid, call.from_user.id)] = {
+            "rollcall_id": rollcall_id, "title": title, "kind": "fee",
+            "_ts": datetime.now().timestamp(),
+        }
+        await bot.answer_callback_query(call.id)
+        await safe_edit_text(
+            cid, call.message.message_id,
+            f"✏️ Reply with the ground cost ({_money.symbol(cid).strip()}) for *{_esc_md(title)}*.",
+            parse_mode="Markdown",
+        )
+        from telebot.types import InlineKeyboardMarkup
+        await safe_edit_markup(cid, call.message.message_id, InlineKeyboardMarkup())
+    except Exception as exc:
+        logging.exception("settle_fee_callback error")
+        await reply_error(call.message, exc)
+
+
+def _collector_keyboard(cid: int, rollcall_id: int):
+    """The game's IN members who can collect (Telegram users), by id."""
+    from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
+    row = _db.get_rollcall(rollcall_id) or {}
+    current = row.get("collector_uid")
+    kb = InlineKeyboardMarkup(row_width=2)
+    buttons = []
+    for u in _db.get_rollcall_in_users(rollcall_id):
+        uid = u.get("user_id")
+        if uid is None or u.get("proxy_name") is not None or not (isinstance(uid, int) and uid > 0):
+            continue
+        name = (u.get("first_name") or str(uid))[:28]
+        buttons.append(InlineKeyboardButton(("📦 " if uid == current else "") + name,
+                                            callback_data=f"setcol:{rollcall_id}:{uid}"))
+    kb.add(*buttons[:40])
+    if current:
+        paid = bool(row.get("collector_paid_ground"))
+        kb.row(InlineKeyboardButton(("✅" if paid else "◻") + " Collector paid the ground",
+                                    callback_data=f"setcol_paid:{rollcall_id}"))
+    kb.row(InlineKeyboardButton("⬅ Back", callback_data=f"setcol_b:{rollcall_id}"))
+    return kb
+
+
+@bot.callback_query_handler(func=lambda call: call.data and call.data.startswith("setcol"))
+async def settle_collector_callback(call):
+    """The settle card's collector picker: setcol_l (open), setcol:<rc>:<uid>
+    (pick), setcol_paid (toggle 'paid the ground'), setcol_b (back)."""
+    try:
+        cid = call.message.chat.id
+        mid = call.message.message_id
+        if not await _settle_admin_ok(call):
+            return
+        kind, _, rest = call.data.partition(":")
+        rollcall_id = int(rest.split(":")[0])
+        row = await _own_game_or_refuse(call, cid, rollcall_id)
+        if row is None:
+            return
+        title = row.get("title") or "<Empty>"
+        if _db.get_game_closure(rollcall_id) is not None:
+            await bot.answer_callback_query(call.id, "Already settled — use /set_collector to change it.",
+                                            show_alert=True)
+            return
+        if kind == "setcol_b":
+            await bot.answer_callback_query(call.id)
+            await show_settle_confirm(cid, rollcall_id, title, mid=mid)
+            return
+        if kind == "setcol_l":
+            await bot.answer_callback_query(call.id)
+            await safe_edit_text(cid, mid, f"📦 Who collects for *{_esc_md(title)}*?",
+                                 parse_mode="Markdown")
+            await safe_edit_markup(cid, mid, _collector_keyboard(cid, rollcall_id))
+            return
+        actor = call.from_user.first_name or call.from_user.username or "Admin"
+        if kind == "setcol_paid":
+            if not row.get("collector_uid"):
+                await bot.answer_callback_query(call.id)
+                return
+            async with manager.get_chat_write_lock(cid):
+                result = dues_svc.set_collector(
+                    cid, row.get("collector_name") or "", not row.get("collector_paid_ground"),
+                    call.from_user.id, actor, rollcall_id=rollcall_id,
+                    known_identity=row["collector_uid"])
+        elif kind == "setcol":
+            uid = int(rest.split(":")[1])
+            if not any(u.get("user_id") == uid and u.get("proxy_name") is None
+                       for u in _db.get_rollcall_in_users(rollcall_id)):
+                await bot.answer_callback_query(call.id, "They weren't IN for this game.", show_alert=True)
+                return
+            async with manager.get_chat_write_lock(cid):
+                result = dues_svc.set_collector(
+                    cid, "", None, call.from_user.id, actor,
+                    rollcall_id=rollcall_id, known_identity=uid)
+        else:
+            await bot.answer_callback_query(call.id)
+            return
+        await bot.answer_callback_query(call.id, f"📦 {result['collector_name']}")
+        await send_md_fallback(cid, result["announcement"])
+        await safe_edit_markup(cid, mid, _collector_keyboard(cid, rollcall_id))
+    except Exception as exc:
+        logging.exception("settle_collector_callback error")
+        await reply_error(call.message, exc)
+
+
 @bot.callback_query_handler(func=lambda call: call.data and call.data.startswith("settle_cancel:"))
 async def settle_cancel_callback(call):
     try:
@@ -486,6 +635,13 @@ async def settle_subsidy_reply(message):
         uid = message.from_user.id
         pending = _pending_subsidy_input.pop((cid, uid), None)
         if not pending:
+            return
+        if pending.get("kind") == "fee":
+            async with manager.get_chat_write_lock(cid):
+                dues_svc.set_game_fee(
+                    cid, pending["rollcall_id"], message.text.strip(), uid,
+                    message.from_user.first_name or message.from_user.username or "Admin")
+            await show_settle_confirm(cid, pending["rollcall_id"], pending["title"])
             return
         subsidy = _money.parse(cid, message.text.strip(), what="Subsidy")
 
@@ -1070,10 +1226,10 @@ async def mark_paid(message):
             # balance. /mark_paid <name> [amount] below is unchanged — still
             # works for admins AND the designated collector, from a script or
             # muscle memory.
-            if await admin_rights(message, manager) is False:
+            if (await admin_rights(message, manager) is False
+                    and not _db.has_ever_been_collector(cid, message.from_user.id)):
                 raise insufficientPermissions(
-                    "Admin only: /mark_paid with no arguments. "
-                    "The designated collector can still use /mark_paid <name> [amount]."
+                    "Only admins or a collector can mark payments."
                 )
             from handlers.payment_panel import send_payment_panel
             await send_payment_panel(cid)
@@ -1271,26 +1427,28 @@ async def my_dues(message):
             await bot.send_message(cid, "✅ You have no outstanding dues.")
             return
 
-        lines = [f"💰 *Your dues:* {_money.fmt(cid, balance)}" if balance > 0
-                 else f"💳 *Your balance:* {_money.fmt(cid, abs(balance))} credit"]
+        if balance > 0:
+            lines = [f"💰 *Your dues:* {_money.fmt(cid, balance)}"]
+        elif balance < 0:
+            lines = [f"💳 *Your balance:* {_money.fmt(cid, -balance)} credit"]
+        else:
+            lines = ["✅ *All settled* — you owe nothing."]
         if entries:
             lines.append("\n*Recent entries:*")
             for e in entries[:5]:
                 sign = "+" if e["amount"] > 0 else ""
-                memo = _esc_md(e.get("memo") or "")
-                lines.append(f"  {sign}{_money.fmt(cid, e['amount'])} {_esc_md(e['entry_type'])} {memo}")
+                lines.append(f"  {sign}{_money.fmt(cid, e['amount'])} {_esc_md(dues_svc.entry_text(e))}")
 
-        settings = dues_svc.get_dues_settings(cid)
         if balance > 0:
-            game_upi = settings.get("upi_vpa")
-            treasury_upi = settings.get("treasury_upi")
-            if treasury_upi and game_upi and treasury_upi != game_upi:
-                lines.append(f"\n💳 Game fees → `{game_upi}`")
-                lines.append(f"🏦 Penalties → `{treasury_upi}`")
-            elif game_upi:
-                lines.append(f"\n💳 Pay: `{game_upi}`")
-            elif treasury_upi:
-                lines.append(f"\n💳 Pay: `{treasury_upi}`")
+            dest = dues_svc.pay_to(cid, uid)
+            if dest["game"]:
+                who = (f" ({_esc_md(dest['collector_name'])}, for {_esc_md(dest['game_title'] or 'the last game')})"
+                       if dest["collector_name"] else "")
+                label = "Game fees" if dest["treasury"] else "Pay"
+                lines.append(f"\n💳 {label} → `{dest['game']}`{who}")
+            if dest["treasury"]:
+                lines.append(f"🏦 Penalties → `{dest['treasury']}`" if dest["game"]
+                             else f"\n💳 Pay → `{dest['treasury']}`")
 
         await send_md_fallback(cid, "\n".join(lines))
     except Exception as e:
@@ -1301,27 +1459,95 @@ async def my_dues(message):
 
 @bot.message_handler(func=lambda m: _cmd(m.text) == "/dues")
 async def dues(message):
+    """/dues — the dues hub: where the group stands, and one button per job
+    (the rarely used commands are typed-only, so the menu stays short)."""
     try:
         if await admin_rights(message, manager) is False:
             raise insufficientPermissions("Admin only: /dues — use /my_dues for your own balance.")
         cid = message.chat.id
         _require_dues_enabled(cid)
-        result = dues_svc.all_dues(cid, nonzero_only=False)
-        balances = result["balances"]
-        if not balances:
-            await bot.send_message(cid, "✅ No dues recorded yet.")
-            return
-
-        lines = ["📋 *Dues ledger:*"]
-        for b in balances:
-            name = _esc_md(b["member_name"])
-            bal = b["balance"]
-            icon = "🔴" if bal > 0 else ("🟢" if bal < 0 else "⚪")
-            lines.append(f"{icon} {name}: {_money.fmt(cid, bal)}")
-
-        await send_md_fallback(cid, "\n".join(lines))
+        text, markup = _dues_hub(cid)
+        await bot.send_message(cid, text, parse_mode="Markdown", reply_markup=markup)
     except Exception as e:
         await reply_error(message, e)
+
+
+def _dues_hub(cid: int):
+    from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
+    owed = [b for b in dues_svc.all_dues(cid, nonzero_only=True)["balances"] if b["balance"] > 0]
+    total = sum(b["balance"] for b in owed)
+    unsettled = len(dues_svc.list_unsettled_games(cid)["games"])
+    fund_bal = dues_svc.fund_summary(cid)["fund_balance"]
+    lines = ["💰 *Dues*"]
+    lines.append(f"🔴 {len(owed)} owe {_money.fmt(cid, total)}" if owed else "✅ Nobody owes anything")
+    lines.append(f"🏦 Fund: {_money.fmt(cid, fund_bal)}")
+    if unsettled:
+        lines.append(f"⏳ {unsettled} game{'s' if unsettled != 1 else ''} to settle")
+    kb = InlineKeyboardMarkup(row_width=2)
+    kb.add(
+        InlineKeyboardButton(f"💰 Settle a game{f' ({unsettled})' if unsettled else ''}",
+                             callback_data="dueshub:settle"),
+        InlineKeyboardButton("📒 Who owes", callback_data="dueshub:owe"),
+        InlineKeyboardButton("📋 Full ledger", callback_data="dueshub:ledger"),
+        InlineKeyboardButton("🏦 Fund", callback_data="dueshub:fund"),
+        InlineKeyboardButton("⚠️ Penalties", callback_data="dueshub:pen"),
+        InlineKeyboardButton("⚙️ Setup", callback_data="dueshub:setup"),
+    )
+    return "\n".join(lines), kb
+
+
+def _ledger_text(cid: int) -> str:
+    balances = dues_svc.all_dues(cid, nonzero_only=False)["balances"]
+    if not balances:
+        return "✅ No dues recorded yet."
+    lines = ["📋 *Dues ledger:*"]
+    for b in balances:
+        bal = b["balance"]
+        icon = "🔴" if bal > 0 else ("🟢" if bal < 0 else "⚪")
+        lines.append(f"{icon} {_esc_md(b['member_name'])}: {_money.fmt(cid, bal)}")
+    return "\n".join(lines)
+
+
+@bot.callback_query_handler(func=lambda call: call.data and call.data.startswith("dueshub:"))
+async def dues_hub_callback(call):
+    try:
+        cid = call.message.chat.id
+        if not await is_chat_admin(cid, call.from_user.id):
+            await bot.answer_callback_query(call.id, "⛔ Admins only", show_alert=True)
+            return
+        if not _db.get_or_create_chat(cid).get("dues_enabled"):
+            await bot.answer_callback_query(call.id, "Dues is off for this group.", show_alert=True)
+            return
+        key = call.data.split(":", 1)[1]
+        await bot.answer_callback_query(call.id)
+        if key == "settle":
+            games = dues_svc.list_unsettled_games(cid)["games"]
+            if not games:
+                await bot.send_message(cid, "✅ Nothing to settle — every ended game is settled.")
+            elif len(games) == 1:
+                await _begin_settlement(cid, games[0]["id"], games[0].get("title") or "<Empty>")
+            else:
+                await _send_unsettled_picker(cid, games, f"💰 {len(games)} games waiting to be settled — pick one:")
+        elif key == "owe":
+            from handlers.payment_panel import send_payment_panel
+            await send_payment_panel(cid)
+        elif key == "ledger":
+            await send_md_fallback(cid, _ledger_text(cid))
+        elif key == "fund":
+            bal = dues_svc.fund_summary(cid)["fund_balance"]
+            await bot.send_message(
+                cid, f"🏦 *Group fund balance:* {_money.fmt(cid, bal)}\n"
+                     "`/fund_history` · `/log_expense <amount> <what>` · `/fund_topup <amount>`",
+                parse_mode="Markdown")
+        elif key == "pen":
+            await send_md_fallback(cid, dues_svc.list_penalty_tiers(cid)["announcement"]
+                                   + "\n\n`/add_penalty` · `/remove_penalty` · `/mark_late` · `/mark_ditch`")
+        elif key == "setup":
+            text, markup = _dues_setup_card(cid)
+            await bot.send_message(cid, text, parse_mode="Markdown", reply_markup=markup)
+    except Exception as exc:
+        logging.exception("dues_hub_callback error")
+        await reply_error(call.message, exc)
 
 
 # ── /fund ─────────────────────────────────────────────────────────────────────
@@ -2179,6 +2405,7 @@ async def _send_dues_dms(cid: int, result: dict) -> None:
     targets = result.get("dm_targets", [])
     sent    = 0
     failed  = []
+    self_paid_on = (dues_svc.get_dues_settings(cid).get("dues_self_paid_mode") or "auto") != "off"
 
     for t in targets:
         uid      = t["user_id"]
@@ -2196,9 +2423,15 @@ async def _send_dues_dms(cid: int, result: dict) -> None:
 
         if upi:
             body += f"\n💳 Pay {_money.fmt(cid, balance)} to: `{upi}`"
+        markup = None
+        if not is_proxy and self_paid_on:
+            from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
+            markup = InlineKeyboardMarkup()
+            markup.add(InlineKeyboardButton(f"✅ I've paid {_money.fmt(cid, balance)}",
+                                            callback_data=f"selfpay:{cid}:{balance}"))
 
         try:
-            await send_md_fallback(uid, body)
+            await send_md_fallback(uid, body, **({"reply_markup": markup} if markup else {}))
             sent += 1
         except Exception:
             failed.append(name)
@@ -2222,6 +2455,41 @@ async def _send_dues_dms(cid: int, result: dict) -> None:
             await bot.send_message(cid, summary)
         except Exception:
             logging.exception("_send_dues_dms summary failed")
+
+
+@bot.callback_query_handler(func=lambda call: call.data and call.data.startswith("selfpay:"))
+async def self_pay_callback(call):
+    """"✅ I've paid" under a dues reminder DM — the member reports their own
+    payment, as on the web (self-paid mode 'auto'). Only ever touches the
+    tapper's own balance, capped at what they owe; announced in the group."""
+    try:
+        _, gid_s, amount_s = call.data.split(":")
+        gid, amount = int(gid_s), int(amount_s)
+        uid = call.from_user.id
+        chat = _db.get_or_create_chat(gid)
+        if not chat.get("dues_enabled"):
+            await bot.answer_callback_query(call.id, "Dues is off for that group now.", show_alert=True)
+            return
+        if (dues_svc.get_dues_settings(gid).get("dues_self_paid_mode") or "auto") == "off":
+            await bot.answer_callback_query(
+                call.id, "That group records payments by an admin — ask them to mark you paid.",
+                show_alert=True)
+            return
+        name = call.from_user.first_name or call.from_user.username or "Member"
+        async with manager.get_chat_write_lock(gid):
+            result = dues_svc.self_paid(gid, uid, name, amount=amount, source="Telegram")
+        await bot.answer_callback_query(call.id, "✅ Recorded")
+        from telebot.types import InlineKeyboardMarkup
+        await safe_edit_markup(call.message.chat.id, call.message.message_id, InlineKeyboardMarkup())
+        try:
+            await bot.send_message(call.message.chat.id,
+                                   f"✅ Recorded {_money.fmt(gid, result['amount'])} as paid — thanks!")
+        except Exception:
+            pass
+        await send_md_fallback(gid, result["announcement"])
+    except Exception as exc:
+        logging.exception("self_pay_callback error")
+        await reply_error(call.message, exc)
 
 
 # ── /adjust_dues + /import_dues — backfilling pre-existing balances ──────────

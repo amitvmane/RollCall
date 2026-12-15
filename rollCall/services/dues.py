@@ -1198,6 +1198,7 @@ def waive(
     admin_uid: int,
     admin_name: str,
     rollcall_id: int | None = None,
+    known_identity: int | str | None = None,
 ) -> dict:
     """Waive (forgive) part or all of a member's dues.
 
@@ -1206,8 +1207,7 @@ def waive(
     """
     if amount <= 0:
         raise incorrectParameter("Waive amount must be positive.")
-    all_names = _known_proxy_names(chat_id)
-    member = _resolve_member(chat_id, token, dues_names=all_names)
+    member = _member_for(chat_id, token, known_identity)
 
     db.add_dues_entry(
         chat_id, rollcall_id, member["user_id"], member["member_name"],
@@ -1259,8 +1259,12 @@ def set_collector(
     admin_name: str,
     rc_number: int = 0,
     collector_upi: str | None = None,
+    rollcall_id: int | None = None,
+    known_identity: int | None = None,
 ) -> dict:
-    """Designate a collector for the current or most-recent game.
+    """Designate a collector for the current or most-recent game — or, with
+    rollcall_id, for exactly that game (open, ended-unsettled or closed),
+    which is what the settle cards use so a pick never lands on another game.
 
     Pre-close (active RC): persists to rollcalls table columns.
     Post-close: updates game_closures collector metadata (and the rollcalls
@@ -1274,8 +1278,7 @@ def set_collector(
     paid_ground=None keeps the current paid flag when re-setting the same
     collector (e.g. only attaching a UPI), and means "not paid" for a new one.
     """
-    all_names = _known_proxy_names(chat_id)
-    member = _resolve_member(chat_id, token, dues_names=all_names)
+    member = _member_for(chat_id, token, int(known_identity) if known_identity is not None else None)
     uid = member["user_id"]
     name = member["member_name"]
     if uid is None:
@@ -1287,9 +1290,34 @@ def set_collector(
         return 1 if paid_ground else 0
 
     credit_note = ""
-    # Try active rollcall first
-    active = manager.get_rollcalls(chat_id)
-    if active:
+    target_row = None
+    target_closure = None
+    if rollcall_id is not None:
+        target_row = db.get_rollcall_in_chat(rollcall_id, chat_id)
+        if target_row is None:
+            raise duesNothingToClose("That game was not found for this group.")
+        target_closure = db.get_game_closure(rollcall_id)
+    active = [] if rollcall_id is not None else manager.get_rollcalls(chat_id)
+    if target_row is not None and target_closure is None:
+        # An open or ended-but-unsettled game: stage it on the row; close_game
+        # reads it from there (and from memory for an open one).
+        paid_flag = _paid_flag(target_row.get("collector_uid"),
+                               target_row.get("collector_paid_ground"))
+        db.update_rollcall(rollcall_id,
+                           collector_uid=uid, collector_name=name,
+                           collector_paid_ground=paid_flag,
+                           **({'collector_upi': collector_upi} if collector_upi else {}))
+        for rc in manager.get_rollcalls(chat_id) or []:
+            if (getattr(rc, "id", None) or getattr(rc, "db_id", None)) == rollcall_id:
+                try:
+                    rc.collector_uid, rc.collector_name = uid, name
+                    rc.collector_paid_ground = paid_flag
+                    if collector_upi:
+                        rc.collector_upi = collector_upi
+                except Exception:
+                    pass
+        source = "game"
+    elif active:
         idx = rc_number if rc_number < len(active) else 0
         rc = manager.get_rollcalls(chat_id)[idx]
         paid_flag = _paid_flag(getattr(rc, "collector_uid", None),
@@ -1310,8 +1338,8 @@ def set_collector(
             pass
         source = "active rollcall"
     else:
-        # Post-close: update the latest closure
-        closure = db.get_latest_game_closure(chat_id)
+        # Post-close: update the named game's closure, else the latest
+        closure = target_closure or db.get_latest_game_closure(chat_id)
         if closure is None:
             raise duesNothingToClose("No active rollcall or closed game to assign a collector to.")
         paid_flag = _paid_flag(closure.get("collector_uid"), closure.get("collector_paid_ground"))
@@ -1445,6 +1473,7 @@ def self_paid(
     user_id: int,
     member_name: str,
     amount: int | None = None,
+    source: str = "web",
 ) -> dict:
     """Member self-reports a payment. No admin/collector check; capped at outstanding."""
     outstanding = db.get_dues_balance(chat_id, user_id=user_id)
@@ -1462,7 +1491,7 @@ def self_paid(
     db.add_dues_entry(
         chat_id, None, user_id, member_name,
         "payment", -amount,
-        "self-reported (web)", user_id, member_name,
+        f"self-reported ({source})", user_id, member_name,
     )
     return {
         "member_name": member_name,
@@ -1480,12 +1509,12 @@ def reimburse(
     admin_uid: int,
     admin_name: str,
     rollcall_id: int | None = None,
+    known_identity: int | str | None = None,
 ) -> dict:
     """Issue a reimbursement credit to a member (admin only)."""
     if amount <= 0:
         raise incorrectParameter("Reimbursement amount must be positive.")
-    all_names = _known_proxy_names(chat_id)
-    member = _resolve_member(chat_id, token, dues_names=all_names)
+    member = _member_for(chat_id, token, known_identity)
 
     db.add_dues_entry(
         chat_id, rollcall_id, member["user_id"], member["member_name"],
@@ -1872,6 +1901,7 @@ def adjust_dues(
     reason: str,
     admin_uid: int,
     admin_name: str,
+    known_identity: int | str | None = None,
 ) -> dict:
     """Append an arbitrary balance adjustment for one member.
 
@@ -1903,7 +1933,10 @@ def adjust_dues(
         raise parameterMissing("Who is this adjustment for? Usage: /adjust_dues <name> <amount> [reason]")
 
     try:
-        member = _resolve_member(chat_id, token, dues_names=_known_proxy_names(chat_id))
+        if known_identity is not None:
+            member = _member_for(chat_id, token, known_identity)
+        else:
+            member = _resolve_member(chat_id, token, dues_names=_known_proxy_names(chat_id))
         is_new_name = False
     except incorrectParameter as exc:
         # Ambiguity is a real error (two people match) — only a clean "not
@@ -2021,3 +2054,173 @@ def import_dues(
         "count": len(applied),
         "new_names": [a["member_name"] for a in applied if a["is_new_name"]],
     }
+
+
+# ── Shared by the Telegram settle flow and the web dues card ─────────────────
+# One implementation per rule, so the two surfaces can't drift apart.
+
+def _member_for(chat_id: int, token: str, known_identity) -> dict:
+    """The member a write is for: the identity the caller already holds (a
+    balances row, an IN-list row) when it has one, else resolve the name."""
+    if known_identity is not None:
+        if isinstance(known_identity, int):
+            name = (token or "").strip()
+            if not name:
+                info = db.get_member_display_info(chat_id, known_identity) or {}
+                name = info.get("first_name") or info.get("username") or str(known_identity)
+            return _canonicalize_member(chat_id, known_identity, name)
+        return _canonicalize_member(chat_id, None, str(known_identity))
+    return _resolve_member(chat_id, token, dues_names=_known_proxy_names(chat_id))
+
+
+ENTRY_LABELS = {
+    "share": "Game share", "adhoc": "Late joiner", "penalty": "Penalty",
+    "penalty_late": "Late penalty", "penalty_ditch": "No-show penalty",
+    "payment": "Payment", "waiver": "Waiver", "reimbursement": "Reimbursement",
+    "cancel_credit": "Reversal", "adjustment": "Adjustment",
+}
+
+
+def entry_text(e: dict) -> str:
+    """Plain label for one ledger row: "Penalty — late15", "Payment"… The
+    memo on a guest's share is a machine key (owner:<uid>:<name>) — never shown."""
+    label = ENTRY_LABELS.get(e.get("entry_type"), e.get("entry_type") or "")
+    memo = (e.get("memo") or "").strip()
+    if memo and not memo.startswith("owner:") and e.get("entry_type") != "share":
+        label += f" — {memo}"
+    return label
+
+
+def pay_to(chat_id: int, user_id: int | None) -> dict:
+    """Where this member should pay. The game fee goes to the collector of
+    the latest settled game they played (what that game's close post told
+    them), else the group's payment handle; penalties/fund to the treasury
+    handle when it's a different one. {game, collector_name, game_title,
+    treasury} — any may be None."""
+    settings = get_dues_settings(chat_id)
+    game, who, title = settings.get("upi_vpa"), None, None
+    if user_id is not None:
+        closure = db.get_latest_closure_with_share(chat_id, user_id)
+        if closure and closure.get("collector_upi"):
+            game = closure["collector_upi"]
+            who = closure.get("collector_name")
+            title = closure.get("title")
+    treasury = settings.get("treasury_upi")
+    if treasury == game:
+        treasury = None
+    return {"game": game, "collector_name": who, "game_title": title, "treasury": treasury}
+
+
+def _unsettled_game_or_raise(chat_id: int, rollcall_id: int) -> dict:
+    row = db.get_rollcall_in_chat(rollcall_id, chat_id)
+    if row is None:
+        raise duesNothingToClose("That game was not found for this group.")
+    if row.get("is_cancelled"):
+        raise incorrectParameter("That game was cancelled — there's nothing to settle.")
+    if row.get("is_active"):
+        raise incorrectParameter("That game is still open — end it first, or set its fee with /ef.")
+    if db.get_game_closure(rollcall_id) is not None:
+        raise duesGameAlreadyClosed(
+            f"'{row.get('title') or 'That game'}' is already settled. "
+            "Use /cancel_game_dues to reverse it first.")
+    return row
+
+
+def set_game_fee(chat_id: int, rollcall_id: int, fee: str,
+                 admin_uid: int, admin_name: str) -> dict:
+    """Give an ended, unsettled game its ground cost — /ef only reaches open
+    rollcalls, so a game that ended without a fee could never be settled."""
+    from services.common import cap_text
+    from services.settings import require_readable_fee
+    row = _unsettled_game_or_raise(chat_id, rollcall_id)
+    fee = (fee or "").strip()
+    cap_text(fee, "fee")
+    if require_readable_fee(fee, chat_id) is None:
+        raise parameterMissing("Enter the ground cost, e.g. 1200.")
+    db.update_rollcall(rollcall_id, event_fee=fee)
+    db.log_admin_action(chat_id, admin_uid, admin_name, "event_fee",
+                        target_name=row.get("title") or "", details=fee)
+    return {"rollcall_id": rollcall_id, "event_fee": fee,
+            "ground_cost": _parse_ground_cost(fee, chat_id)}
+
+
+def unsettled_games(chat_id: int) -> list[dict]:
+    """Ended, unsettled games, newest first — what a settle card offers."""
+    out = []
+    for g in db.get_unsettled_rollcalls(chat_id):
+        out.append({"rollcall_id": g["id"], "title": g.get("title") or "<Empty>",
+                    "ended_at": str(g.get("ended_at") or "")[:16] or None,
+                    "ground_cost": _parse_ground_cost(g.get("event_fee"), chat_id)})
+    return out
+
+
+def game_preview(chat_id: int, rollcall_id: int, subsidy: int = 0) -> dict:
+    """Everything a settle card shows for one ended, unsettled game, by id:
+    the split, whether the fee is missing, the players (penalty step and
+    collector picker), the staged collector, and whether the no-show review
+    is still open."""
+    row = _unsettled_game_or_raise(chat_id, rollcall_id)
+    step = get_dues_settings(chat_id)["dues_round_step"]
+    ground_cost = _parse_ground_cost(row.get("event_fee"), chat_id)
+    members = _in_list_from_db(rollcall_id)
+    in_count = len(members)
+    fund_balance = db.get_fund_balance(chat_id)
+    max_subsidy = max(0, min(ground_cost, fund_balance))
+    subsidy = max(0, min(int(subsidy or 0), max_subsidy))
+    per_head = remainder = 0
+    if ground_cost > 0 and in_count > 0:
+        per_head, remainder = compute_shares(ground_cost, subsidy, in_count, step)
+    review_open = bool(manager.get_ghost_tracking_enabled(chat_id) and not row.get("absent_marked"))
+    return {
+        "rollcall_id": rollcall_id,
+        "title": row.get("title") or "<Empty>",
+        "ground_cost": ground_cost,
+        "needs_fee": ground_cost <= 0,
+        "in_count": in_count,
+        "subsidy": subsidy,
+        "max_subsidy": max_subsidy,
+        "per_head": per_head,
+        "remainder": remainder,
+        "fund_balance": fund_balance,
+        "collector_uid": row.get("collector_uid"),
+        "collector_name": row.get("collector_name"),
+        "collector_paid_ground": bool(row.get("collector_paid_ground")),
+        "review_open": review_open,
+        "players": [{"user_id": m["user_id"], "member_name": m["member_name"]} for m in members],
+    }
+
+
+def charge_tier(chat_id: int, rollcall_id: int, tier_name: str, members: list[dict],
+                actor_uid: int, actor_name: str) -> dict:
+    """Charge one penalty tier to several players of one game — the penalty
+    panel's Apply and the web settle card's penalty step. members:
+    [{member_name, _identity (uid or guest name), was_out?}]. A late tier is
+    also the late-arrival record stats read (not for a late drop-out, who
+    never arrived). Ghost side effects stay with the caller (no-show review).
+    Returns {applied: [index…], names: […], errors: [(member_name, exc)…]}."""
+    tier = db.get_penalty_tier(chat_id, tier_name)
+    if tier is None:
+        raise incorrectParameter(f"Penalty tier '{tier_name}' not found. Use /penalties to see defined tiers.")
+    if db.get_game_closure(rollcall_id) is not None:
+        raise duesGameAlreadyClosed(
+            "This game is already settled — no more penalties can be added to it.")
+    applied, names, errors = [], [], []
+    for i, m in enumerate(members):
+        try:
+            mark_penalty(chat_id, tier["name"], m["member_name"], actor_uid, actor_name,
+                         known_identity=m.get("_identity"))
+            applied.append(i)
+            names.append(m["member_name"])
+        except Exception as exc:
+            errors.append((m["member_name"], exc))
+    if not tier.get("is_ditch") and tier.get("late_minutes_threshold") is not None:
+        from services import late_arrivals as late_svc
+        for i in applied:
+            ident = members[i].get("_identity")
+            if ident is None or members[i].get("was_out"):
+                continue
+            late_svc.set_late(chat_id, rollcall_id,
+                              user_id=ident if isinstance(ident, int) else None,
+                              proxy_name=None if isinstance(ident, int) else ident,
+                              late=True, marked_by=actor_uid)
+    return {"tier": tier, "applied": applied, "names": names, "errors": errors}

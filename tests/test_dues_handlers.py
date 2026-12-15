@@ -58,6 +58,11 @@ class TestDuesHandlers(unittest.IsolatedAsyncioTestCase):
         patcher = patch("handlers.dues._require_dues_enabled")
         patcher.start()
         self.addCleanup(patcher.stop)
+        # pay_to() asks for the latest game this member played; none here,
+        # so the group's payment handle applies.
+        p2 = patch("services.dues.db.get_latest_closure_with_share", return_value=None)
+        p2.start()
+        self.addCleanup(p2.stop)
 
     def _sent_text(self, idx=0):
         return self.bot_state.bot.send_message.call_args_list[idx][0][1]
@@ -412,6 +417,11 @@ class TestSetTreasuryUPI(unittest.IsolatedAsyncioTestCase):
         patcher = patch("handlers.dues._require_dues_enabled")
         patcher.start()
         self.addCleanup(patcher.stop)
+        # pay_to() asks for the latest game this member played; none here,
+        # so the group's payment handle applies.
+        p2 = patch("services.dues.db.get_latest_closure_with_share", return_value=None)
+        p2.start()
+        self.addCleanup(p2.stop)
 
     def _sent_text(self):
         return self.bot_state.bot.send_message.call_args_list[0][0][1]
@@ -455,6 +465,11 @@ class TestSetCollectorUPIParsing(unittest.IsolatedAsyncioTestCase):
         patcher = patch("handlers.dues._require_dues_enabled")
         patcher.start()
         self.addCleanup(patcher.stop)
+        # pay_to() asks for the latest game this member played; none here,
+        # so the group's payment handle applies.
+        p2 = patch("services.dues.db.get_latest_closure_with_share", return_value=None)
+        p2.start()
+        self.addCleanup(p2.stop)
 
     async def _call_set_collector(self, text):
         from handlers.dues import set_collector as sc_handler
@@ -523,6 +538,11 @@ class TestMyDuesPaymentRouting(unittest.IsolatedAsyncioTestCase):
         patcher = patch("handlers.dues._require_dues_enabled")
         patcher.start()
         self.addCleanup(patcher.stop)
+        # pay_to() asks for the latest game this member played; none here,
+        # so the group's payment handle applies.
+        p2 = patch("services.dues.db.get_latest_closure_with_share", return_value=None)
+        p2.start()
+        self.addCleanup(p2.stop)
 
     def _sent_text(self):
         return self.bot_state.bot.send_message.call_args_list[0][0][1]
@@ -1275,6 +1295,11 @@ class TestRotateCollector(unittest.IsolatedAsyncioTestCase):
         patcher = patch("handlers.dues._require_dues_enabled")
         patcher.start()
         self.addCleanup(patcher.stop)
+        # pay_to() asks for the latest game this member played; none here,
+        # so the group's payment handle applies.
+        p2 = patch("services.dues.db.get_latest_closure_with_share", return_value=None)
+        p2.start()
+        self.addCleanup(p2.stop)
 
     def _sent_text(self, idx=0):
         return self.bot_state.bot.send_message.call_args_list[idx][0][1]
@@ -1339,6 +1364,11 @@ class TestDuesNudges(unittest.IsolatedAsyncioTestCase):
         patcher = patch("handlers.dues._require_dues_enabled")
         patcher.start()
         self.addCleanup(patcher.stop)
+        # pay_to() asks for the latest game this member played; none here,
+        # so the group's payment handle applies.
+        p2 = patch("services.dues.db.get_latest_closure_with_share", return_value=None)
+        p2.start()
+        self.addCleanup(p2.stop)
 
     def _sent_text(self, idx=0):
         return self.bot_state.bot.send_message.call_args_list[idx][0][1]

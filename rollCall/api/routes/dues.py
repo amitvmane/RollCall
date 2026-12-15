@@ -29,6 +29,10 @@ from api.identity import identity_from_header, require_identity, require_scoped_
 from api.web_admin import check_web_admin_live
 from api.schemas.dues import (
     DuesAddAdhocRequest,
+    DuesAdjustRequest,
+    DuesGameCollectorRequest,
+    DuesGameFeeRequest,
+    DuesGamePenaltyRequest,
     DuesCancelGameRequest,
     DuesCloseGameRequest,
     DuesClosePreviewResponse,
@@ -128,6 +132,34 @@ async def _announce(chat_id: int, text: Optional[str]) -> None:
         )
 
 
+def _ledger_identity(chat_id: int, user_id, proxy_name, allow_member: bool = False):
+    """The identity a balances-row action names, checked against this group:
+    someone with ledger rows here (or, with allow_member, an active member).
+    None when the caller named nobody (the name is resolved instead)."""
+    if user_id is None and not proxy_name:
+        return None
+    for b in dues_svc.all_dues(chat_id, nonzero_only=False)["balances"]:
+        if user_id is not None and b.get("user_id") == user_id:
+            return user_id
+        if user_id is None and b.get("user_id") is None and \
+                (b.get("member_name") or "").lower() == proxy_name.strip().lower():
+            return b["member_name"]
+    if allow_member and user_id is not None and _db.is_active_chat_member(chat_id, user_id):
+        return user_id
+    raise HTTPException(status_code=404, detail="That person has no dues record in this group.")
+
+
+def _in_player_identity(rollcall_id: int, user_id, proxy_name):
+    """An IN player of this game, by id or guest name; 404 otherwise."""
+    for u in _db.get_rollcall_in_users(rollcall_id):
+        if u.get("proxy_name") is not None:
+            if user_id is None and proxy_name and u["proxy_name"].lower() == proxy_name.strip().lower():
+                return u["proxy_name"], u["proxy_name"]
+        elif user_id is not None and u.get("user_id") == user_id:
+            return user_id, (u.get("first_name") or str(user_id))
+    raise HTTPException(status_code=404, detail="They weren't IN for this game.")
+
+
 # ── Read endpoints ────────────────────────────────────────────────────────────
 
 @router.get(
@@ -147,10 +179,14 @@ async def get_my_dues(
     result = dues_svc.my_dues(chat_id, user_id)
     settings = dues_svc.get_dues_settings(chat_id)
 
+    dest = dues_svc.pay_to(chat_id, user_id)
     return DuesMyResponse(
         balance=result["balance"],
         entries=[DuesEntry(**e) for e in result["entries"]],
-        upi_vpa=settings.get("upi_vpa"),
+        upi_vpa=dest["game"],
+        collector_name=dest["collector_name"],
+        game_title=dest["game_title"],
+        treasury_upi=dest["treasury"],
         dues_self_paid_mode=settings.get("dues_self_paid_mode") or "auto",
         currency=__import__("money").meta(chat_id),
     )
@@ -326,12 +362,15 @@ async def close_game(
     actor_name = _actor_name(chat_id, actor_uid)
 
     async with _mgr.get_chat_write_lock(chat_id):
+        if body.rollcall_id is not None:
+            dues_svc.game_preview(chat_id, body.rollcall_id)   # this group's, ended, unsettled
         result = await dues_svc.close_game(
             chat_id,
             subsidy=body.subsidy,
             admin_uid=actor_uid,
             admin_name=actor_name,
             rc_number=body.rc_number,
+            target_rollcall_id=body.rollcall_id,
         )
 
     await _announce(chat_id, result.get("announcement"))
@@ -425,9 +464,10 @@ async def mark_paid(
     is_admin = bool(await check_web_admin_live(chat_id, actor_uid))
 
     async with _mgr.get_chat_write_lock(chat_id):
+        known = _ledger_identity(chat_id, body.user_id, body.proxy_name)
         result = dues_svc.mark_paid(
             chat_id, body.member_name, actor_uid, actor_name,
-            amount=body.amount, is_admin=is_admin,
+            amount=body.amount, is_admin=is_admin, known_identity=known,
         )
     await _announce(chat_id, result.get("announcement"))
     return result
@@ -451,6 +491,7 @@ async def waive(
         result = dues_svc.waive(
             chat_id, body.member_name, body.amount, body.reason,
             actor_uid, actor_name,
+            known_identity=_ledger_identity(chat_id, body.user_id, body.proxy_name),
         )
     await _announce(chat_id, result.get("announcement"))
     return result
@@ -474,9 +515,172 @@ async def reimburse(
         result = dues_svc.reimburse(
             chat_id, body.member_name, body.amount, body.reason,
             actor_uid, actor_name,
+            known_identity=_ledger_identity(chat_id, body.user_id, body.proxy_name, allow_member=True),
         )
     await _announce(chat_id, result.get("announcement"))
     return result
+
+
+@router.post(
+    "/web/group/{group_token}/dues/adjust",
+    summary="Add to or credit a member's balance directly (admin only) — same as /adjust_dues",
+)
+async def adjust(
+    body: DuesAdjustRequest,
+    group_token: str = Path(...),
+) -> dict:
+    chat = _resolve_chat(group_token)
+    _require_dues(chat)
+    chat_id = int(chat["chat_id"])
+    actor_uid = await _require_admin(chat_id, body.id_token)
+    actor_name = _actor_name(chat_id, actor_uid)
+    async with _mgr.get_chat_write_lock(chat_id):
+        result = dues_svc.adjust_dues(
+            chat_id, body.member_name, body.amount, body.reason, actor_uid, actor_name,
+            known_identity=_ledger_identity(chat_id, body.user_id, body.proxy_name, allow_member=True),
+        )
+    sign = "+" if result["amount"] > 0 else "−"
+    import money as _m
+    from utils.text import esc_md
+    announcement = (f"🧾 Balance adjusted: {esc_md(result['member_name'])} "
+                    f"{sign}{_m.fmt(chat_id, abs(result['amount']))} — {esc_md(result['reason'])} "
+                    f"(now {_m.fmt(chat_id, result['balance'])}, by {esc_md(actor_name)})")
+    await _announce(chat_id, announcement)
+    return {**result, "announcement": announcement}
+
+
+# ── Settle one game, by id (the web settle card) ─────────────────────────────
+
+@router.get(
+    "/web/group/{group_token}/dues/unsettled",
+    summary="Ended games not settled yet, newest first (admin only)",
+)
+async def unsettled(
+    group_token: str = Path(...),
+    id_token: Optional[str] = Depends(identity_from_header),
+) -> dict:
+    chat = _resolve_chat(group_token)
+    _require_dues(chat)
+    chat_id = int(chat["chat_id"])
+    await _require_admin(chat_id, id_token)
+    return {"games": dues_svc.unsettled_games(chat_id)}
+
+
+@router.get(
+    "/web/group/{group_token}/dues/game/{rollcall_id}",
+    summary="Settle preview for one ended game: split, players, collector, review state (admin only)",
+)
+async def game_preview(
+    rollcall_id: int,
+    group_token: str = Path(...),
+    id_token: Optional[str] = Depends(identity_from_header),
+    subsidy: int = Query(0, ge=0),
+) -> dict:
+    chat = _resolve_chat(group_token)
+    _require_dues(chat)
+    chat_id = int(chat["chat_id"])
+    await _require_admin(chat_id, id_token)
+    out = dues_svc.game_preview(chat_id, rollcall_id, subsidy)
+    out["tiers"] = [{"name": t["name"], "amount": t["amount"], "is_ditch": bool(t.get("is_ditch")),
+                     "late": t.get("late_minutes_threshold") is not None}
+                    for t in _db.get_penalty_tiers(chat_id)]
+    return out
+
+
+@router.post(
+    "/web/group/{group_token}/dues/game/{rollcall_id}/fee",
+    summary="Set the ground cost of an ended, unsettled game (admin only)",
+)
+async def game_fee(
+    rollcall_id: int,
+    body: DuesGameFeeRequest,
+    group_token: str = Path(...),
+) -> dict:
+    chat = _resolve_chat(group_token)
+    _require_dues(chat)
+    chat_id = int(chat["chat_id"])
+    actor_uid = await _require_admin(chat_id, body.id_token)
+    async with _mgr.get_chat_write_lock(chat_id):
+        return dues_svc.set_game_fee(chat_id, rollcall_id, body.fee, actor_uid,
+                                     _actor_name(chat_id, actor_uid))
+
+
+@router.post(
+    "/web/group/{group_token}/dues/game/{rollcall_id}/penalty",
+    summary="Charge a penalty tier to one IN player of an unsettled game (admin only)",
+)
+async def game_penalty(
+    rollcall_id: int,
+    body: DuesGamePenaltyRequest,
+    group_token: str = Path(...),
+) -> dict:
+    chat = _resolve_chat(group_token)
+    _require_dues(chat)
+    chat_id = int(chat["chat_id"])
+    actor_uid = await _require_admin(chat_id, body.id_token)
+    actor_name = _actor_name(chat_id, actor_uid)
+    async with _mgr.get_chat_write_lock(chat_id):
+        dues_svc.game_preview(chat_id, rollcall_id)          # this group's, ended, unsettled
+        ident, name = _in_player_identity(rollcall_id, body.user_id, body.proxy_name)
+        res = dues_svc.charge_tier(chat_id, rollcall_id, body.tier_name,
+                                   [{"member_name": name, "_identity": ident}],
+                                   actor_uid, actor_name)
+    if res["errors"]:
+        raise res["errors"][0][1]
+    tier = res["tier"]
+    import money as _m
+    from utils.text import esc_md
+    announcement = (f"⚠️ Penalty *{esc_md(tier['name'])}* ({_m.fmt(chat_id, tier['amount'])}) "
+                    f"applied to: {esc_md(name)}")
+    await _announce(chat_id, announcement)
+    return {"member_name": name, "tier_name": tier["name"], "amount": tier["amount"],
+            "announcement": announcement}
+
+
+@router.post(
+    "/web/group/{group_token}/dues/game/{rollcall_id}/collector",
+    summary="Pick the collector for an unsettled game (admin only)",
+)
+async def game_collector(
+    rollcall_id: int,
+    body: DuesGameCollectorRequest,
+    group_token: str = Path(...),
+) -> dict:
+    chat = _resolve_chat(group_token)
+    _require_dues(chat)
+    chat_id = int(chat["chat_id"])
+    actor_uid = await _require_admin(chat_id, body.id_token)
+    async with _mgr.get_chat_write_lock(chat_id):
+        dues_svc.game_preview(chat_id, rollcall_id)
+        ident, name = _in_player_identity(rollcall_id, body.user_id, None)
+        result = dues_svc.set_collector(
+            chat_id, name, body.paid_ground, actor_uid, _actor_name(chat_id, actor_uid),
+            rollcall_id=rollcall_id, known_identity=ident)
+    await _announce(chat_id, result.get("announcement"))
+    return result
+
+
+@router.get(
+    "/web/group/{group_token}/dues/closures",
+    summary="Recently settled games, newest first — for reversing one (admin only)",
+)
+async def closures(
+    group_token: str = Path(...),
+    id_token: Optional[str] = Depends(identity_from_header),
+) -> dict:
+    chat = _resolve_chat(group_token)
+    _require_dues(chat)
+    chat_id = int(chat["chat_id"])
+    await _require_admin(chat_id, id_token)
+    out = []
+    for n in range(10):
+        c = _db.get_nth_game_closure(chat_id, n)
+        if c is None:
+            break
+        out.append({"rollcall_id": c["rollcall_id"], "title": c.get("title") or "<Empty>",
+                    "per_head": c.get("per_head") or 0, "in_count": c.get("in_count") or 0,
+                    "closed_at": str(c.get("closed_at") or c.get("created_at") or "")[:16] or None})
+    return {"closures": out}
 
 
 @router.post(

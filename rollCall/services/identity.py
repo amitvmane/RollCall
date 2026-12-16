@@ -745,13 +745,23 @@ def combined_ghost_count(chat_id: int, *, user_id: Optional[int] = None,
     + all aliases). Used by both check_ghost_reconfirmation_needed and
     check_proxy_ghost_reconfirmation_needed."""
     group = get_alias_group(chat_id, user_id=user_id, proxy_name=proxy_name)
-    if group["kind"] == "user":
-        total = db.get_ghost_count(chat_id, group["user_id"])
-    else:
-        total = db.get_ghost_count_by_proxy_name(chat_id, group["proxy_name"])
-    for alias in group["aliases"]:
-        total += db.get_ghost_count_by_proxy_name(chat_id, alias)
+    total = db.get_ghost_count(chat_id, group["user_id"]) if group["kind"] == "user" else 0
+    # Each guest name once, any capitals: the count already folds them.
+    for name in _distinct_names(([group["proxy_name"]] if group["kind"] != "user" else [])
+                                + list(group["aliases"])):
+        total += db.get_ghost_count_by_proxy_name(chat_id, name)
     return total
+
+
+def _distinct_names(names) -> list:
+    """Guest names with capital-only duplicates dropped ("Mohan", "mohan" →
+    "Mohan"): every query they feed already matches any capitals."""
+    seen, out = set(), []
+    for n in names:
+        if n and n.casefold() not in seen:
+            seen.add(n.casefold())
+            out.append(n)
+    return out
 
 
 def identity_stats(chat_id: int, *, user_id: Optional[int] = None,
@@ -773,6 +783,10 @@ def identity_stats(chat_id: int, *, user_id: Optional[int] = None,
     else:
         members.append(("proxy", group["proxy_name"]))
     members.extend(("proxy", alias) for alias in group["aliases"])  # already sorted
+    # Capital-only variants are one name: every query below matches any
+    # capitals, so listing both would count one guest's no-shows twice.
+    _keep = set(_distinct_names(i for k, i in members if k == "proxy"))
+    members = [(k, i) for k, i in members if k == "user" or i in _keep]
 
     total_rollcalls = db.get_chat_ended_rollcall_count(chat_id)
     total_waiting = 0

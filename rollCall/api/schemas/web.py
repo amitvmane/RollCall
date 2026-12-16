@@ -75,6 +75,13 @@ class WebTeamVersion(BaseModel):
     changes: list[str] = Field(default_factory=list, description="What restoring it would change, e.g. 'Ravi B → A'")
 
 
+class WebTeamChange(BaseModel):
+    by: str = ""
+    text: str = Field("", description="e.g. 'moved Amit to Team B', 'reshuffled the teams'")
+    at: Optional[str] = None
+    ago: str = ""
+
+
 class WebTeams(BaseModel):
     formed: bool = False
     count: int = 2
@@ -86,6 +93,8 @@ class WebTeams(BaseModel):
     lineup: Optional[WebLineup] = Field(None, description="The pitch view, when the group plays a sport and has 2–4 teams")
     versions: list[WebTeamVersion] = Field(default_factory=list,
                                            description="Published versions still saved, newest first (restore while unlocked)")
+    changes_log: list[WebTeamChange] = Field(default_factory=list,
+                                             description="The game's last team changes, newest first (with the versions)")
 
 
 class WebRollcallResponse(BaseModel):

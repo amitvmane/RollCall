@@ -227,6 +227,20 @@ ledger rows unchanged since last night) and run in three places:
   sees, running commit vs checkout, on the newest backup) → ask → build.
 A new invariant goes in `data_audit.py` with a "break it, it bites" test.
 
+## Guest names: capitals never make a different guest
+
+A guest (`/sif` name, web guest vote, API) is one person however it's
+capitalised. Typing a name takes the group's spelling
+(`services/proxy._known_spelling`: on this list, else as typed if the group
+used it, else the most used variant; spaces collapsed), so "/sif mohan" with
+"Mohan" listed is Mohan, not a second entry. History already written in two
+spellings is read as one: games/streaks (`get_person_game_breakdown`),
+no-shows (`db._guest_ghost_rows` — increment/forgive/clear hit the folded
+rows), removal by name, totals, the review. Any new query on a guest name
+matches any capitals. Members are matched by id or @username, never by a
+typed first name. Taking a guest off a list keeps their no-show record. The
+audit compares each person's no-shows on /stats with the 👻 board.
+
 ## Yearly and monthly reviews
 
 `services/review.py` is the one counter behind the 1 Jan year-in-review post,

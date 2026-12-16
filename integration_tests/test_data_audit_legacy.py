@@ -184,6 +184,39 @@ class TestEachCheckBites(LegacyGroup):
             fails = data_audit.check_stats(CHAT_ID)
         self.assertTrue(any("voted in" in f for f in fails), fails)
 
+    def test_no_shows_card_and_board_disagree(self):
+        # The guest-capitals bug, reintroduced: /stats reads one spelling's
+        # no-show row, the 👻 board both.
+        _exec("INSERT INTO ghost_records (chat_id, user_id, proxy_name, user_name, ghost_count) "
+              "VALUES (?, -1, 'RAJU', 'RAJU', 2)", CHAT_ID)
+        self.assertEqual(data_audit.check_stats(CHAT_ID), [])
+
+        def exact(chat_id, name):
+            return sum(int(r["ghost_count"] or 0) for r in data_audit._rows(
+                f"SELECT ghost_count FROM ghost_records WHERE chat_id = {db.ph()} "
+                f"AND proxy_name = {db.ph()}", chat_id, name))
+        with patch.object(db, "get_ghost_count_by_proxy_name", exact):
+            fails = data_audit.check_stats(CHAT_ID)
+        self.assertTrue(any("no-shows on /stats" in f for f in fails), fails)
+
+    def test_team_versions_after_the_game_or_too_many(self):
+        open_id = self.rc().id
+        ended_id = data_audit._one(
+            f"SELECT MAX(id) FROM rollcalls WHERE chat_id = {db.ph()} AND is_active = "
+            f"{'FALSE' if db.db_type == 'postgresql' else '0'}", CHAT_ID)
+        self.assertEqual(data_audit.check_rollcalls(CHAT_ID), [])
+
+        def put(rid, no):
+            _exec("INSERT INTO rollcall_team_versions (rollcall_id, version_no, teams_count, sheet, "
+                  "published_by) VALUES (?, ?, 2, '[]', 'Admin')", rid, no)
+        put(ended_id, 1)
+        for no in range(1, db.TEAM_VERSIONS_KEPT + 2):
+            put(open_id, no)
+        fails = data_audit.check_rollcalls(CHAT_ID)
+        self.assertTrue(any(f"game {ended_id}: 1 saved team version(s) after it ended" in f for f in fails), fails)
+        self.assertTrue(any(f"game {open_id}: {db.TEAM_VERSIONS_KEPT + 1} saved team versions" in f
+                            for f in fails), fails)
+
     def test_money_closure_that_does_not_add_up(self):
         _exec("UPDATE game_closures SET remainder = remainder + 7 WHERE chat_id = ?", CHAT_ID)
         fails = data_audit.check_money(CHAT_ID)

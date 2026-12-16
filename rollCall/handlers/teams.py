@@ -221,6 +221,10 @@ def versions_screen(rc, v: dict) -> tuple[str, InlineKeyboardMarkup]:
         lines.append("None saved — each Publish saves one.")
     else:
         markup.row(InlineKeyboardButton("🗑 Clear versions (admin)", callback_data=_cb("vclr", rc.id)))
+    recent = teams_svc.recent_changes(rc)
+    if recent:
+        lines += ["", "📝 Last changes:"]
+        lines += [f"• {c['by']} {c['text']}" + (f" · {c['ago']}" if c["ago"] else "") for c in recent]
     markup.row(_cancel(rc.id))
     return "\n".join(lines), markup
 

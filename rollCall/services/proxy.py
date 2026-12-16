@@ -44,7 +44,8 @@ def _rc_db_id(rc) -> int | None:
 
 
 def _validate_proxy_name(name: str) -> str:
-    name = (name or "").strip()
+    # One space between words: "Mohan  K" and "Mohan K" are one guest.
+    name = " ".join((name or "").split())
     if name.startswith("@"):
         # A guest's name is shown in group messages, where "@x" becomes a
         # mention that pings x on every update. Known members never get
@@ -58,6 +59,32 @@ def _validate_proxy_name(name: str) -> str:
             f"Got {len(name)}."
         )
     return name
+
+
+def _known_spelling(chat_id: int, rc, name: str) -> str:
+    """The spelling this group already uses for a typed guest name.
+
+    Capitals never make a different guest: "/sif mohan" when "Mohan" is on
+    the list is Mohan (not a second entry), and when "Mohan" played before it
+    is filed under "Mohan" — one spelling, so every count, list, no-show and
+    tag post keeps them together. Order: a guest on this rollcall's lists;
+    else the name exactly as typed if the group has used it; else the
+    group's most used spelling (latest on a tie); else as typed. Members are
+    never matched by name (two people can share one) — only by @username."""
+    want = name.casefold()
+    for u in rc.allNames + rc.inList + rc.outList + rc.maybeList + rc.waitList:
+        if isinstance(u.user_id, str) and u.user_id.casefold() == want:
+            return u.user_id
+    try:
+        activity = db.get_proxy_name_activity(chat_id) or {}
+    except Exception:
+        logging.exception("guest spelling lookup failed")
+        return name
+    if name in activity:
+        return name
+    variants = [(v.get("count") or 0, str(v.get("last_seen") or ""), n)
+                for n, v in activity.items() if n.casefold() == want]
+    return max(variants)[2] if variants else name
 
 
 def _member_for_handle(chat_id: int, name: str):
@@ -163,6 +190,7 @@ def set_in_for_locked(chat_id, admin_user_id, admin_name, proxy_name, comment=No
                           comment, rc_number, rollcall_id, "sif")
     proxy_name = _validate_proxy_name(proxy_name)
     rc_number, rc = resolve_rollcall_ref(chat_id, rc_number, rollcall_id)
+    proxy_name = _known_spelling(chat_id, rc, proxy_name)
 
     # Pre-check matches the bot handler: hard-stop if this proxy is
     # already on IN or WAIT lists (a clearer message than the generic
@@ -249,6 +277,7 @@ def set_out_for_locked(chat_id, admin_user_id, admin_name, proxy_name, comment=N
                           comment, rc_number, rollcall_id, "sof")
     proxy_name = _validate_proxy_name(proxy_name)
     rc_number, rc = resolve_rollcall_ref(chat_id, rc_number, rollcall_id)
+    proxy_name = _known_spelling(chat_id, rc, proxy_name)
     user = User(proxy_name, None, proxy_name, rc.allNames)
     user.comment = clean_comment(comment)
 
@@ -329,6 +358,7 @@ def set_maybe_for_locked(chat_id, admin_user_id, admin_name, proxy_name, comment
                           comment, rc_number, rollcall_id, "smf")
     proxy_name = _validate_proxy_name(proxy_name)
     rc_number, rc = resolve_rollcall_ref(chat_id, rc_number, rollcall_id)
+    proxy_name = _known_spelling(chat_id, rc, proxy_name)
     user = User(proxy_name, None, proxy_name, rc.allNames)
     user.comment = clean_comment(comment)
 

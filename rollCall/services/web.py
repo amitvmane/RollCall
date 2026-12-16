@@ -64,6 +64,7 @@ def with_lineup(rc, v: dict) -> dict:
         # Its own try: a bad saved version must not take the pitch view with it.
         from services import teams as teams_svc
         out["versions"] = teams_svc.versions(rc, v) if v.get("versions_saved") else []
+        out["changes_log"] = teams_svc.recent_changes(rc) if v.get("versions_saved") else []
     except Exception:
         logging.exception("team versions failed for rollcall %s", getattr(rc, "id", None))
         out["versions"] = []

@@ -117,6 +117,10 @@ def check_stats(chat_id: int, names: bool = False) -> list[str]:
 
     completed = f"r.is_active = {f} AND COALESCE(r.is_cancelled, {f}) = {f}"
     portal_rows: dict = {}
+    ghost_board = {(("proxy", (g["proxy_name"] or "").lower()) if g.get("proxy_name")
+                    else ("user", g["user_id"])): int(g["ghost_count"] or 0)
+                   for g in db.get_ghost_leaderboard(chat_id)}
+    ghosts = dict(ghost_board)
     for e in board:
         p = (stats_svc.personal_stats(chat_id, e["user_id"]) if e["kind"] == "real"
              else stats_svc.proxy_stats(chat_id, e["display_name"]))
@@ -131,6 +135,14 @@ def check_stats(chat_id: int, names: bool = False) -> list[str]:
         if (e["sessions_attended"], e["total_sessions_voted"]) != (played, voted):
             fails.append(f"{w}: leaderboard {e['sessions_attended']}/{e['total_sessions_voted']} "
                          f"≠ /stats {played}/{voted}")
+        # No-shows: the person's card and the 👻 board (/absent_stats) read
+        # the same records; they differ only if one folds names (merges,
+        # capitals) the other doesn't.
+        key = (("user", e["user_id"]) if e["kind"] == "real"
+               else ("proxy", (e["display_name"] or "").lower()))
+        if int(p.get("ghost_count") or 0) != ghosts.pop(key, 0):
+            fails.append(f"{w}: no-shows on /stats {p.get('ghost_count')} ≠ "
+                         f"👻 board {ghost_board.get(key, 0)}")
         if p["best_streak"] and not (p["current_streak"] <= p["best_streak"] <= played):
             fails.append(f"{w}: streaks current {p['current_streak']} best {p['best_streak']} "
                          f"played {played}")
@@ -174,6 +186,11 @@ def check_stats(chat_id: int, names: bool = False) -> list[str]:
         elif (int(pr["sessions_attended"]), int(pr["total_voted"])) != (played, voted):
             fails.append(f"{w}: portal {pr['sessions_attended']}/{pr['total_voted']} "
                          f"≠ /stats {played}/{voted}")
+
+    for (kind, ident), n in ghosts.items():
+        if n:
+            fails.append(f"{_who({'user_id': ident} if kind == 'user' else {'display_name': ident}, names)}: "
+                         f"{n} no-show(s) on the 👻 board, not on the leaderboard")
 
     # The yearly / monthly reviews (services/review) count all of time the
     # same way as the board: same games, same people, same numbers each.
@@ -307,6 +324,21 @@ def check_rollcalls(chat_id: int, names: bool = False) -> list[str]:
                 dup = len(on_teams) - len(set(on_teams))
                 fails.append(f"game {rid}: team sheet ≠ IN list "
                              f"({missing} IN not on a team, {extra} on a team not IN, {dup} twice)")
+    # Published team versions (services/teams): only for an open game, at
+    # most db.TEAM_VERSIONS_KEPT each — db.end_rollcall deletes them, publish
+    # keeps the newest. Anything else is unbounded growth or a missed delete.
+    t = "TRUE" if db.db_type == "postgresql" else "1"
+    for r in _rows(f"""SELECT v.rollcall_id, COUNT(*) AS n,
+                              MAX(CASE WHEN r.is_active = {t} THEN 1 ELSE 0 END) AS open_game
+                       FROM rollcall_team_versions v JOIN rollcalls r ON r.id = v.rollcall_id
+                       WHERE r.chat_id = {db.ph()}
+                       GROUP BY v.rollcall_id""", chat_id):
+        n = int(r["n"] or 0)
+        if not int(r["open_game"] or 0):
+            fails.append(f"game {r['rollcall_id']}: {n} saved team version(s) after it ended")
+        elif n > db.TEAM_VERSIONS_KEPT:
+            fails.append(f"game {r['rollcall_id']}: {n} saved team versions, "
+                         f"more than the {db.TEAM_VERSIONS_KEPT} kept")
     return fails
 
 

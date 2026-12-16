@@ -231,6 +231,18 @@ class TestNewYearPost(_Games):
         await self._run_at(datetime(2027, 1, 2, 9, 0))
         self.assertEqual(len(self._review_posts()), 1, "never twice")
 
+    async def test_a_restart_between_the_card_and_the_review_still_posts_the_review(self):
+        await self._year_of_games()
+        import db as _db
+        _db.set_system_config(f"monthly_digest:{CHAT_ID}", "2027-01")   # card stamped, then a crash
+        bot = get_mock_bot()
+        bot.send_photo = AsyncMock()
+        await self._run_at(datetime(2027, 1, 1, 9, 10))
+        self.assertEqual(len(self._review_posts()), 1)
+        self.assertEqual(bot.send_photo.call_count, 0, "the card is not posted twice")
+        await self._run_at(datetime(2027, 1, 1, 9, 11))
+        self.assertEqual(len(self._review_posts()), 1, "never twice")
+
     async def test_caught_up_on_the_2nd_but_not_after_the_3rd(self):
         await self._year_of_games()
         await self._run_at(datetime(2027, 1, 4, 10, 0))

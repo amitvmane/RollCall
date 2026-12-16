@@ -950,6 +950,11 @@ class TestPublishedVersionsSurfaces(_Base):
         self.assertEqual(tg._buttons(self)["🕘 Versions (1)"], f"tm:vers:{rc.id}")
         await tg._tap(self, f"tm:vers:{rc.id}", USERS[1])
         self.assertIn("v1 · User1", tg._edited_text(self))
+        # The game's last team changes, newest first (same list as the web).
+        shown = tg._edited_text(self).split("📝 Last changes:")[1]
+        self.assertIn("• User2 reshuffled the teams", shown)
+        self.assertIn("• User1 made 2 teams", shown)
+        self.assertLess(shown.index("reshuffled"), shown.index("made 2 teams"))
         self.assertEqual(tg._buttons(self)["↩ Restore v1"], f"tm:rv:{rc.id}:1")
         await tg._tap(self, f"tm:rv:{rc.id}:1", USERS[2])
         now = {p["key"]: t["no"] for t in _svc().view(self._rc())["teams"] for p in t["players"]}
@@ -970,6 +975,11 @@ class TestPublishedVersionsSurfaces(_Base):
         self.assertEqual([v["no"] for v in vs], [1])
         page = self.client.get(f"/api/v1/web/group/{self.token}").json()
         self.assertEqual(page["rollcalls"][0]["teams"]["versions"][0]["no"], 1)
+        log = page["rollcalls"][0]["teams"]["changes_log"]
+        self.assertEqual([(c["by"], c["text"]) for c in log][:3],
+                         [("User2", "reshuffled the teams"), ("User1", "published the teams (v1)"),
+                          ("User1", "made 2 teams")])
+        self.assertEqual(log, _svc().recent_changes(self._rc()), "the same list Telegram shows")
         r = self._post(rc.id, {"action": "restore", "version": 1}, USERS[2]["id"])
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["versions"][0]["changes"], [])

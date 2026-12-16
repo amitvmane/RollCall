@@ -2040,48 +2040,24 @@ class TestErcConcurrencyLock(unittest.IsolatedAsyncioTestCase):
 
 
 # ---------------------------------------------------------------------------
-# H2: Deleting a proxy user purges their ghost_records row
+# H2 (reversed 2026-12-16): taking a guest off one list keeps their no-shows
 # ---------------------------------------------------------------------------
 
-class TestProxyDeleteCleansGhostRecord(unittest.TestCase):
+class TestProxyDeleteKeepsGhostRecord(unittest.TestCase):
     """
-    db.py delete_user_by_name: after deleting a proxy from proxy_users, the
-    matching ghost_records row must also be removed so the user stops
-    appearing on the /absent_stats leaderboard.
+    db.py delete_user_by_name used to delete the guest's ghost_records row
+    when they were taken off ONE open list, wiping every no-show they had
+    (and the absence-limit check with it). Their record stays now; the
+    behaviour is tested in integration_tests/test_guest_name_capitals.py.
     """
 
-    def test_source_ghost_records_delete_on_proxy_removal(self):
-        """Source must delete from ghost_records when proxy_users row is removed."""
+    def test_source_does_not_delete_ghost_records(self):
         module_path = os.path.join(
             os.path.dirname(__file__), "..", "rollCall", "db.py"
         )
         with open(module_path) as f:
             source = f.read()
-
-        self.assertIn(
-            "DELETE FROM ghost_records",
-            source,
-            "delete_user_by_name must delete from ghost_records when a proxy is removed"
-        )
-        self.assertIn(
-            "proxy_name",
-            source,
-            "ghost_records deletion must filter by proxy_name"
-        )
-
-    def test_source_uses_subquery_for_chat_id(self):
-        """The ghost_records DELETE must resolve chat_id via rollcalls subquery."""
-        module_path = os.path.join(
-            os.path.dirname(__file__), "..", "rollCall", "db.py"
-        )
-        with open(module_path) as f:
-            source = f.read()
-
-        self.assertIn(
-            "SELECT chat_id FROM rollcalls WHERE id",
-            source,
-            "ghost_records deletion must look up chat_id via the rollcalls table"
-        )
+        self.assertNotIn("DELETE FROM ghost_records", source)
 
 
 # ---------------------------------------------------------------------------

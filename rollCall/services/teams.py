@@ -453,6 +453,29 @@ def versions(rc, v: dict | None = None) -> list[dict]:
     return out
 
 
+CHANGES_SHOWN = 5
+
+
+def recent_changes(rc, limit: int = CHANGES_SHOWN) -> list[dict]:
+    """The game's last team changes, newest first, for the 🕘 Versions view
+    on both surfaces: [{by, text, at (ISO), ago}] — "Ravi moved Amit to
+    Team B · 3 min ago". From the team log (log_change); single drags and
+    batting-order taps aren't logged, so they don't show."""
+    try:
+        rows = db.get_team_changes(rc_db_id(rc), limit)
+    except Exception:
+        logging.exception("team changes: read failed")
+        return []
+    out = []
+    for r in rows:
+        at = r.get("created_at")
+        out.append({"by": (r.get("admin_name") or "someone")[:40],
+                    "text": (r.get("details") or "")[:80],
+                    "at": at.isoformat() if hasattr(at, "isoformat") else (str(at) if at else None),
+                    "ago": ago(at)})
+    return out
+
+
 def ago(at, now: datetime | None = None) -> str:
     """'just now', '12 min ago', '3 h ago', '2 d ago' for a stored (UTC) time."""
     if not at:

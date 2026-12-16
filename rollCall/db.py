@@ -3498,15 +3498,9 @@ def delete_user_by_name(rollcall_id: int, name: str) -> bool:
             # so the feed never calls a member "(guest)".
             removed_uid, removed_name = 0, name
 
-            # When a proxy is deleted, also purge their ghost_records row so they
-            # no longer appear on the /absent_stats leaderboard.
-            if rows_deleted > 0:
-                cursor.execute(
-                    f"""DELETE FROM ghost_records
-                        WHERE proxy_name = {ph}
-                        AND chat_id = (SELECT chat_id FROM rollcalls WHERE id = {ph})""",
-                    (name, rollcall_id)
-                )
+            # Their no-show record stays: taking a guest off today's list
+            # doesn't undo the games they missed before (it used to delete
+            # the row — "Mohan" removed from one list lost every no-show).
 
             # Only try real users if no proxy was deleted
             if rows_deleted == 0:
@@ -3804,17 +3798,29 @@ def get_ghost_count(chat_id: int, user_id: int) -> int:
         return 0
 
 
+def _guest_ghost_rows(cursor, chat_id: int, proxy_name: str) -> List[Dict]:
+    """A guest's ghost_records rows, whatever the capitals: "Mohan" and
+    "mohan" are one guest (the leaderboard and /absent_stats already fold
+    them). Compared in Python — SQLite's LOWER() folds ASCII only."""
+    ph = '%s' if db_type == 'postgresql' else '?'
+    cursor.execute(
+        f"SELECT id, proxy_name, ghost_count FROM ghost_records "
+        f"WHERE chat_id = {ph} AND proxy_name IS NOT NULL", (chat_id,))
+    want = (proxy_name or "").casefold()
+    rows = [dict(r) for r in cursor.fetchall()]
+    rows = [r for r in rows if (r["proxy_name"] or "").casefold() == want]
+    # The row that takes a new mark or a forgive: the one with the most, then oldest.
+    rows.sort(key=lambda r: (-(r["ghost_count"] or 0), r["id"]))
+    return rows
+
+
 def get_ghost_count_by_proxy_name(chat_id: int, proxy_name: str) -> int:
-    """Return the ghost count for a proxy user in a chat (0 if no record)."""
+    """Return the ghost count for a guest in a chat (0 if no record),
+    every capitalisation of the name together."""
     try:
         with _cursor() as cursor:
-            ph = '%s' if db_type == 'postgresql' else '?'
-            cursor.execute(
-                f"SELECT ghost_count FROM ghost_records WHERE chat_id = {ph} AND proxy_name = {ph}",
-                (chat_id, proxy_name)
-            )
-            row = cursor.fetchone()
-            return row[0] if row else 0
+            return sum(int(r["ghost_count"] or 0)
+                       for r in _guest_ghost_rows(cursor, chat_id, proxy_name))
     except Exception as e:
         logging.exception(f"Error getting ghost count by proxy name: {e}")
         return 0
@@ -3827,6 +3833,18 @@ def increment_ghost_count(chat_id: int, user_id: int, user_name: str, proxy_name
     """
     try:
         with _cursor(commit=True) as cursor:
+            if proxy_name:
+                # A guest already on record under other capitals keeps
+                # that row ("mohan" marked after "Mohan" → Mohan's row).
+                known = _guest_ghost_rows(cursor, chat_id, proxy_name)
+                if known:
+                    ph = '%s' if db_type == 'postgresql' else '?'
+                    cursor.execute(
+                        f"UPDATE ghost_records SET ghost_count = ghost_count + 1, user_name = {ph}, "
+                        f"last_ghosted_at = CURRENT_TIMESTAMP WHERE id = {ph}",
+                        (user_name, known[0]["id"]))
+                    logging.info(f"Incremented ghost count for guest {known[0]['proxy_name']} in chat {chat_id}")
+                    return True
             if db_type == 'postgresql':
                 if proxy_name:
                     cursor.execute(
@@ -3896,10 +3914,10 @@ def reset_ghost_count(chat_id: int, user_id: int, proxy_name: str = None) -> boo
         with _cursor(commit=True) as cursor:
             ph = '%s' if db_type == 'postgresql' else '?'
             if proxy_name:
-                cursor.execute(
-                    f"UPDATE ghost_records SET ghost_count = 0, last_ghosted_at = NULL WHERE chat_id = {ph} AND proxy_name = {ph}",
-                    (chat_id, proxy_name)
-                )
+                for r in _guest_ghost_rows(cursor, chat_id, proxy_name):
+                    cursor.execute(
+                        f"UPDATE ghost_records SET ghost_count = 0, last_ghosted_at = NULL WHERE id = {ph}",
+                        (r["id"],))
             else:
                 cursor.execute(
                     f"UPDATE ghost_records SET ghost_count = 0, last_ghosted_at = NULL WHERE chat_id = {ph} AND user_id = {ph}",
@@ -3930,7 +3948,12 @@ def decrement_ghost_count(chat_id: int, user_id: int, proxy_name: str = None) ->
                 f"WHERE chat_id = {ph} AND "
             )
             if proxy_name:
-                cursor.execute(sql + f"proxy_name = {ph}", (chat_id, proxy_name))
+                # One forgive, on the row with the most (any capitals) —
+                # an exact-name match missed "Mohan"'s row for "mohan".
+                rows = [r for r in _guest_ghost_rows(cursor, chat_id, proxy_name)
+                        if (r["ghost_count"] or 0) > 0]
+                if rows:
+                    cursor.execute(sql + f"id = {ph}", (chat_id, rows[0]["id"]))
             else:
                 cursor.execute(sql + f"user_id = {ph}", (chat_id, user_id))
             return True
@@ -4446,11 +4469,26 @@ def get_user_ghost_count_by_name(chat_id: int, user_name: str) -> Optional[Dict]
         with _cursor() as cursor:
             ph = '%s' if db_type == 'postgresql' else '?'
             cursor.execute(
-                f"SELECT user_id, proxy_name, user_name, ghost_count FROM ghost_records WHERE chat_id = {ph} AND (user_name = {ph} OR proxy_name = {ph})",
-                (chat_id, user_name, user_name)
+                f"SELECT user_id, proxy_name, user_name, ghost_count FROM ghost_records WHERE chat_id = {ph}",
+                (chat_id,)
             )
-            row = cursor.fetchone()
-            return dict(row) if row else None
+            # Any capitals; a guest's rows under several capitalisations
+            # report their total (reset_ghost_count clears them all).
+            # An exact match wins, as before (a member and a guest can share
+            # a name); then any capitals.
+            want = (user_name or "").casefold()
+            rows = [dict(r) for r in cursor.fetchall()]
+            hits = ([r for r in rows if user_name in (r["user_name"], r["proxy_name"])]
+                    or [r for r in rows if (r["user_name"] or "").casefold() == want
+                        or (r["proxy_name"] or "").casefold() == want])
+            if not hits:
+                return None
+            hit = hits[0]
+            if hit["proxy_name"]:
+                same = [r for r in rows
+                        if (r["proxy_name"] or "").casefold() == hit["proxy_name"].casefold()]
+                return {**hit, "ghost_count": sum(int(r["ghost_count"] or 0) for r in same)}
+            return hit
     except Exception as e:
         logging.exception(f"Error looking up ghost record by name: {e}")
         return None
@@ -5309,7 +5347,7 @@ def get_group_attendance_totals(chat_id: int) -> Dict:
                 out['real_participants']     = int(row[1] or 0)
 
         cursor.execute(f"""
-            SELECT COUNT(*), COUNT(DISTINCT pu.name)
+            SELECT COUNT(*), COUNT(DISTINCT LOWER(pu.name))
             FROM proxy_users pu
             JOIN rollcalls r ON pu.rollcall_id = r.id
             WHERE r.chat_id = {ph} AND {_completed_sql('r')} AND {_proxy_played_sql('pu', 'r')}
@@ -5408,7 +5446,7 @@ def get_bot_attendance_totals() -> Dict:
                 out['real_participants']     = int(row[1] or 0)
 
         cursor.execute(f"""
-            SELECT COUNT(*), COUNT(DISTINCT pu.name)
+            SELECT COUNT(*), COUNT(DISTINCT LOWER(pu.name))
             FROM proxy_users pu JOIN rollcalls r ON pu.rollcall_id = r.id
             WHERE {_completed_sql('r')} AND {_proxy_played_sql('pu', 'r')}
         """)
@@ -5442,7 +5480,7 @@ def find_proxy_in_chat(chat_id: int, name: str) -> bool:
             cursor.execute(f"""
                 SELECT 1 FROM proxy_users pu
                 JOIN rollcalls r ON pu.rollcall_id = r.id
-                WHERE r.chat_id = {ph} AND pu.name = {ph}
+                WHERE r.chat_id = {ph} AND LOWER(pu.name) = LOWER({ph})
                 LIMIT 1
             """, (chat_id, name))
             return cursor.fetchone() is not None
@@ -8465,6 +8503,17 @@ def count_team_versions(rollcall_id: int) -> int:
         cursor.execute(f"SELECT COUNT(*) AS n FROM rollcall_team_versions WHERE rollcall_id = {ph()}",
                        (rollcall_id,))
         return int(cursor.fetchone()["n"] or 0)
+
+
+def get_team_changes(rollcall_id: int, limit: int = 5) -> List[Dict]:
+    """A game's latest team changes, newest first: the activity-log rows
+    services/teams.log_change writes ({admin_name, details, created_at})."""
+    with _cursor() as cursor:
+        cursor.execute(
+            f"SELECT admin_name, details, created_at FROM admin_actions "
+            f"WHERE rollcall_id = {ph()} AND action_type = 'teams' "
+            f"ORDER BY id DESC LIMIT {int(limit)}", (rollcall_id,))
+        return [dict(r) for r in cursor.fetchall()]
 
 
 def clear_team_versions(rollcall_id: int) -> int:

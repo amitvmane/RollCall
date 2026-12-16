@@ -61,6 +61,19 @@ def _find_by_user_id(rc, user_id) -> list:
     return found
 
 
+def _guest_spelling(rc, name: str) -> str:
+    """"/delete_user mohan" removes the guest listed as "Mohan": capitals
+    never make a different guest. An exact name (guest or member) is used as
+    typed; otherwise the one guest whose name matches in any capitals."""
+    people = rc.allNames + rc.inList + rc.outList + rc.maybeList + rc.waitList
+    if any(u.user_id == name or u.name == name or getattr(u, "username", None) == name.lstrip("@")
+           for u in people):
+        return name
+    hits = {u.user_id for u in people
+            if isinstance(u.user_id, str) and u.user_id.casefold() == name.casefold()}
+    return hits.pop() if len(hits) == 1 else name
+
+
 def delete_user_from_rollcall(
     chat_id: int,
     rc_number: int,
@@ -114,7 +127,7 @@ def delete_user_from_rollcall(
             rc._load_users_from_db()
         elif not rc.delete_user(target.user_id):
             raise incorrectParameter(f"User '{name}' not found in rollcall #{rc_number + 1}.")
-    elif not rc.delete_user(name):
+    elif not rc.delete_user(_guest_spelling(rc, name.strip())):
         raise incorrectParameter(f"User '{name}' not found in rollcall #{rc_number + 1}.")
     promoted = fill_waitlist_slots(rc)
     rc.save()

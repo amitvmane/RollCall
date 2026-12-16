@@ -414,9 +414,14 @@ async def _monthly_digests() -> None:
             continue
         month = now.strftime("%Y-%m")
         stamp_key = f"monthly_digest:{chat_id}"
-        if _db.get_system_config(stamp_key) == month:
+        # The yearly review has its own stamp: a restart after the card was
+        # stamped but before the review posted must still post the review
+        # (checking only this stamp skipped it for good).
+        month_done = _db.get_system_config(stamp_key) == month
+        if month_done and now.month != 1:
             continue
-        _db.set_system_config(stamp_key, month)
+        if not month_done:
+            _db.set_system_config(stamp_key, month)
 
         start_s, end_s, label = _prev_month_window(now)
         last = now.date().replace(day=1) - timedelta(days=1)
@@ -428,7 +433,7 @@ async def _monthly_digests() -> None:
         # services/review (each game once per person, merged names folded,
         # games filed by the day they were played).
         try:
-            if not quiet:
+            if not quiet and not month_done:
                 r = review_svc.month_review(chat_id, last.year, last.month, now=now.date())
                 if r["game_count"] >= 2:
                     from utils.card_gen import month_wrapup_card
@@ -458,7 +463,7 @@ async def _monthly_digests() -> None:
         # Dues statement — money post, always sends (ledger durability rule).
         try:
             chat_row = _db.get_or_create_chat(chat_id)
-            if chat_row.get("dues_enabled"):
+            if chat_row.get("dues_enabled") and not month_done:
                 txns = _db.get_fund_transactions_between(chat_id, start_s, end_s)
                 if txns:
                     inflow = sum(t["amount"] for t in txns if t["amount"] > 0)
@@ -487,9 +492,11 @@ async def _yearly_review(chat_id: int, year: int, today, group_name: str, quiet:
     try:
         r = review_svc.year_review(chat_id, year, now=today)
         body = review_svc.text(r, group_name) if r["game_count"] >= 2 else None
+        # Stamped either way: a year with nothing to post is settled too
+        # (the January runs would otherwise recount it every tick).
+        _db.set_system_config(stamp_key, str(year))
         if body is None:
             return
-        _db.set_system_config(stamp_key, str(year))
         from bot_state import send_long
         await send_long(chat_id, body)
         logging.info(f"[periodic] {year} review posted for chat {chat_id}")

@@ -1536,6 +1536,10 @@ function _teamVersionsHtml(t,canEdit){
     (canEdit&&v.changes.length?`<button class="btn btn-secondary teams-btn" data-on-click="teamsRestore" data-args="${rcArgs(v.no)}">↩ Restore</button>`:"")+`</div>`).join("");
   if(_idToken&&_isWebAdmin)h+=`<button class="btn btn-secondary teams-btn" data-on-click="teamsClearVersions">🗑 Clear saved versions</button>`;
   if(t.locked)h+=`<p class="teams-sub">Unlock the teams to restore a version.</p>`;
+  // Same list as Telegram's 🕘 Versions screen (services/teams.recent_changes).
+  const cl=t.changes_log||[];
+  if(cl.length)h+=`<div class="teams-sub"><strong>📝 Last changes</strong>`+
+    cl.map(c=>`<div>• ${esc(c.by)} ${esc(c.text)}${c.ago?" · "+esc(c.ago):""}</div>`).join("")+`</div>`;
   return h+`</details>`;
 }
 // A click on <summary> runs before the browser flips `open`: remember the

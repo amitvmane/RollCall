@@ -34,7 +34,7 @@ from db import (
 )
 from bot_state import (
     bot, reply_error, safe_edit_text, safe_edit_markup,
-    send_md_fallback, _esc_md, is_chat_admin,
+    send_md_fallback, _esc_md, is_chat_admin, markup_sig,
 )
 from rollcall_manager import manager
 from services import dues as dues_svc
@@ -61,6 +61,39 @@ class _PenaltySession:
     applied_indices: Dict = field(default_factory=dict)  # tier_name → set of applied indices
     ghost_marked: Set = field(default_factory=set)    # user_id (int) or proxy_name (str)
     ghost_finalised: bool = False
+    drawn: Optional[tuple] = None   # (text, keyboard) last put on screen — live_sync compares
+
+
+def _from_ledger(session: "_PenaltySession") -> None:
+    """Applied penalties are what the ledger holds for this game, whoever
+    charged them — this panel, the web dues card, /mark_penalty. Counting
+    only this panel's own taps showed a penalty charged on the web as not
+    charged, and let the same player be charged again here."""
+    try:
+        rows = [e for e in db.get_dues_entries_for_rollcall(session.rollcall_id)
+                if e.get("entry_type") == "penalty" and e.get("chat_id") == session.chat_id]
+    except Exception:
+        logging.exception("penalty panel: ledger read failed (rc=%s)", session.rollcall_id)
+        return
+    where = {}
+    for i, m in enumerate(session.members):
+        where[("u", m["user_id"]) if m["user_id"] is not None
+              else ("p", (m["member_name"] or "").casefold())] = i
+    applied, idxs = {}, {}
+    for e in rows:
+        tier = e.get("memo") or ""
+        applied[tier] = applied.get(tier, 0) + 1
+        k = (("u", e["user_id"]) if e.get("user_id") is not None
+             else ("p", (e.get("member_name") or "").casefold()))
+        if k in where:
+            idxs.setdefault(tier, set()).add(where[k])
+    session.applied, session.applied_indices = applied, idxs
+
+
+def tier_view_now(session: "_PenaltySession") -> Tuple[str, InlineKeyboardMarkup]:
+    """The tier list as the ledger and the group's tiers stand now."""
+    _from_ledger(session)
+    return _tier_view(session, db.get_penalty_tiers(session.chat_id))
 
 
 def _locked_indices(session: "_PenaltySession", exclude_tier: Optional[str]) -> Set[int]:
@@ -230,12 +263,35 @@ async def send_penalty_panel(
         members=members,
         ghost_eligible=ghost_eligible,
     )
-    text, kb = _tier_view(session, tiers)
+    text, kb = tier_view_now(session)
+    session.drawn = (text, markup_sig(kb))
     sent = await bot.send_message(chat_id, text, parse_mode="Markdown", reply_markup=kb)
     _sessions[(chat_id, sent.message_id)] = session
     while len(_sessions) > _MAX_SESSIONS:
         _sessions.pop(next(iter(_sessions)))
     return True
+
+
+async def sync_panels(cid: int) -> None:
+    """Bring this chat's penalty panels up to date: penalties charged
+    elsewhere (web dues card, /mark_penalty, another panel), tiers added or
+    removed. A game settled elsewhere closes its panel. Only a panel on its
+    tier list, and only when what it shows changed."""
+    for (c, mid), session in list(_sessions.items()):
+        if c != cid:
+            continue
+        if db.get_game_closure(session.rollcall_id) is not None:
+            _sessions.pop((c, mid), None)
+            await safe_edit_text(cid, mid, "✅ This game is settled — its penalties are on the dues card.")
+            continue
+        if session.drawn is None:
+            continue
+        text, kb = tier_view_now(session)
+        if (text, markup_sig(kb)) == session.drawn:
+            continue
+        session.drawn = (text, markup_sig(kb))
+        await safe_edit_text(cid, mid, text, parse_mode="Markdown")
+        await safe_edit_markup(cid, mid, kb)
 
 
 # ── Callback handler ──────────────────────────────────────────────────────────
@@ -273,7 +329,9 @@ async def penalty_panel_callback(call):
                 await bot.answer_callback_query(call.id, "Tier no longer exists.")
                 return
             session.active_tier = tier_name
+            session.drawn = None          # on a tier's players: live_sync leaves it alone
             session.selections.setdefault(tier_name, set())
+            _from_ledger(session)
             text, kb = _player_view(session, tier_map[tier_name])
             await safe_edit_text(cid, mid, text, parse_mode="Markdown")
             await safe_edit_markup(cid, mid, kb)
@@ -331,7 +389,6 @@ async def penalty_panel_callback(call):
             actor_name = actor.first_name or actor.username or "Admin"
 
             applied_names = []
-            applied_idx   = set()
             errors        = []
             # Serialize with /erc, template auto-close, and manual /mark_*
             # commands — same invariant as every chat mutation (CLAUDE.md).
@@ -354,7 +411,6 @@ async def penalty_panel_callback(call):
                 res = dues_svc.charge_tier(
                     cid, rc, tier_name, [session.members[i] for i in order],
                     actor.id, actor_name)
-                applied_idx = {order[j] for j in res["applied"]}
                 applied_names = list(res["names"])
                 from bot_state import _USER_FACING_EXCEPTIONS, _GENERIC_ERROR_MSG
                 for member_name, exc in res["errors"]:
@@ -381,8 +437,6 @@ async def penalty_panel_callback(call):
                         session.ghost_marked.update(ghost_identities)
 
             count = len(applied_names)
-            session.applied[tier_name] = session.applied.get(tier_name, 0) + count
-            session.applied_indices.setdefault(tier_name, set()).update(applied_idx)
             session.selections[tier_name] = set()
             session.active_tier = None
 
@@ -396,7 +450,8 @@ async def penalty_panel_callback(call):
             if errors:
                 await bot.send_message(cid, "⚠️ Some penalties could not be applied:\n" + "\n".join(errors))
 
-            text, kb = _tier_view(session, tiers)
+            text, kb = tier_view_now(session)
+            session.drawn = (text, markup_sig(kb))
             await safe_edit_text(cid, mid, text, parse_mode="Markdown")
             await safe_edit_markup(cid, mid, kb)
             await bot.answer_callback_query(call.id, f"✅ {count} penalties applied")
@@ -404,7 +459,8 @@ async def penalty_panel_callback(call):
         # ── Back to tier list ────────────────────────────────────────────────
         elif data == f"pen_b:{rc}":
             session.active_tier = None
-            text, kb = _tier_view(session, tiers)
+            text, kb = tier_view_now(session)
+            session.drawn = (text, markup_sig(kb))
             await safe_edit_text(cid, mid, text, parse_mode="Markdown")
             await safe_edit_markup(cid, mid, kb)
             await bot.answer_callback_query(call.id)
@@ -414,10 +470,15 @@ async def penalty_panel_callback(call):
             if session.ghost_eligible and not session.ghost_finalised:
                 session.ghost_finalised = True
                 async with manager.get_chat_write_lock(cid):
-                    in_users = get_rollcall_in_users(rc)
-                    from handlers.ghost import _decrement_attended
-                    _decrement_attended(cid, rc, in_users, session.ghost_marked)
-                    mark_rollcall_absent_done(rc)
+                    # Reviewed meanwhile on the web (or another prompt):
+                    # forgiving again would take a second absence off
+                    # everyone who turned up.
+                    row = db.get_rollcall_in_chat(rc, cid)
+                    if row is not None and not row.get("absent_marked"):
+                        in_users = get_rollcall_in_users(rc)
+                        from handlers.ghost import _decrement_attended
+                        _decrement_attended(cid, rc, in_users, session.ghost_marked)
+                        mark_rollcall_absent_done(rc)
 
             title = session.title
             ghosts = set(session.ghost_marked)
@@ -489,4 +550,6 @@ async def _send_fallback_ghost_prompt(chat_id: int, rollcall_id: int, title: str
         InlineKeyboardButton("✅ No, all showed up",  callback_data=f"ghost_no_{rollcall_id}"),
     )
     title_hint = f" '{title}'" if title else ""
-    await bot.send_message(chat_id, f"👻 Did anyone ghost{title_hint}?", reply_markup=ghost_markup)
+    sent = await bot.send_message(chat_id, f"👻 Did anyone ghost{title_hint}?", reply_markup=ghost_markup)
+    from handlers.ghost import track_review
+    track_review(chat_id, rollcall_id, getattr(sent, "message_id", None))

@@ -290,7 +290,7 @@ class WebHeartbeatRequest(BaseModel):
 class WebPresenceResponse(BaseModel):
     active_now: int = 0
     total_views: int = 0
-    rev: str = Field("", description="Fingerprint of the group's lists; the page reloads when it changes")
+    rev: str = Field("", description="Fingerprint of everything the group page shows (services/sync.chat_rev); the page reloads when it changes")
 
 
 # ── Public stats schemas (no auth required, served via group token) ───────────

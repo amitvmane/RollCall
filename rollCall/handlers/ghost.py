@@ -111,6 +111,41 @@ def _late_summary(rc_db_id: int) -> str:
 LATE_FIX_WINDOW_S = 24 * 3600
 _late_fix: dict = {}
 
+# Review prompts on screen, (chat, game id) → message ids. A review finished
+# somewhere else — the web page, the penalty panel, the 7-day auto-forgive —
+# closes them (live_sync.close_finished_reviews), so a prompt is never left
+# offering buttons for a game that's done. A prompt that finishes the review
+# itself is untracked FIRST, so its own summary is never overwritten.
+_review_msgs: dict = {}
+_REVIEW_MSGS_MAX = 200
+REVIEW_CLOSED_TEXT = "✅ The no-show review for this game is done — its marks are saved."
+
+
+def track_review(cid: int, rc_db_id: int, mid) -> None:
+    if not mid:
+        return
+    _review_msgs.setdefault((cid, rc_db_id), set()).add(mid)
+    while len(_review_msgs) > _REVIEW_MSGS_MAX:
+        _review_msgs.pop(next(iter(_review_msgs)))
+
+
+def untrack_review(cid: int, rc_db_id: int, mid) -> None:
+    mids = _review_msgs.get((cid, rc_db_id))
+    if mids is not None:
+        mids.discard(mid)
+        if not mids:
+            _review_msgs.pop((cid, rc_db_id), None)
+
+
+async def close_finished_reviews(cid: int) -> None:
+    """Close this chat's review prompts whose game was reviewed elsewhere."""
+    for key in [k for k in list(_review_msgs) if k[0] == cid]:
+        row = get_rollcall_in_chat(key[1], cid)
+        if row is not None and not (row.get("absent_marked") or row.get("is_cancelled")):
+            continue
+        for mid in _review_msgs.pop(key, set()):
+            await safe_edit_text(cid, mid, REVIEW_CLOSED_TEXT)
+
 
 def _late_fix_open(cid: int, rc_db_id: int) -> bool:
     entry = _late_fix.get((cid, rc_db_id))
@@ -466,11 +501,16 @@ async def ghost_callback_handler(call):
                 await bot.answer_callback_query(
                     call.id, "That session isn't part of this group.", show_alert=True)
                 return
+            if data.startswith(("ghost_no_", "ghost_done_")):
+                untrack_review(cid, rc_ref, call.message.message_id)   # it closes itself
+            elif not data.startswith("mabs_sel_") or not rc_row.get("absent_marked"):
+                track_review(cid, rc_ref, call.message.message_id)
             # A cancelled game has no no-shows. /mark_absent no longer lists
             # one, but a prompt posted before the cancel keeps its buttons —
             # and "No, all showed up" would forgive absences for a game
             # nobody played.
             if rc_row.get("is_cancelled"):
+                untrack_review(cid, rc_row["id"], call.message.message_id)
                 mark_rollcall_absent_done(rc_row["id"])
                 await bot.answer_callback_query(call.id, "That game was cancelled — nothing to review.")
                 await safe_edit_text(cid, call.message.message_id,
@@ -481,6 +521,7 @@ async def ghost_callback_handler(call):
             # an unanswered one outlives the auto-forgive sweep — answering
             # it again would count every no-show and every forgiveness twice.
             if rc_row.get("absent_marked"):
+                untrack_review(cid, rc_row["id"], call.message.message_id)
                 await bot.answer_callback_query(call.id, "This session was already reviewed.")
                 await safe_edit_text(cid, call.message.message_id,
                                      "✅ This session has already been reviewed.")

@@ -301,6 +301,17 @@ def _ts() -> str:
 
 # ── Graceful edit helpers ─────────────────────────────────────────────────────
 
+def markup_sig(kb) -> str:
+    """What a keyboard shows, comparable: button texts, callbacks and links
+    (live_sync redraws a message only when this or its text changed)."""
+    rows = getattr(kb, "keyboard", None) or []
+    out = []
+    for row in rows:
+        for b in (row if isinstance(row, (list, tuple)) else [row]):
+            out.append((getattr(b, "text", ""), getattr(b, "callback_data", None), getattr(b, "url", None)))
+    return repr(out)
+
+
 async def safe_edit_text(cid: int, msg_id: int, text: str, reply_markup=None, parse_mode: str = None) -> bool:
     """Edit a message text; swallow failures gracefully (log WARNING, return False).
 

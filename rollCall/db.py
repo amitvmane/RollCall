@@ -48,6 +48,32 @@ except ImportError:
     HAS_POSTGRES = False
 
 import sqlite3
+
+# Every COMMIT, on any connection, whichever function made it, bumps this —
+# services/sync caches each group's fingerprint until something was written.
+_write_seq = [0]
+
+
+def write_seq() -> int:
+    return _write_seq[0]
+
+
+class _CountingSqlite(sqlite3.Connection):
+    def commit(self):
+        super().commit()
+        _write_seq[0] += 1
+
+
+def _counting_pg_connection():
+    import psycopg2.extensions as _ext
+
+    class _CountingPg(_ext.connection):
+        def commit(self):
+            super().commit()
+            _write_seq[0] += 1
+    return _CountingPg
+
+
 from config import DATABASE_URL
 from exceptions import databaseError
 
@@ -130,7 +156,8 @@ def init_postgresql():
         # else in this file. See the import comment above for why DictCursor
         # specifically (not RealDictCursor).
         db_pool = ThreadedConnectionPool(minconn=minconn, maxconn=maxconn, dsn=DATABASE_URL,
-                                          cursor_factory=DictCursor)
+                                          cursor_factory=DictCursor,
+                                          connection_factory=_counting_pg_connection())
         _pool_max = maxconn
         logging.info(f"PostgreSQL connection pool created (min={minconn}, max={maxconn})")
     except Exception as e:
@@ -158,7 +185,7 @@ def init_sqlite():
     # Extract database path from URL
     db_path = DATABASE_URL.replace('sqlite:///', '')
     try:
-        db_conn = sqlite3.connect(db_path, check_same_thread=False)
+        db_conn = sqlite3.connect(db_path, check_same_thread=False, factory=_CountingSqlite)
         db_conn.row_factory = sqlite3.Row
         # WAL mode: allows concurrent readers while a writer is mid-transaction
         # (the default rollback-journal mode holds an exclusive lock that
@@ -224,7 +251,7 @@ def get_connection():
         # real one. MEMORY_MODE is dev/test-only, so just reuse db_conn.
         return db_conn
     if not hasattr(_thread_local, "conn"):
-        _thread_local.conn = sqlite3.connect(path, check_same_thread=True)
+        _thread_local.conn = sqlite3.connect(path, check_same_thread=True, factory=_CountingSqlite)
         _thread_local.conn.row_factory = sqlite3.Row
         _enable_wal(_thread_local.conn)
     return _thread_local.conn

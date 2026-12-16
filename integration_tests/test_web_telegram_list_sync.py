@@ -66,7 +66,8 @@ class TestListsFingerprint(IntegrationBase):
         token = web_svc.get_group_web_token(CHAT_ID)
         with patch.dict(os.environ, {"TELEGRAM_TOKEN": BOT_TOKEN}):
             d = TestClient(app).get(f"/api/v1/web/group/{token}/presence").json()
-        self.assertEqual(d["rev"], web_svc.lists_rev(CHAT_ID))
+        from services import sync as sync_svc
+        self.assertEqual(d["rev"], sync_svc.chat_rev(CHAT_ID))   # lists + everything else shown
         self.assertEqual(len(d["rev"]), 16)
 
 

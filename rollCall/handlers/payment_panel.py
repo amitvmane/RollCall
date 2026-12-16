@@ -34,13 +34,13 @@ import logging
 import zlib
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 import db
 from bot_state import (
-    bot, reply_error, safe_edit_text, safe_edit_markup, send_md_fallback,
+    bot, reply_error, safe_edit_text, safe_edit_markup, send_md_fallback, markup_sig,
     _esc_md, _pending_payment_input, _prune_pending, _pending_live, is_chat_admin,
 )
 from rollcall_manager import manager
@@ -57,6 +57,7 @@ _MAX_LISTED = 20   # no pagination in this round — same scope boundary as the 
 class _PaymentSession:
     chat_id: int
     balances: List[dict]  # [{"user_id":.., "member_name":.., "balance":..}, ...] index-stable
+    drawn: Optional[tuple] = None   # (text, keyboard) of the list on screen; None = on a person
 
 # keyed by (chat_id, message_id)
 _sessions: Dict[tuple, _PaymentSession] = {}
@@ -141,6 +142,7 @@ async def send_payment_panel(chat_id: int) -> None:
     balances = [b for b in balances if b["balance"] > 0][:_MAX_LISTED]
     session = _PaymentSession(chat_id=chat_id, balances=balances)
     text, kb = _list_view(session)
+    session.drawn = (text, markup_sig(kb))
     sent = await bot.send_message(chat_id, text, parse_mode="Markdown", reply_markup=kb)
     _sessions[(chat_id, sent.message_id)] = session
     while len(_sessions) > _MAX_SESSIONS:
@@ -161,12 +163,37 @@ async def _payment_role(call):
     return None
 
 
-async def _refresh_list(cid: int, mid: int, session: "_PaymentSession") -> None:
-    session.balances = [b for b in dues_svc.all_dues(cid, nonzero_only=True)["balances"]
+def _list_now(session: "_PaymentSession") -> Tuple[str, InlineKeyboardMarkup]:
+    session.balances = [b for b in dues_svc.all_dues(session.chat_id, nonzero_only=True)["balances"]
                         if b["balance"] > 0][:_MAX_LISTED]
-    text, kb = _list_view(session)
+    return _list_view(session)
+
+
+async def _refresh_list(cid: int, mid: int, session: "_PaymentSession") -> None:
+    text, kb = _list_now(session)
+    session.drawn = (text, markup_sig(kb))
     await safe_edit_text(cid, mid, text, parse_mode="Markdown")
     await safe_edit_markup(cid, mid, kb)
+
+
+async def sync_panels(cid: int) -> None:
+    """Bring this chat's "Who still owes" lists up to date with the ledger —
+    a payment marked on the web, by /mark_paid or on another of these
+    panels. Only a panel showing the list (not one open on a person), and
+    only when what it shows changed."""
+    for (c, mid), session in list(_sessions.items()):
+        if c != cid or session.drawn is None:
+            continue
+        # Don't re-sort the list under a tap in flight: a person picked from
+        # it is re-found by key (_resolve_row), so a redraw is safe anyway.
+        balances_before = session.balances
+        text, kb = _list_now(session)
+        if (text, markup_sig(kb)) == session.drawn:
+            session.balances = balances_before
+            continue
+        session.drawn = (text, markup_sig(kb))
+        await safe_edit_text(cid, mid, text, parse_mode="Markdown")
+        await safe_edit_markup(cid, mid, kb)
 
 
 # ── Callback handler ──────────────────────────────────────────────────────────
@@ -206,6 +233,7 @@ async def payment_panel_callback(call):
         idx, _ = found
 
         if data.startswith("pay_pick:"):
+            session.drawn = None   # on one person now: live_sync leaves it alone
             text, kb = _player_action_view(session, idx)
             await safe_edit_text(cid, mid, text, parse_mode="Markdown")
             await safe_edit_markup(cid, mid, kb)
@@ -233,6 +261,7 @@ async def payment_panel_callback(call):
             await bot.answer_callback_query(call.id, "✅ Marked paid")
 
         elif data.startswith("pay_partial:"):
+            session.drawn = None   # on one person now: live_sync leaves it alone
             row = session.balances[idx]
             _prune_pending(_pending_payment_input)
             _pending_payment_input[(cid, call.from_user.id)] = {
@@ -248,12 +277,14 @@ async def payment_panel_callback(call):
             await safe_edit_markup(cid, mid, InlineKeyboardMarkup())
 
         elif data.startswith("pay_history:"):
+            session.drawn = None   # on one person now: live_sync leaves it alone
             text, kb = _history_view(session, idx)
             await safe_edit_text(cid, mid, text, parse_mode="Markdown")
             await safe_edit_markup(cid, mid, kb)
             await bot.answer_callback_query(call.id)
 
         elif data.startswith("pay_back:"):
+            session.drawn = None   # on one person now: live_sync leaves it alone
             text, kb = _player_action_view(session, idx)
             await safe_edit_text(cid, mid, text, parse_mode="Markdown")
             await safe_edit_markup(cid, mid, kb)

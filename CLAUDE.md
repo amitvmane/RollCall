@@ -227,17 +227,31 @@ ledger rows unchanged since last night) and run in three places:
   sees, running commit vs checkout, on the newest backup) → ask → build.
 A new invariant goes in `data_audit.py` with a "break it, it bites" test.
 
-## Web and Telegram show the same lists
+## Web and Telegram show the same data (ALL of it)
 
-Both read the same in-memory rollcalls (one process); what can drift is the
-redraw. Every web/API change to a list calls `mirror_panel_to_telegram(...,
-rollcall_id=…)` — the panel number is found at redraw time (a number worked
-out earlier goes stale when another rollcall closes) — and web replies are
-built from the rollcall by id (`api/routes/web._rollcall_now`). The other
-way: `/presence` (polled every 20 s) carries `services/web.lists_rev`, an
-in-memory fingerprint of every open list, title, time, place, fee and limit;
-the page reloads when it changes, never mid-typing/drag, and on return when
-hidden. A new list-changing route must mirror by id.
+Both read the same data (one process); what drifts is what is already on
+screen. Two mechanisms, one per direction:
+- **Web page:** `/presence` (polled every 20 s) carries
+  `services/sync.chat_rev` — open lists in memory + one query per table the
+  group's pages show, cached until the next commit (`db.write_seq`, counted
+  on every connection). A new rev re-runs `_syncPage` (group, admin cards,
+  dues/settle, open admin section, recap) — never mid-typing/drag, not for
+  60 s after a form was touched. EVERY table is in `sync.SHOWN` or
+  `sync.NOT_SHOWN` (with why); `test_everything_in_sync.py` fails on a new
+  table in neither. Leave out columns that change without anything visible
+  changing (sent-stamps, last_seen), or every page reloads for nothing.
+- **Telegram:** `live_sync.py` (every 5 s) redraws the panel when its text or
+  buttons differ from what it last showed (`lifecycle._panel_drawn`, memory
+  only), and — when the chat's rev moved — team sheets, "Who still owes"
+  (`payment_panel.sync_panels`), penalty panels (`penalty_panel.sync_panels`:
+  applied counts and locks come from the ledger, closed once the game is
+  settled) and no-show review prompts (`ghost._review_msgs`, closed when the
+  game was reviewed elsewhere; a prompt that finishes the review untracks
+  itself first). Edits only, only what changed; a view open on one person or
+  tier is left alone. Command replies (/stats …) are answers at a moment.
+Web/API list changes still mirror at once with `mirror_panel_to_telegram(...,
+rollcall_id=…)`; web replies are built by id (`api/routes/web._rollcall_now`).
+A new live Telegram message must record what it drew and join live_sync.
 
 ## Guest names: capitals never make a different guest
 

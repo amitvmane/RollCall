@@ -2627,21 +2627,45 @@ async function fetchPresence() {
   } catch(_) {}
 }
 
-// Lists in step with Telegram: the presence poll carries a fingerprint of
-// the group's lists (services/web.lists_rev). When it changes — a vote in
-// Telegram, the API, another tab — the page reloads, never mid-typing or
-// mid-drag (_refreshOnReturn waits for that) and only while on screen; a
-// hidden page reloads when it comes back (visibilitychange).
-let _listsRev=null;
+// Everything on the page follows the group (services/sync.chat_rev): the
+// 20 s presence poll carries a fingerprint of all of it — lists, teams,
+// settings, dues, stats, no-shows, admin lists — and a new one redraws what
+// is on screen, whichever surface (Telegram, another browser, the API) made
+// the change. Only while on screen (a hidden page reloads when it comes
+// back); never mid-typing or mid-drag, and not for a minute after a form
+// was touched (ticked boxes in a half-done settle are not thrown away).
+let _listsRev=null,_formTouchedAt=0;
+const FORM_SYNC_QUIET_MS=60000;
+["input","change"].forEach(ev=>document.addEventListener(ev,e=>{
+  const t=e.target;
+  if(t&&/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName||""))_formTouchedAt=Date.now();
+},true));
 async function _syncLists(rev){
   if(!rev)return;
   if(_listsRev===null){_listsRev=rev;return;}
   if(rev===_listsRev||!IS_GROUP||!groupData||document.visibilityState!=="visible"
-     ||_returnBusy||_busyOnPage())return;
+     ||_returnBusy||_busyOnPage()||Date.now()-_formTouchedAt<FORM_SYNC_QUIET_MS)return;
   _returnBusy=true;
-  try{await loadGroup();_listsRev=rev;}   // a failed reload tries again next poll
+  try{await _syncPage();_listsRev=rev;}   // a failed reload tries again next poll
   catch(e){/* keep what's on screen */}
   finally{_returnBusy=false;}
+}
+async function _syncPage(){
+  await loadGroup();                      // lists, teams, activity, stats card, membership
+  const extra=[];
+  // Settings cards, admin lists and the dues/settle cards are drawn by the
+  // admin check; a member's dues card is loaded on its own.
+  extra.push(_isWebAdmin?_checkWebAdmin():loadDuesSection());
+  if(_view==="stats")extra.push(loadMyRecap());
+  if(_view==="admin"&&_adminSection&&ADMIN_SECTIONS[_adminSection]&&ADMIN_SECTIONS[_adminSection].load)
+    extra.push(_reloadAdminSection(_adminSection));
+  await Promise.all(extra.map(p=>Promise.resolve(p).catch(()=>{})));
+}
+// Sections that keep their list in a cache: drop it, then load as on open.
+function _reloadAdminSection(name){
+  if(name==="templates")_templatesCache=null;
+  if(name==="merge")_identitiesCache=null;
+  return ADMIN_SECTIONS[name].load();
 }
 
 if (IS_GROUP) {

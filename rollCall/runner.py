@@ -204,6 +204,7 @@ def validate_environment():
 _health_state = {
     "scheduler_task": None,        # asyncio.Task for check_template_schedules
     "prune_task": None,            # asyncio.Task for memory_prune_loop
+    "live_sync_task": None,        # asyncio.Task for live_sync.live_sync_loop
     "api_task": None,              # asyncio.Task for REST API uvicorn server (opt-in)
     "last_error_at": None,         # ISO timestamp of last unhandled exception
     "last_error_msg": None,        # one-line summary
@@ -1035,6 +1036,13 @@ async def main():
     _prune_task.add_done_callback(_log_task_exc)
     _health_state["prune_task"] = _prune_task
     logger.info("✅ Memory prune loop started")
+
+    # Live Telegram messages (panels, sheets, who-owes, penalties, review
+    # prompts) follow changes made from any surface — live_sync.py.
+    from live_sync import live_sync_loop
+    _sync_task = asyncio.create_task(live_sync_loop())
+    _sync_task.add_done_callback(_log_task_exc)
+    _health_state["live_sync_task"] = _sync_task
 
     # Get bot information — non-fatal: Telegram may be temporarily unreachable
     # (network block, outage) but the REST API / web voting should still work.

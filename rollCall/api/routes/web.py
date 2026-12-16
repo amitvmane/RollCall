@@ -326,9 +326,10 @@ async def web_group_presence(
     try:
         chat = _db.get_chat_by_group_web_token(group_token)
         if chat:
-            rev = web_svc.lists_rev(int(chat["chat_id"]))
+            from services import sync as sync_svc
+            rev = sync_svc.chat_rev(int(chat["chat_id"]))
     except Exception:
-        logging.exception("lists_rev failed")
+        logging.exception("chat_rev failed")
     return WebPresenceResponse(
         active_now=presence_svc.active_count(group_token),
         total_views=_db.get_group_view_count(group_token),

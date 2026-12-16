@@ -13,7 +13,7 @@ import pytz
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 from bot_state import (
-    bot, best_effort, _panel_msg_ids, _pending_deletes, _pending_overrides,
+    bot, best_effort, _panel_msg_ids, _pending_deletes, _pending_overrides, markup_sig,
     _pending_cancel_reason, _prune_pending, _pending_live,
     _log_task_exc,
     _is_rate_limited, _get_display_name, format_mention_with_name,
@@ -219,8 +219,13 @@ async def _post_end_cleanup(cid: int, ended_number: int, result: dict, rc_title:
             ),
         )
         title_hint = f" for '{rc_title}'" if rc_title else ""
-        await best_effort(bot.send_message(cid, f"📋 Anyone late or a no-show{title_hint}?",
-                                           reply_markup=ghost_markup), "ghost prompt", cid)
+        try:
+            sent = await bot.send_message(cid, f"📋 Anyone late or a no-show{title_hint}?",
+                                          reply_markup=ghost_markup)
+            from handlers.ghost import track_review
+            track_review(cid, result["ghost_rc_db_id"], getattr(sent, "message_id", None))
+        except Exception:
+            logging.exception("ghost prompt not sent (chat=%s)", cid)
 
     updated_rollcalls = manager.get_rollcalls(cid)
     # Only when a number actually changed: ending the last rollcall used to
@@ -438,6 +443,12 @@ async def _refresh_team_sheets(cid: int, rc_id) -> None:
         spawn(refresh_sheets(cid, rc_id))
 
 
+# What each panel last showed, (chat, rollcall id) → (text, keyboard). The
+# live_sync loop redraws a panel whose rollcall no longer matches it — a
+# change that reached the rollcall without a redraw, from any surface.
+_panel_drawn: dict = {}
+
+
 async def _render_panel(cid: int, rc_number: int, rc, force_new: bool = False) -> None:
     """Draw the panel from `rc` as it is now (sends are paced below — see
     chat_outbox.install_request_pacing)."""
@@ -448,6 +459,7 @@ async def _render_panel(cid: int, rc_number: int, rc, force_new: bool = False) -
 
     text = _build_panel_text(rc, rc_number)
     markup = await get_status_keyboard(rc_number, cid)
+    drawn_key = (cid, _rc_db_id(rc))
 
     if not force_new:
         existing_msg_id = _panel_msg_ids.get(key)
@@ -456,10 +468,12 @@ async def _render_panel(cid: int, rc_number: int, rc, force_new: bool = False) -
             forget_message(cid, existing_msg_id)   # the panel takes back a ⚽ Teams view
             try:
                 await bot.edit_message_text(text, cid, existing_msg_id, reply_markup=markup)
+                _panel_drawn[drawn_key] = (text, markup_sig(markup))
                 return
             except Exception as e:
                 err = str(e).lower()
                 if "message is not modified" in err:
+                    _panel_drawn[drawn_key] = (text, markup_sig(markup))
                     return
                 if chat_outbox.is_rate_limited(e):
                     # Telegram is throttling this chat. Posting a whole new
@@ -471,6 +485,7 @@ async def _render_panel(cid: int, rc_number: int, rc, force_new: bool = False) -
     sent = await bot.send_message(cid, text, reply_markup=markup)
     _panel_msg_ids[key] = sent.message_id
     _persist_panel_msg_id(rc, sent.message_id)
+    _panel_drawn[drawn_key] = (text, markup_sig(markup))
 
 
 async def show_panel_for_rollcall(chat_id: int, rc_number: int, force_new: bool = False):

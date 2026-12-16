@@ -100,13 +100,22 @@ class TestPenaltyPanelTierExclusivity(unittest.IsolatedAsyncioTestCase):
         self.assertIn(0, self.session.selections["ditch"])
 
     async def test_applied_player_stays_locked_out_of_other_tiers(self):
-        with patch("handlers.penalty_panel.dues_svc.mark_penalty") as mp:
+        # Applied = what the ledger holds for the game (whoever charged it).
+        ledger = []
+        def _charge(chat_id, tier, name, *a, **k):
+            ledger.append({"chat_id": chat_id, "entry_type": "penalty", "memo": tier,
+                           "user_id": 1 if name == "Alice" else 2, "member_name": name})
+        with patch("handlers.penalty_panel.dues_svc.mark_penalty", side_effect=_charge) as mp, \
+             patch("handlers.penalty_panel.db.get_dues_entries_for_rollcall", side_effect=lambda rc: list(ledger)), \
+             patch("services.dues.db.get_penalty_tier", side_effect=lambda c, n: next(t for t in self.tiers if t["name"] == n)), \
+             patch("services.dues.db.get_game_closure", return_value=None), \
+             patch("handlers.penalty_panel.db.get_game_closure", return_value=None):
             self.session.active_tier = "late"
             self.session.selections["late"] = {0}
             await self.pp.penalty_panel_callback(_call("pen_a:1"))
             mp.assert_called_once()
 
-        self.assertIn(0, self.session.applied_indices["late"])
+            self.assertIn(0, self.session.applied_indices["late"])
 
         # Alice (idx 0) is now locked out of the ditch tier
         self.session.active_tier = "ditch"

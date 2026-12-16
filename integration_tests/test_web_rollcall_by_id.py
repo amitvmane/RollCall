@@ -71,6 +71,27 @@ class TestWebActionsByRollcallId(unittest.TestCase):
         self.assertEqual(r.status_code, 201, r.text)
         self.assertEqual([u.name for u in self.manager.get_rollcall(CHAT_ID, 0).inList], ["Guest"])
 
+    def test_proxy_vote_announces_the_recorded_name(self):
+        # The group notice names the entry as recorded: the listed guest's
+        # spelling ("mohan" → "Mohan"), and a member for "@user" — never the
+        # typed "@bob", which in a group message pings Bob.
+        from services.proxy import set_in_for
+        asyncio.run(set_in_for(CHAT_ID, ALICE_ID, "Alice", "Mohan", rollcall_id=self.bravo_id))
+        self.db.upsert_chat_member(CHAT_ID, 4003, "Bob", "bob")
+        said = []
+
+        async def notice(chat_id, name, vote):
+            said.append(name)
+        with patch("api.routes.web._send_vote_notification", notice):
+            for name in ("mohan", "@bob"):
+                r = self.client.post(self._url("proxy-vote"), json={
+                    "id_token": self.token, "rollcall_num": 2, "rollcall_id": self.bravo_id,
+                    "proxy_name": name, "vote": "out"})
+                self.assertEqual(r.status_code, 201, r.text)
+        self.assertEqual(said, ["Mohan", "Bob"])
+        rc = self.manager.get_rollcall(CHAT_ID, 1)
+        self.assertEqual(sorted(str(u.user_id) for u in rc.outList), ["4003", "Mohan"])
+
     def test_proxy_vote_on_closed_rollcall_is_409_and_changes_nothing(self):
         self._end_alpha()
         r = self.client.post(self._url("proxy-vote"), json={

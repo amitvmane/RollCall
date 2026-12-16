@@ -238,7 +238,8 @@ spellings is read as one: games/streaks (`get_person_game_breakdown`),
 no-shows (`db._guest_ghost_rows` — increment/forgive/clear hit the folded
 rows), removal by name, totals, the review. Any new query on a guest name
 matches any capitals. Members are matched by id or @username, never by a
-typed first name. Taking a guest off a list keeps their no-show record. The
+typed first name. Announce a proxy vote with the result's `display_name` (the
+recorded name), never the typed text ("@bob" pings Bob). Taking a guest off a list keeps their no-show record. The
 audit compares each person's no-shows on /stats with the 👻 board.
 
 ## Yearly and monthly reviews

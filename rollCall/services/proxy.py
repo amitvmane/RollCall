@@ -87,6 +87,13 @@ def _known_spelling(chat_id: int, rc, name: str) -> str:
     return max(variants)[2] if variants else name
 
 
+def guest_spelling(chat_id: int, rc, name: str) -> str:
+    """A typed guest name as it will be recorded on this rollcall: cleaned
+    (_validate_proxy_name) and in the group's spelling (_known_spelling).
+    For callers that need the name before voting (the web guest vote)."""
+    return _known_spelling(chat_id, rc, _validate_proxy_name(name))
+
+
 def _member_for_handle(chat_id: int, name: str):
     """'/sif @ravi' where @ravi is a current member of this group → that
     member {user_id, first_name, username}, else None.
@@ -230,6 +237,9 @@ def set_in_for_locked(chat_id, admin_user_id, admin_name, proxy_name, comment=No
         "rollcall": serialize_rollcall(rc, rc_number),
         "user": serialize_user(user),
         "proxy_owner_id": admin_user_id,
+        # The name it was recorded under (the group's spelling) — what every
+        # announcement says, not the text that was typed.
+        "display_name": proxy_name,
         "rc_number_1based": rc_number + 1,
         # Already in this list: only the note changed (added, edited or
         # cleared). Announce it as that — not as a fresh vote.
@@ -318,6 +328,9 @@ def set_out_for_locked(chat_id, admin_user_id, admin_name, proxy_name, comment=N
         "rollcall": serialize_rollcall(rc, rc_number),
         "user": serialize_user(user),
         "proxy_owner_id": admin_user_id,
+        # The name it was recorded under (the group's spelling) — what every
+        # announcement says, not the text that was typed.
+        "display_name": proxy_name,
         "rc_number_1based": rc_number + 1,
         # Already in this list: only the note changed (added, edited or
         # cleared). Announce it as that — not as a fresh vote.
@@ -399,6 +412,9 @@ def set_maybe_for_locked(chat_id, admin_user_id, admin_name, proxy_name, comment
         "rollcall": serialize_rollcall(rc, rc_number),
         "user": serialize_user(user),
         "proxy_owner_id": admin_user_id,
+        # The name it was recorded under (the group's spelling) — what every
+        # announcement says, not the text that was typed.
+        "display_name": proxy_name,
         "rc_number_1based": rc_number + 1,
         # Already in this list: only the note changed (added, edited or
         # cleared). Announce it as that — not as a fresh vote.

@@ -223,8 +223,12 @@ def versions_screen(rc, v: dict) -> tuple[str, InlineKeyboardMarkup]:
         markup.row(InlineKeyboardButton("🗑 Clear versions (admin)", callback_data=_cb("vclr", rc.id)))
     recent = teams_svc.recent_changes(rc)
     if recent:
-        lines += ["", "📝 Last changes:"]
-        lines += [f"• {c['by']} {c['text']}" + (f" · {c['ago']}" if c["ago"] else "") for c in recent]
+        extra = ["", "📝 Last changes:"] + [
+            f"• {c['by']} {c['text']}" + (f" · {c['ago']}" if c["ago"] else "") for c in recent]
+        # Never at the cost of the screen: Telegram refuses an edit over 4096
+        # characters, and a big game's sheet can be long.
+        if len("\n".join(lines + extra)) <= 4000:
+            lines += extra
     markup.row(_cancel(rc.id))
     return "\n".join(lines), markup
 

@@ -781,6 +781,7 @@ async def ghost_callback_handler(call):
                 return
 
             rc_number_1 = res["rc_number_1based"]
+            proxy_name = res.get("display_name") or proxy_name   # as recorded
             if res["action"] == "waitlisted":
                 await bot.answer_callback_query(call.id, f"⏳ {proxy_name} is WAITING")
                 await safe_edit_text(cid, call.message.message_id,

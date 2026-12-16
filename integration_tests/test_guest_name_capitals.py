@@ -124,6 +124,27 @@ class TestTypingAName(GuestBase):
         await proxy_svc.set_in_for(CHAT_ID, *ADMIN, "mohan", allow_member=False)
         self.assertEqual([u.user_id for u in self.rc().inList], ["Mohan"])
 
+    async def test_web_group_link_vote_reports_the_recorded_name(self):
+        from services.web import vote_by_token, _ensure_web_token
+        await self.game(guests=["Mohan"])
+        await self.start_rc("Game")
+        out = await vote_by_token(_ensure_web_token(self.rc()), "  mohan ", "in")
+        self.assertEqual([u.user_id for u in self.rc().inList], ["Mohan"])
+        self.assertEqual((out["voter_name"], out["voter_status"]), ("Mohan", "in"))
+        again = await vote_by_token(_ensure_web_token(self.rc()), "MOHAN", "in")
+        self.assertFalse(again["changed"], "a repeat tap is not a new vote")
+        self.assertEqual(len(self.rc().inList), 1)
+
+    async def test_telegram_sif_announces_the_groups_spelling(self):
+        await self.game(guests=["Mohan"])
+        await self.start_rc("Game")
+        from helpers import get_mock_bot
+        get_mock_bot().send_message.reset_mock()
+        await self.set_in_for(self.msg("/sif mohan", ADMIN_USER))
+        said = " ".join(self.sent_texts())
+        self.assertIn("Mohan", said)
+        self.assertNotIn("mohan", said)
+
     async def test_remove_by_name_any_capitals(self):
         await self.start_rc("Game")
         await self.sif("Mohan")

@@ -965,6 +965,20 @@ class TestPublishedVersionsSurfaces(_Base):
         self.assertTrue(get_mock_bot().answer_callback_query.call_args.kwargs.get("show_alert"))
         self.assertEqual(len(db.list_team_versions(rc.id)), 1, "a member can't clear")
 
+    async def test_versions_screen_drops_the_change_list_before_telegrams_limit(self):
+        from handlers import teams as tg_teams
+        rc = await self._game_with(6)
+        _svc().form(self._rc(), 2, actor="User1", actor_id=USERS[0]["id"])
+        _svc().publish(self._rc(), True, "User1", actor_id=USERS[0]["id"])
+        v = _svc().view(self._rc())
+        text, _ = tg_teams.versions_screen(self._rc(), v)
+        self.assertIn("📝 Last changes:", text)
+        with patch.object(_svc(), "render_text", return_value="x" * 3900):
+            text, _ = tg_teams.versions_screen(self._rc(), v)
+        self.assertNotIn("📝 Last changes:", text)
+        self.assertLessEqual(len(text), 4096)
+        self.assertTrue(rc)
+
     async def test_web_lists_restores_and_clears(self):
         rc = await self._game_with(6)
         self._post(rc.id, {"action": "form", "count": 2}, USERS[0]["id"])

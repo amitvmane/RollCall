@@ -275,6 +275,8 @@ class TestVoteByToken(unittest.IsolatedAsyncioTestCase):
             mock_proxy.set_in_for_locked = MagicMock()
             mock_proxy.set_out_for_locked = MagicMock()
             mock_proxy.set_maybe_for_locked = MagicMock()
+            # The group's spelling of a guest name (no history here: as typed).
+            mock_proxy.guest_spelling.side_effect = lambda chat_id, rc, n: n
             result = await vote_by_token(token, name, vote_type)
             return result, mock_proxy
 

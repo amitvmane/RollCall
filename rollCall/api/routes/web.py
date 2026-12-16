@@ -966,7 +966,9 @@ async def web_proxy_vote(
     from services import app_usage
     app_usage.record_web_vote(chat_id, body.surface, app_usage.viewer_key(actor_user_id, None))
 
-    await _send_vote_notification(chat_id, body.proxy_name, body.vote)
+    # The recorded name (a member's for "@user", else the group's spelling),
+    # never the typed text — "@ravi" in a group message pings Ravi.
+    await _send_vote_notification(chat_id, proxy_result.get("display_name") or body.proxy_name, body.vote)
     promoted = proxy_result.get("promoted") if isinstance(proxy_result, dict) else None
     await _send_promotion_notification(
         chat_id, [promoted] if promoted else [], rc_num

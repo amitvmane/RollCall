@@ -166,18 +166,6 @@ def locate_rollcall(token: str):
         return None
 
 
-def _find_canonical_name(rc, name: str) -> str:
-    """Return the existing display name from any list that matches case-insensitively, else name as-is."""
-    n_lower = name.lower()
-    for lst in (rc.inList, rc.outList, rc.maybeList, rc.waitList):
-        for u in lst:
-            uid = getattr(u, "user_id", None)
-            is_proxy = not (isinstance(uid, int) and uid > 0)
-            if is_proxy and u.name.lower() == n_lower:
-                return u.name
-    return name
-
-
 def _drop_own_web_guest_entry(rc, chat_id: int, tg_user_id: int, canonical_name: str):
     """Remove the guest entry a member left before verifying, if there is one.
 
@@ -273,8 +261,10 @@ async def vote_by_token(
     if not is_real_user:
         if comment:
             comment = clean_guest_text(comment, "comment") or None
-        # For proxy votes, normalise to canonical casing of any existing same-name entry
-        name = _find_canonical_name(rc_pre, name)
+        # The name the vote will be recorded under: the group's spelling
+        # (this list, else its history — services/proxy._known_spelling), so
+        # the status, notice and approval check below find the same entry.
+        name = proxy_svc.guest_spelling(chat_id, rc_pre, name)
 
     # A group that approves its members only takes web votes from them.
     from services.local_groups import gate_web_vote

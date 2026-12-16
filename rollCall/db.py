@@ -3842,7 +3842,7 @@ def increment_ghost_count(chat_id: int, user_id: int, user_name: str, proxy_name
                     cursor.execute(
                         f"UPDATE ghost_records SET ghost_count = ghost_count + 1, user_name = {ph}, "
                         f"last_ghosted_at = CURRENT_TIMESTAMP WHERE id = {ph}",
-                        (user_name, known[0]["id"]))
+                        (known[0]["proxy_name"], known[0]["id"]))   # the board keeps its spelling
                     logging.info(f"Incremented ghost count for guest {known[0]['proxy_name']} in chat {chat_id}")
                     return True
             if db_type == 'postgresql':

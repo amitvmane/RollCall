@@ -238,7 +238,7 @@ class TestWebActionMirrorsToTelegram(unittest.TestCase):
             resp = _client().post("/api/v1/web/tok/vote",
                                   json={"name": "Alice", "vote": "in"})
         self.assertEqual(resp.status_code, 200)
-        mirror.assert_awaited_once_with(-100200, 2)
+        mirror.assert_awaited_once_with(-100200, 2, rollcall_id=42)   # by id: a number goes stale
 
     def test_web_vote_unresolvable_token_skips_mirror(self):
         vote_fn = AsyncMock(return_value=_WEB_RC_DICT)

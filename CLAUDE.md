@@ -227,6 +227,18 @@ ledger rows unchanged since last night) and run in three places:
   sees, running commit vs checkout, on the newest backup) → ask → build.
 A new invariant goes in `data_audit.py` with a "break it, it bites" test.
 
+## Web and Telegram show the same lists
+
+Both read the same in-memory rollcalls (one process); what can drift is the
+redraw. Every web/API change to a list calls `mirror_panel_to_telegram(...,
+rollcall_id=…)` — the panel number is found at redraw time (a number worked
+out earlier goes stale when another rollcall closes) — and web replies are
+built from the rollcall by id (`api/routes/web._rollcall_now`). The other
+way: `/presence` (polled every 20 s) carries `services/web.lists_rev`, an
+in-memory fingerprint of every open list, title, time, place, fee and limit;
+the page reloads when it changes, never mid-typing/drag, and on return when
+hidden. A new list-changing route must mirror by id.
+
 ## Guest names: capitals never make a different guest
 
 A guest (`/sif` name, web guest vote, API) is one person however it's

@@ -21,10 +21,25 @@ async def mirror_panel_to_telegram(
     chat_id: int,
     rc_number_1based: int,
     force_new: bool = False,
+    rollcall_id: int | None = None,
 ) -> None:
-    """Reflect a web/portal/REST rollcall action in the Telegram group chat."""
+    """Reflect a web/portal/REST rollcall action in the Telegram group chat.
+
+    rollcall_id: the game that changed, by id. Its panel number is found
+    NOW — a number worked out before the redraw goes stale if another
+    rollcall closes in between (#2 becomes #1), and the wrong panel was
+    redrawn while the changed one stayed behind the web."""
     if _web_only(chat_id):
         return   # no Telegram chat to mirror into — the web page is the group
+    if rollcall_id is not None:
+        try:
+            from rollcall_manager import manager
+            for i, rc in enumerate(manager.get_rollcalls(chat_id) or []):
+                if getattr(rc, "id", None) == rollcall_id:
+                    rc_number_1based = i + 1
+                    break
+        except Exception:
+            logging.exception("[mirror] rollcall lookup failed chat=%s id=%s", chat_id, rollcall_id)
     try:
         from handlers.lifecycle import show_panel_for_rollcall
         logging.info(

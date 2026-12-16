@@ -54,5 +54,5 @@ async def cast_proxy_vote(
 
     # The recorded name, never the typed text ("@ravi" would ping Ravi).
     await send_vote_notification(chat_id, result.get("display_name") or body.proxy_name, body.vote)
-    await mirror_panel_to_telegram(chat_id, ref.number_now())
+    await mirror_panel_to_telegram(chat_id, ref.number_now(), rollcall_id=ref.rollcall_id)
     return ProxyVoteResponse(**result)

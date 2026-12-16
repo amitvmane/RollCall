@@ -2089,6 +2089,71 @@ const WIDTHS = [
     await page.close();
   }
 
+  // ── Lists in step with Telegram (services/web.lists_rev) ──────────────────
+  // A page left open must pick up a vote cast in Telegram: the 20 s presence
+  // poll carries a fingerprint of the lists; a new one reloads the group —
+  // not while someone is typing, and not when nothing changed.
+  {
+    const page = await browser.newPage();
+    await page.setViewport({ width: 390, height: 844 });
+    // Hold the page's timers so the 20 s poll runs on demand.
+    await page.evaluateOnNewDocument(() => {
+      const real = window.setInterval.bind(window);
+      window.__intervals = [];
+      window.setInterval = (fn, ms, ...a) => { window.__intervals.push({ fn, ms }); return real(() => {}, 3600e3); };
+      window.__tick = async ms => { for (const t of window.__intervals) if (t.ms === ms) await t.fn(); };
+    });
+    let rev = "aaaa", groupLoads = 0, extra = [];
+    await page.setRequestInterception(true);
+    page.on("request", req => {
+      const u = req.url();
+      if (!u.startsWith(BASE)) return req.respond({ status: 200, contentType: "text/plain", body: "" });
+      const pathOnly = u.replace(BASE, "").split("?")[0];
+      if (/\/presence$/.test(pathOnly))
+        return req.respond({ status: 200, contentType: "application/json",
+                             body: JSON.stringify({ active_now: 1, total_views: 2, rev }) });
+      if (pathOnly === "/api/v1/web/group/testtoken123") {
+        groupLoads++;
+        const g = JSON.parse(JSON.stringify(GROUP));
+        g.rollcalls[0].in.push(...extra);
+        return req.respond({ status: 200, contentType: "application/json", body: JSON.stringify(g) });
+      }
+      req.continue();
+    });
+    const errs = [];
+    page.on("pageerror", e => errs.push(String(e.message)));
+    await page.goto(`${BASE}/web/group/testtoken123`, { waitUntil: "load" });
+    await new Promise(r => setTimeout(r, 400));
+    const poll = async () => { await page.evaluate(() => window.__tick(20000)); await new Promise(r => setTimeout(r, 300)); };
+    const shows = () => page.evaluate(() => document.body.innerText.includes("Ravi From Telegram"));
+
+    await poll();                                  // first fingerprint: remembered, no reload
+    const base = groupLoads;
+    await poll();
+    if (groupLoads !== base) failures.push("lists sync: reloaded although nothing changed");
+    // A vote lands in Telegram.
+    rev = "bbbb"; extra = [{ name: "Ravi From Telegram", is_proxy: false }];
+    // Someone is typing: wait.
+    await page.evaluate(() => {
+      const i = document.createElement("input"); i.id = "__typing"; document.body.appendChild(i);
+      i.focus(); i.value = "half a sentence"; i.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await poll();
+    if (groupLoads !== base) failures.push("lists sync: reloaded while someone was typing");
+    await page.evaluate(() => { const i = document.getElementById("__typing"); i.value = ""; i.blur(); i.remove(); });
+    // Typing pauses the sync for 15 s after the last key; let that pass.
+    await page.evaluate(() => { document.dispatchEvent(new Event("__noop")); });
+    await page.evaluate(() => { window.Date.now = (n => () => n + 60000)(Date.now()); });
+    await poll();
+    if (groupLoads !== base + 1) failures.push(`lists sync: ${groupLoads - base} reloads after a change (want 1)`);
+    if (!(await shows())) failures.push("lists sync: the vote cast in Telegram is not on the page");
+    await poll();
+    if (groupLoads !== base + 1) failures.push("lists sync: reloaded again for the same fingerprint");
+    if (errs.length) failures.push(`lists sync: JS error — ${errs[0]}`);
+    console.log("  lists sync: a change reloads once, never mid-typing, never for nothing");
+    await page.close();
+  }
+
   await browser.close();
   server.close();
 

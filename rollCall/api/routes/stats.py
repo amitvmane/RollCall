@@ -264,7 +264,7 @@ async def set_limit(
                 f"{body.limit} for '{title}' (ID: {rc_number}).",
             )
     await send_promotion_notification(chat_id, changed["promoted"], rc_number)
-    await mirror_panel_to_telegram(chat_id, rc_number)
+    await mirror_panel_to_telegram(chat_id, rc_number, rollcall_id=ref.rollcall_id)
     return RollcallResponse(**changed["rollcall"])
 
 

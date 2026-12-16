@@ -91,5 +91,5 @@ async def cast_vote(
         )
 
     await send_vote_notification(chat_id, first_name, body.vote)
-    await mirror_panel_to_telegram(chat_id, ref.number_now())
+    await mirror_panel_to_telegram(chat_id, ref.number_now(), rollcall_id=ref.rollcall_id)
     return VoteResponse(**result)

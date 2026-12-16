@@ -320,9 +320,19 @@ async def web_group_heartbeat(
 async def web_group_presence(
     group_token: str = Path(..., description="Permanent group token"),
 ) -> WebPresenceResponse:
+    # The lists' fingerprint rides on this poll (no extra request): an open
+    # page reloads when a vote lands from Telegram, the API or another tab.
+    rev = ""
+    try:
+        chat = _db.get_chat_by_group_web_token(group_token)
+        if chat:
+            rev = web_svc.lists_rev(int(chat["chat_id"]))
+    except Exception:
+        logging.exception("lists_rev failed")
     return WebPresenceResponse(
         active_now=presence_svc.active_count(group_token),
         total_views=_db.get_group_view_count(group_token),
+        rev=rev,
     )
 
 
@@ -973,14 +983,24 @@ async def web_proxy_vote(
     await _send_promotion_notification(
         chat_id, [promoted] if promoted else [], rc_num
     )
-    await _mirror_panel_to_telegram(chat_id, rc_num)
+    await _mirror_panel_to_telegram(chat_id, rc_num, rollcall_id=body.rollcall_id)
 
     from rollcall_manager import manager as _mgr
     from services.web import _serialize_web_rollcall
-    rc = _mgr.get_rollcall(chat_id, rc_num - 1)
+    rc = _rollcall_now(chat_id, body.rollcall_id, rc_num)
     if rc is None:
         raise HTTPException(status_code=404, detail="Rollcall not found after vote")
     return WebRollcallResponse(**_serialize_web_rollcall(rc))
+
+
+def _rollcall_now(chat_id: int, rollcall_id, rc_num: int):
+    """The rollcall an action changed, for the page's reply: by id when the
+    page sent one (a number goes stale if another rollcall closed meanwhile,
+    and the reply showed THAT rollcall's list under this tab), else by number."""
+    from rollcall_manager import manager as _mgr
+    if rollcall_id is not None:
+        return next((r for r in _mgr.get_rollcalls(chat_id) or [] if r.id == rollcall_id), None)
+    return _mgr.get_rollcall(chat_id, rc_num - 1)
 
 
 def _web_target_id(body):
@@ -1040,10 +1060,10 @@ async def web_remove_user(
     await _send_promotion_notification(
         chat_id, del_result.get("promoted") or [], rc_num
     )
-    await _mirror_panel_to_telegram(chat_id, rc_num)
+    await _mirror_panel_to_telegram(chat_id, rc_num, rollcall_id=body.rollcall_id)
 
     from services.web import _serialize_web_rollcall
-    rc = _mgr.get_rollcall(chat_id, rc_num - 1)
+    rc = _rollcall_now(chat_id, body.rollcall_id, rc_num)
     if rc is None:
         raise HTTPException(status_code=404, detail="Rollcall not found after removing user")
     return WebRollcallResponse(**_serialize_web_rollcall(rc))
@@ -1093,10 +1113,10 @@ async def web_move_user(
     await _send_promotion_notification(
         chat_id, move_result.get("promoted") or [], rc_num
     )
-    await _mirror_panel_to_telegram(chat_id, rc_num)
+    await _mirror_panel_to_telegram(chat_id, rc_num, rollcall_id=body.rollcall_id)
 
     from services.web import _serialize_web_rollcall
-    rc = _mgr.get_rollcall(chat_id, rc_num - 1)
+    rc = _rollcall_now(chat_id, body.rollcall_id, rc_num)
     if rc is None:
         raise HTTPException(status_code=404, detail="Rollcall not found after moving user")
     return WebRollcallResponse(**_serialize_web_rollcall(rc))
@@ -1847,7 +1867,7 @@ async def vote_web(
         elif changed:
             await _send_vote_notification(loc[0], voter_name, voter_status)
         await _send_promotion_notification(loc[0], promoted, loc[1])
-        await _mirror_panel_to_telegram(loc[0], loc[1])
+        await _mirror_panel_to_telegram(loc[0], loc[1], rollcall_id=data.get("rollcall_id"))
 
     return WebRollcallResponse(**data)
 

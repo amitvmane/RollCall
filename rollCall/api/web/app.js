@@ -2611,6 +2611,7 @@ async function fetchPresence() {
     const r = await fetch(`/api/v1/web/group/${URL_TOKEN}/presence`, {signal: AbortSignal.timeout(5000)});
     if (!r.ok) return;
     const d = await r.json();
+    _syncLists(d.rev);
     const badge = $("presence-badge");
     if (!badge) return;
     const now = Number(d.active_now) || 0;     // numbers only: they go into innerHTML below
@@ -2626,10 +2627,27 @@ async function fetchPresence() {
   } catch(_) {}
 }
 
+// Lists in step with Telegram: the presence poll carries a fingerprint of
+// the group's lists (services/web.lists_rev). When it changes — a vote in
+// Telegram, the API, another tab — the page reloads, never mid-typing or
+// mid-drag (_refreshOnReturn waits for that) and only while on screen; a
+// hidden page reloads when it comes back (visibilitychange).
+let _listsRev=null;
+async function _syncLists(rev){
+  if(!rev)return;
+  if(_listsRev===null){_listsRev=rev;return;}
+  if(rev===_listsRev||!IS_GROUP||!groupData||document.visibilityState!=="visible"
+     ||_returnBusy||_busyOnPage())return;
+  _returnBusy=true;
+  try{await loadGroup();_listsRev=rev;}   // a failed reload tries again next poll
+  catch(e){/* keep what's on screen */}
+  finally{_returnBusy=false;}
+}
+
 if (IS_GROUP) {
   sendHeartbeat();
   setInterval(sendHeartbeat, 30000);
-  setInterval(fetchPresence, 35000);
+  setInterval(fetchPresence, 20000);
 }
 
 // ── Telegram connectivity banner ───────────────────────────────────────────

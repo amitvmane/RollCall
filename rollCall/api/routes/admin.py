@@ -51,7 +51,7 @@ async def delete_user(
         )
     number = ref.number_now()
     await send_promotion_notification(chat_id, result.get("promoted") or [], number)
-    await mirror_panel_to_telegram(chat_id, number)
+    await mirror_panel_to_telegram(chat_id, number, rollcall_id=ref.rollcall_id)
     return DeleteUserResponse(**result)
 
 
@@ -76,5 +76,5 @@ async def set_user_status(
         )
     number = ref.number_now()
     await send_promotion_notification(chat_id, result.get("promoted") or [], number)
-    await mirror_panel_to_telegram(chat_id, number)
+    await mirror_panel_to_telegram(chat_id, number, rollcall_id=ref.rollcall_id)
     return SetStatusResponse(**result)

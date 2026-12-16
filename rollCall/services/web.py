@@ -131,6 +131,21 @@ def _serialize_web_rollcall(rc) -> dict:
     }
 
 
+def lists_rev(chat_id: int) -> str:
+    """A short fingerprint of what the group's lists show: which rollcalls
+    are open, their title, time, place, fee and limit, and who is IN / OUT /
+    MAYBE / waiting, in order, with notes. The web page compares it on its
+    20-second poll and reloads when it changes — a vote cast in Telegram
+    reached an open page only when it was reloaded or switched back to.
+    In memory only (the manager's cached rollcalls): no database work."""
+    parts = []
+    for rc in manager.get_rollcalls(chat_id) or []:
+        parts.append((rc.id, rc.title, str(rc.finalizeDate), rc.location, rc.event_fee, rc.inListLimit,
+                      [[(str(u.user_id), u.name, u.comment or "") for u in lst]
+                       for lst in (rc.inList, rc.outList, rc.maybeList, rc.waitList)]))
+    return hashlib.sha256(repr(parts).encode()).hexdigest()[:16]
+
+
 def _resolve_rc(token: str):
     """Return (chat_id, rc_index, rc) for a valid active token, or raise."""
     if not token:

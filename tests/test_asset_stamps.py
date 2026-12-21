@@ -80,3 +80,17 @@ class TestStampedPages(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_odd_urls_do_not_grow_the_stamp_table():
+    # Pre-deploy review: "/web//app.js", "/web///app.js"… (StaticFiles serves
+    # them) each added an entry, and misses were remembered too — memory a
+    # stranger could grow without bound.
+    from api import asset_version as av
+    av.stamp_for("/web/app.js")
+    before = len(av._hashes)
+    for n in range(2, 12):
+        assert av.stamp_for("/web" + "/" * n + "app.js") is None
+        assert av.stamp_for(f"/web/nope{n}.js") is None
+        assert av.stamp_for(f"/web/./app.js?{n}") is None
+    assert len(av._hashes) == before

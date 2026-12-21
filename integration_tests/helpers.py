@@ -228,6 +228,8 @@ class IntegrationBase(unittest.IsolatedAsyncioTestCase):
         self.mgr.clear_cache()
         # Clear all bot_state dicts
         self.bs._ghost_selections.clear()
+        import handlers.ghost as _ghost_h
+        _ghost_h._live_pickers.clear()     # a Done leaves "closed" per message id
         self.bs._pending_reconf.clear()
         self.bs._pending_deletes.clear()
         self.bs._pending_overrides.clear()

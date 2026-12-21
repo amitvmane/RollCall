@@ -37,7 +37,7 @@ _ROOTS = {
 # re-fetching its own URL, and app.js registers it unstamped.
 _NEVER = {"/web/sw.js"}
 
-_hashes: dict[str, str | None] = {}
+_hashes: dict[str, str] = {}
 
 
 def _file_for(path: str) -> Path | None:
@@ -46,7 +46,9 @@ def _file_for(path: str) -> Path | None:
     for prefix, root in _ROOTS.items():
         if path.startswith(prefix):
             rel = path[len(prefix):]
-            if not rel or ".." in rel.split("/"):
+            # Canonical paths only: "/web//app.js" (StaticFiles serves it)
+            # or "." / ".." segments must not each become a new entry.
+            if not rel or any(p in ("", ".", "..") for p in rel.split("/")):
                 return None
             f = root / rel
             return f if f.is_file() else None
@@ -55,11 +57,15 @@ def _file_for(path: str) -> Path | None:
 
 def stamp_for(path: str) -> str | None:
     """The content stamp for a served asset path, or None when it has none."""
-    if path not in _hashes:
+    # Only real files are remembered — never a miss — so the table is
+    # bounded by the files on disk, whatever URLs strangers request.
+    h = _hashes.get(path)
+    if h is None:
         f = _file_for(path)
-        _hashes[path] = (hashlib.sha256(f.read_bytes()).hexdigest()[:10]
-                         if f is not None else None)
-    return _hashes[path]
+        if f is None:
+            return None
+        h = _hashes[path] = hashlib.sha256(f.read_bytes()).hexdigest()[:10]
+    return h
 
 
 _LINK = re.compile(r'(\b(?:src|href)=")(/(?:web|shared|portal|help)/[^"?#]+\.(?:js|css))(")')

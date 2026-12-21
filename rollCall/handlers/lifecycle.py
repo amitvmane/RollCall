@@ -783,11 +783,16 @@ async def end_roll_call(message):
         cid = message.chat.id
         pmts = message.text.split(" ")[1:]
         rc_number = 0
-        if len(pmts) > 0 and "::" in pmts[-1]:
+        # ::N in any position — "/erc ::2 played" must end #2, not #1 (with
+        # "played" it ends at once, with no question to catch the slip).
+        nidx = next((i for i, p in enumerate(pmts) if p.startswith("::")), None)
+        if nidx is not None:
             try:
-                rc_number = int(pmts[-1].replace("::", "")) - 1
-                del pmts[-1]
+                rc_number = int(pmts[nidx][2:]) - 1
+                del pmts[nidx]
             except Exception:
+                raise incorrectParameter("The RollCallnumber must be a positive integer")
+            if rc_number < 0:
                 raise incorrectParameter("The RollCallnumber must be a positive integer")
         # "/erc played" — the admin already says the game happened: no question.
         played = any(p.lower() == "played" for p in pmts)
@@ -1329,7 +1334,7 @@ async def _cb_end_confirm(call, cid: int, rc_number: int, rc) -> None:
 
 async def _cb_end_cancel(call, cid: int, rc_number: int, rc) -> None:
     """btn_endcancel_{rc_number} — dismiss the end-confirmation, back to panel."""
-    await bot.answer_callback_query(call.id, "Cancelled")
+    await bot.answer_callback_query(call.id, "Kept open")
     text = _build_panel_text(rc, rc_number)
     markup = await get_status_keyboard(rc_number, cid)
     try:
@@ -1475,9 +1480,20 @@ async def _execute_cancel(cid: int, actor, pending: dict, message_id: int, reaso
     await _post_cancel_cleanup(cid, ended_number, result, retired=retired)
 
 
-async def _cb_cancelrc_skip(call, cid: int, reason: str | None = None) -> None:
+async def _cb_cancelrc_skip(call, cid: int, reason: str | None = None, rc_id=None) -> None:
     """btn_cancelskip_{rc_number} — skip the optional reason, cancel now.
-    btn_cancelwhy<code> — the same with a one-tap reason (CANCEL_REASONS)."""
+    btn_cancelwhy<code> — the same with a one-tap reason (CANCEL_REASONS).
+
+    The pending cancel is kept per (chat, admin) and holds the LAST rollcall
+    that admin chose Cancelled on; the button names its own. If they differ
+    (two questions open, Cancelled tapped on both), refuse — otherwise a tap
+    on #1's reason would cancel #2."""
+    held = _pending_cancel_reason.get((cid, call.from_user.id))
+    if held and rc_id is not None and held.get("rc_db_id") != rc_id:
+        await bot.answer_callback_query(
+            call.id, "This prompt is for another rollcall — tap 🚫 Cancelled on it again.",
+            show_alert=True)
+        return
     pending = _pending_cancel_reason.pop((cid, call.from_user.id), None)
     if pending is None:
         # Another admin's prompt, or one that has expired — say so rather
@@ -1535,10 +1551,11 @@ async def callback_handler(call):
             # Acts on the rollcall stashed by btn_cancelyes (by db id), not
             # on anything in this button — and must still answer after that
             # rollcall closed.
-            await _cb_cancelrc_skip(call, cid)
+            await _cb_cancelrc_skip(call, cid, rc_id=rc_id)
             return
         if action.startswith("cancelwhy"):
-            await _cb_cancelrc_skip(call, cid, reason=CANCEL_REASONS.get(action[len("cancelwhy"):]))
+            await _cb_cancelrc_skip(call, cid, reason=CANCEL_REASONS.get(action[len("cancelwhy"):]),
+                                    rc_id=rc_id)
             return
 
         if rc_id is not None:

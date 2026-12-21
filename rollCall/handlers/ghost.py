@@ -134,7 +134,12 @@ _live_pickers: dict = {}
 _LIVE_PICKERS_MAX = 200
 
 
-def _picker_open(cid: int, mid, kind: str) -> None:
+def _picker_open(cid: int, mid, kind: str, force: bool = True) -> None:
+    """force=False (a tap's redraw): never re-open a picker that Done closed
+    while the tap was in flight — its redraw would put the buttons back
+    over the summary. Explicit opens (📝 Mark, ✏️ Fix) pass force=True."""
+    if not force and _live_pickers.get((cid, mid)) == "closed":
+        return
     _live_pickers.pop((cid, mid), None)
     _live_pickers[(cid, mid)] = kind
     while len(_live_pickers) > _LIVE_PICKERS_MAX:
@@ -142,7 +147,8 @@ def _picker_open(cid: int, mid, kind: str) -> None:
 
 
 def _picker_closed(cid: int, mid) -> None:
-    _live_pickers.pop((cid, mid), None)
+    # A tombstone, not a pop: a tap still in flight must see "closed".
+    _picker_open(cid, mid, "closed")
 
 
 def _review_markup(cid: int, rc_db_id: int, in_users=None, out_users=None):
@@ -187,7 +193,9 @@ async def _redraw_picker(cid: int, rc_db_id: int, mid, kind: str,
     async def trailing():
         await draw(True)
 
-    await chat_outbox.coalesce(("review", cid, mid), leading, trailing)
+    # Keyed by picker kind too: the fix picker opens on the same message
+    # right after the review's Done, and must not ride the review's redraw.
+    await chat_outbox.coalesce(("review", cid, mid, kind), leading, trailing)
 
 
 def _who_name(u: dict) -> str:
@@ -517,7 +525,7 @@ async def late_fix_callback(call):
                         "")
             await bot.answer_callback_query(
                 call.id, (f"⏰ {name} late" if now_late else f"✅ {name} on time").replace("  ", " "))
-            _picker_open(cid, mid, "fix")
+            _picker_open(cid, mid, "fix", force=False)
             await _redraw_picker(cid, rc_db_id, mid, "fix", in_users=in_users)
             return
         if kind == "i":
@@ -689,6 +697,12 @@ async def ghost_callback_handler(call):
                     late_kw = {"user_id": ident}
                     who = next((u for u in in_users + out_users
                                 if u.get("proxy_name") is None and u.get("user_id") == ident), {})
+                    if not who:
+                        # Callback data is forgeable: only someone on this
+                        # game's list can be marked (as for guests above).
+                        await bot.answer_callback_query(
+                            call.id, "That player isn't on this game's list.", show_alert=True)
+                        return
                 if await _refuse_recorded(call, rc_db_id, ident):
                     return
                 name = _who_name(who) if who else str(ident)
@@ -733,7 +747,7 @@ async def ghost_callback_handler(call):
                 await bot.answer_callback_query(
                     call.id, f"⏰ {name} late" if now_late else f"✅ {name} on time")
 
-            _picker_open(cid, mid, "review")
+            _picker_open(cid, mid, "review", force=False)
             await _redraw_picker(cid, rc_db_id, mid, "review",
                                  in_users=in_users, out_users=out_users)
             return

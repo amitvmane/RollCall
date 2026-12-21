@@ -219,3 +219,30 @@ class TestPanelEndAsks(IntegrationBase):
         texts = self.sent_texts()
         self.assertTrue(any("Anyone late or a no-show" in t for t in texts), texts)
         self.assertFalse(any("Did anyone ghost" in t for t in texts), texts)
+
+
+class TestReviewFixes(IntegrationBase):
+    """Found in the pre-deploy review of c5943d0."""
+
+    async def test_number_before_played_ends_that_rollcall(self):
+        # ::N was read only from the last word: "/erc ::2 played" ended #1.
+        await self.start_rc("One")
+        await self.start_rc("Two")
+        await self.end_roll_call(self.msg("/erc ::2 played", ADMIN_USER))
+        self.assertEqual([r.title for r in self.mgr.get_rollcalls(CHAT_ID)], ["One"])
+
+    async def test_reason_tap_on_another_question_does_not_cancel_the_wrong_one(self):
+        one = await self.start_rc("One")
+        two = await self.start_rc("Two")
+        await self.end_roll_call(self.msg("/erc ::1", ADMIN_USER))
+        btn1 = {d.split("_")[1]: d for d in _data(self.last_sent_markup())}
+        await self.end_roll_call(self.msg("/erc ::2", ADMIN_USER))
+        btn2 = {d.split("_")[1]: d for d in _data(self.last_sent_markup())}
+        await self.callback_handler(self.call(btn1["cancelyes"], ADMIN_USER, message_id=601))
+        reasons1 = [d for d in _data(_edited_markup()) if d.startswith("btn_cancelwhyrain_")]
+        await self.callback_handler(self.call(btn2["cancelyes"], ADMIN_USER, message_id=602))
+        # Rain on #1's message, while the admin's pending cancel is #2's.
+        await self.callback_handler(self.call(reasons1[0], ADMIN_USER, message_id=601))
+        self.assertEqual(sorted(r.title for r in self.mgr.get_rollcalls(CHAT_ID)), ["One", "Two"],
+                         "nothing may be cancelled by a tap on the other prompt")
+        self.assertFalse(db.get_rollcall(two.id).get("is_cancelled"))

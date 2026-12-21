@@ -123,6 +123,29 @@ class TestReviewTapsCoalesced(unittest.IsolatedAsyncioTestCase):
         await self._settle()
         self.assertEqual(len(self.drawn), n)
 
+    async def test_a_tap_in_flight_never_reopens_a_closed_picker(self):
+        """Pre-deploy review: a ⏰ tap mid-await when Done ran re-opened the
+        picker and drew its buttons back under the summary. Done leaves a
+        tombstone; a tap's redraw (force=False) respects it."""
+        self.g._picker_open(CID, 777, "review")
+        self.g._picker_closed(CID, 777)                       # Done
+        self.g._picker_open(CID, 777, "review", force=False)  # the late tap
+        self.assertEqual(self.g._live_pickers[(CID, 777)], "closed")
+        await self.g._redraw_picker(CID, RC, 777, "review", PLAYERS, [])
+        await self._settle()
+        self.assertEqual(self.drawn, [])
+        # An explicit open (✏️ Fix late marks) still opens it.
+        self.g._picker_open(CID, 777, "fix")
+        self.assertEqual(self.g._live_pickers[(CID, 777)], "fix")
+
+    async def test_a_forged_player_id_is_refused(self):
+        """Callback data is forgeable: 👻 on someone not on this game is refused
+        (pre-deploy review; guests were already checked)."""
+        await self.g.ghost_callback_handler(_call(f"ghost_tog_{RC}_999"))
+        await self._settle()
+        self.assertNotIn(999, self.g._ghost_selections.get((CID, RC), set()))
+        self.assertEqual(self.drawn, [])
+
 
 if __name__ == "__main__":
     unittest.main()

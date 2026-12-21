@@ -60,6 +60,9 @@ class GhostTestBase(unittest.IsolatedAsyncioTestCase):
         # Clear in-memory ghost state between tests
         self.bot_state._ghost_selections.clear()
         self.bot_state._pending_reconf.clear()
+        # Which review messages show a picker (a Done leaves "closed").
+        import handlers.ghost as _g
+        _g._live_pickers.clear()
         self.bot_state._rate_limits.clear()
 
         self.rc = self._make_rc()

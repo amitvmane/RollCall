@@ -143,6 +143,13 @@ def _should_revalidate(path: str, response) -> bool:
     return response.headers.get("content-type", "").startswith("text/html")
 
 
+def _is_current_stamp(path: str, query: str) -> bool:
+    # Imported here: scripts/web_layout_check.js loads this module on its own
+    # (outside the package) just to read the CSP.
+    from api import asset_version
+    return asset_version.is_current_stamp(path, query)
+
+
 def _wants_hsts() -> bool:
     """Only advertise HSTS when the deployment is actually reachable over
     HTTPS. Sending it from a plain-HTTP local run would pin a browser to a
@@ -178,8 +185,13 @@ async def security_headers_middleware(request, call_next):
     )
 
     # setdefault, so a route that already chose no-store (the group page, the
-    # dues QR) keeps the stricter answer.
-    if _should_revalidate(path, response):
+    # dues QR) keeps the stricter answer. A JS/CSS file asked for by its
+    # current content stamp (api/asset_version.py) can never change under
+    # that URL, so the edge and the browser may keep it for good.
+    if (response.status_code == 200 and path.endswith(_REVALIDATE_SUFFIXES)
+            and _is_current_stamp(path, getattr(request.url, "query", ""))):
+        response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
+    elif _should_revalidate(path, response):
         response.headers.setdefault("Cache-Control", "no-cache, must-revalidate")
 
     if _wants_hsts():

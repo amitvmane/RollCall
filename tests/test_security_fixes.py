@@ -92,7 +92,8 @@ class TestGhostCallbackAdminGate(unittest.IsolatedAsyncioTestCase):
         from handlers import ghost
         mgr = MagicMock()
         mgr.get_admin_rights.return_value = True
-        with patch("handlers.ghost.manager", mgr):
+        # The gate is bot_state.is_chat_admin (shared, cached for a minute).
+        with patch("handlers.ghost.manager", mgr), patch("bot_state.manager", mgr):
             await ghost.ghost_callback_handler(_call("ghost_yes_7"))
         args, kwargs = self.bot_state.bot.answer_callback_query.call_args
         self.assertIn("admin", args[1].lower())

@@ -14,7 +14,7 @@ from bot_state import (
     _pending_overrides, _pending_proxy_add, _log_task_exc, _get_display_name,
     format_mention_with_name,
     _esc_md, get_rc_db_id, _build_ghost_select_keyboard, _fmt_ended_at,
-    reply_error, safe_edit_text, safe_edit_markup,
+    reply_error, safe_edit_text, safe_edit_markup, is_chat_admin,
 )
 from exceptions import insufficientPermissions, rollCallNotStarted, incorrectParameter, alreadyInList
 from functions import admin_rights, roll_call_not_started
@@ -29,6 +29,7 @@ from db import (
     log_admin_action, upsert_chat_member,
     increment_user_stat, increment_rollcall_stat,
 )
+import chat_outbox
 import db
 from services import admin as admin_svc
 from services import ghost as ghost_svc
@@ -119,6 +120,78 @@ _late_fix: dict = {}
 _review_msgs: dict = {}
 _REVIEW_MSGS_MAX = 200
 REVIEW_CLOSED_TEXT = "✅ The no-show review for this game is done — its marks are saved."
+
+
+# Which picker each review message is showing right now: "review" (the
+# 👻/⏰ grid) or "fix" (the ✏️ late-mark fixer). A tap redraws its keyboard
+# through chat_outbox.coalesce, so a burst of taps draws only the latest
+# state (Telegram allows ~20 edits a minute in a group; drawing every tap
+# made a quick run queue behind 429s, slower the faster the admin tapped).
+# A redraw lands up to PANEL_SETTLE later, so it only draws while the
+# message still shows that picker — Done / "All on time" drop the entry
+# first, and a late redraw must never put the grid back over the summary.
+_live_pickers: dict = {}
+_LIVE_PICKERS_MAX = 200
+
+
+def _picker_open(cid: int, mid, kind: str) -> None:
+    _live_pickers.pop((cid, mid), None)
+    _live_pickers[(cid, mid)] = kind
+    while len(_live_pickers) > _LIVE_PICKERS_MAX:
+        _live_pickers.pop(next(iter(_live_pickers)), None)
+
+
+def _picker_closed(cid: int, mid) -> None:
+    _live_pickers.pop((cid, mid), None)
+
+
+def _review_markup(cid: int, rc_db_id: int, in_users=None, out_users=None):
+    """The review grid as it stands now (selection from memory, else the
+    DB copy kept for crash recovery)."""
+    key = (cid, rc_db_id)
+    if key not in _ghost_selections:
+        _ghost_selections[key] = load_ghost_selections(cid, rc_db_id) or set()
+    if in_users is None:
+        in_users = get_rollcall_in_users(rc_db_id)
+    if out_users is None:
+        out_users = get_rollcall_out_users(rc_db_id)
+    return _build_ghost_select_keyboard(
+        rc_db_id, in_users, _ghost_selections[key],
+        out_users=out_users, show_out=key in _ghost_show_out)
+
+
+async def _redraw_picker(cid: int, rc_db_id: int, mid, kind: str,
+                         in_users=None, out_users=None) -> None:
+    """Redraw a review message's keyboard, coalesced per message. The first
+    draw uses the lists the tap already read; a trailing one re-reads.
+    Never called under a chat lock."""
+    def build(fresh: bool):
+        if kind == "review":
+            if fresh:
+                return _review_markup(cid, rc_db_id)
+            return _review_markup(cid, rc_db_id, in_users, out_users)
+        return _fix_keyboard(cid, rc_db_id, None if fresh else in_users)
+
+    async def draw(fresh: bool):
+        if _live_pickers.get((cid, mid)) != kind:
+            return
+        if kind == "review":
+            row = get_rollcall_in_chat(rc_db_id, cid)
+            if row is None or row.get("absent_marked") or row.get("is_cancelled"):
+                return
+        await safe_edit_markup(cid, mid, reply_markup=build(fresh))
+
+    async def leading():
+        await draw(False)
+
+    async def trailing():
+        await draw(True)
+
+    await chat_outbox.coalesce(("review", cid, mid), leading, trailing)
+
+
+def _who_name(u: dict) -> str:
+    return u.get("proxy_name") or u.get("first_name") or u.get("username") or str(u.get("user_id"))
 
 
 def track_review(cid: int, rc_db_id: int, mid) -> None:
@@ -366,14 +439,14 @@ async def mark_absent(message):
         await reply_error(message, e)
 
 
-def _fix_keyboard(cid: int, rc_db_id: int):
+def _fix_keyboard(cid: int, rc_db_id: int, in_users=None):
     """⏰ toggles for the IN players who weren't no-shows, then Done."""
     from services import late_arrivals as late_svc
     from utils.text import callback_key
     late = late_svc.late_keys(rc_db_id)
     ghosts = (_late_fix.get((cid, rc_db_id)) or {}).get("ghosts") or set()
     kb = InlineKeyboardMarkup(row_width=2)
-    for u in get_rollcall_in_users(rc_db_id):
+    for u in (get_rollcall_in_users(rc_db_id) if in_users is None else in_users):
         pname = u.get("proxy_name")
         ident = pname if u.get("user_id") is None else u.get("user_id")
         if ident in ghosts:
@@ -395,11 +468,9 @@ async def late_fix_callback(call):
     try:
         cid = call.message.chat.id
         data = call.data
-        if manager.get_admin_rights(cid):
-            member = await bot.get_chat_member(cid, call.from_user.id)
-            if member.status not in ("administrator", "creator"):
-                await bot.answer_callback_query(call.id, "⛔ Only admins can change marks", show_alert=True)
-                return
+        if not await is_chat_admin(cid, call.from_user.id):
+            await bot.answer_callback_query(call.id, "⛔ Only admins can change marks", show_alert=True)
+            return
         parts = data.split("_", 3)
         try:
             rc_db_id = int(parts[2])
@@ -415,9 +486,11 @@ async def late_fix_callback(call):
             return
         from services import late_arrivals as late_svc
         kind = parts[1]
+        mid = call.message.message_id
         if kind == "o":
             await bot.answer_callback_query(call.id)
-            await safe_edit_text(cid, call.message.message_id,
+            _picker_open(cid, mid, "fix")
+            await safe_edit_text(cid, mid,
                                  "✏️ Tap ⏰ to fix who came late, then Done.",
                                  reply_markup=_fix_keyboard(cid, rc_db_id))
             return
@@ -439,13 +512,19 @@ async def late_fix_callback(call):
             now_late = late_svc.who_key(uid, pname) not in late_svc.late_keys(rc_db_id)
             late_svc.set_late(cid, rc_db_id, user_id=uid, proxy_name=pname,
                               late=now_late, marked_by=call.from_user.id)
-            await bot.answer_callback_query(call.id, "⏰ Late" if now_late else "✅ On time")
-            await safe_edit_markup(cid, call.message.message_id, reply_markup=_fix_keyboard(cid, rc_db_id))
+            name = next((_who_name(u) for u in in_users
+                         if (u.get("proxy_name") if pname is not None else u.get("user_id")) == ident),
+                        "")
+            await bot.answer_callback_query(
+                call.id, (f"⏰ {name} late" if now_late else f"✅ {name} on time").replace("  ", " "))
+            _picker_open(cid, mid, "fix")
+            await _redraw_picker(cid, rc_db_id, mid, "fix", in_users=in_users)
             return
         if kind == "i":
             await bot.answer_callback_query(call.id, "Tap ⏰ to mark or unmark them late.")
             return
         if kind == "d":
+            _picker_closed(cid, mid)
             await _send_or_edit_tags(cid, rc_db_id)
             await bot.answer_callback_query(call.id, "✅ Fixed")
             await safe_edit_text(cid, call.message.message_id,
@@ -476,13 +555,13 @@ async def ghost_callback_handler(call):
         # Other prefixes this handler serves (reconf_, proxy_add_, …) are
         # user-facing self-service flows and stay open.
         is_review = data.startswith("ghost_") or data.startswith("mabs_sel_")
-        if is_review and manager.get_admin_rights(cid):
-            member = await bot.get_chat_member(cid, call.from_user.id)
-            if member.status not in ("administrator", "creator"):
-                await bot.answer_callback_query(
-                    call.id, "⛔ Only admins can mark ghosts", show_alert=True
-                )
-                return
+        # is_chat_admin reuses a "yes" for a minute, so a run of taps
+        # through the review doesn't wait on Telegram before each one.
+        if is_review and not await is_chat_admin(cid, call.from_user.id):
+            await bot.answer_callback_query(
+                call.id, "⛔ Only admins can mark ghosts", show_alert=True
+            )
+            return
 
         if is_review:
             # The session id comes from the button, and Telegram does not
@@ -533,15 +612,18 @@ async def ghost_callback_handler(call):
                 call.id, "Tap 👻 if they didn't show, or ⏰ if they came late.")
             return
 
+        mid = call.message.message_id
+
         # ── ghost_no ─────────────────────────────────────────────────────────
         if data.startswith("ghost_no_"):
             rc_db_id = int(data.split("_", 2)[2])
+            _picker_closed(cid, mid)
             mark_rollcall_absent_done(rc_db_id)
             _ghost_selections.pop((cid, rc_db_id), None)
             # Everyone IN attended → forgive 1 absence each.
             _decrement_attended(cid, rc_db_id, get_rollcall_in_users(rc_db_id), set())
             await bot.answer_callback_query(call.id, "✅ Got it!")
-            await safe_edit_text(cid, call.message.message_id, "✅ Everyone on time — no late arrivals, no no-shows. Great session! 🎉")
+            await safe_edit_text(cid, mid, "✅ Everyone on time — no late arrivals, no no-shows. Great session! 🎉")
             return
 
         # ── ghost_yes ────────────────────────────────────────────────────────
@@ -554,140 +636,112 @@ async def ghost_callback_handler(call):
                 return
             saved = load_ghost_selections(cid, rc_db_id)
             _ghost_selections[(cid, rc_db_id)] = saved if saved else set()
-            markup = _build_ghost_select_keyboard(
-                rc_db_id, in_users, _ghost_selections[(cid, rc_db_id)],
-                out_users=out_users, show_out=(cid, rc_db_id) in _ghost_show_out)
             await bot.answer_callback_query(call.id)
-            await safe_edit_text(cid, call.message.message_id, _GHOST_PROMPT, reply_markup=markup)
+            _picker_open(cid, mid, "review")
+            await safe_edit_text(cid, mid, _GHOST_PROMPT,
+                                 reply_markup=_review_markup(cid, rc_db_id, in_users, out_users))
             return
 
-        # ── ghost_moreout / ghost_lessout — show or hide the late drop-outs ──
-        if data.startswith("ghost_moreout_") or data.startswith("ghost_lessout_"):
-            rc_db_id = int(data.split("_", 2)[2])
-            key = (cid, rc_db_id)
-            if data.startswith("ghost_moreout_"):
-                _ghost_show_out.add(key)
-            else:
-                _ghost_show_out.discard(key)
-            if key not in _ghost_selections:
-                saved = load_ghost_selections(cid, rc_db_id)
-                _ghost_selections[key] = saved if saved else set()
-            markup = _build_ghost_select_keyboard(
-                rc_db_id, get_rollcall_in_users(rc_db_id), _ghost_selections[key],
-                out_users=get_rollcall_out_users(rc_db_id), show_out=key in _ghost_show_out)
-            await bot.answer_callback_query(call.id)
-            await safe_edit_markup(cid, call.message.message_id, reply_markup=markup)
-            return
-
-        # ── ghost_togp (proxy) ───────────────────────────────────────────────
-        if data.startswith("ghost_togp_"):
+        # The grid's toggles below share one shape: read the lists ONCE,
+        # change the mark, answer the tap at once (the toast is the
+        # feedback), then redraw the keyboard coalesced — outside any lock.
+        is_toggle = data.startswith(("ghost_moreout_", "ghost_lessout_", "ghost_togp_",
+                                     "ghost_late_", "ghost_latep_", "ghost_tog_"))
+        if is_toggle:
             parts = data.split("_", 3)
-            rc_db_id = int(parts[2])
-            # The button carries a short key, not the name (64-byte cap).
-            # Only a proxy actually on this session's card can be toggled.
-            proxy_name = match_callback_name(parts[3], (
-                u["proxy_name"]
-                for u in get_rollcall_in_users(rc_db_id) + get_rollcall_out_users(rc_db_id)
-                if u.get("proxy_name") is not None))
-            if proxy_name is None:
-                await bot.answer_callback_query(
-                    call.id, "That name isn't on this game's list any more.", show_alert=True)
-                return
-            if await _refuse_recorded(call, rc_db_id, proxy_name):
-                return
-            key = (cid, rc_db_id)
-            if key not in _ghost_selections:
-                saved = load_ghost_selections(cid, rc_db_id)
-                _ghost_selections[key] = saved if saved else set()
-            if proxy_name in _ghost_selections[key]:
-                _ghost_selections[key].discard(proxy_name)
-            else:
-                _ghost_selections[key].add(proxy_name)
-                from services import late_arrivals as late_svc
-                late_svc.set_late(cid, rc_db_id, proxy_name=proxy_name, late=False,
-                                  marked_by=call.from_user.id)
-            logging.info(f"[{_ts()}] ghost_togp: {proxy_name}, key={key}, selected now={_ghost_selections[key]}")
-            save_ghost_selections(cid, rc_db_id, _ghost_selections[key])
-            markup = _build_ghost_select_keyboard(
-                rc_db_id, get_rollcall_in_users(rc_db_id), _ghost_selections[key],
-                out_users=get_rollcall_out_users(rc_db_id), show_out=key in _ghost_show_out)
-            await bot.answer_callback_query(call.id)
-            await safe_edit_markup(cid, call.message.message_id, reply_markup=markup)
-            return
-
-        # ── ghost_late / ghost_latep — ⏰ late (services/late_arrivals) ──────
-        if data.startswith("ghost_late_") or data.startswith("ghost_latep_"):
-            from services import late_arrivals as late_svc
-            parts = data.split("_", 3)
-            if len(parts) < 4:
+            if len(parts) < 3 or (len(parts) < 4 and not data.startswith(
+                    ("ghost_moreout_", "ghost_lessout_"))):
                 await bot.answer_callback_query(call.id)
                 return
             rc_db_id = int(parts[2])
+            key = (cid, rc_db_id)
             in_users = get_rollcall_in_users(rc_db_id)
-            if parts[1] == "latep":
-                ident = match_callback_name(parts[3], (u["proxy_name"] for u in in_users
-                                                         if u.get("proxy_name") is not None))
-                uid, pname = None, ident
-            else:
-                uid = int(parts[3])
-                ident = uid if any(u.get("user_id") == uid for u in in_users) else None
-                pname = None
-            if ident is None:
-                await bot.answer_callback_query(
-                    call.id, "That player isn't on this game's IN list.", show_alert=True)
-                return
-            if await _refuse_recorded(call, rc_db_id, ident):
-                return
-            key = (cid, rc_db_id)
+            out_users = get_rollcall_out_users(rc_db_id)
             if key not in _ghost_selections:
-                saved = load_ghost_selections(cid, rc_db_id)
-                _ghost_selections[key] = saved if saved else set()
-            now_late = late_svc.who_key(uid, pname) not in late_svc.late_keys(rc_db_id)
-            late_svc.set_late(cid, rc_db_id, user_id=uid, proxy_name=pname,
-                              late=now_late, marked_by=call.from_user.id)
-            if now_late and ident in _ghost_selections[key]:
-                # Late and a no-show exclude each other.
-                _ghost_selections[key].discard(ident)
-                save_ghost_selections(cid, rc_db_id, _ghost_selections[key])
-            markup = _build_ghost_select_keyboard(
-                rc_db_id, in_users, _ghost_selections[key],
-                out_users=get_rollcall_out_users(rc_db_id), show_out=key in _ghost_show_out)
-            await bot.answer_callback_query(call.id, "⏰ Late" if now_late else "✅ On time")
-            await safe_edit_markup(cid, call.message.message_id, reply_markup=markup)
-            return
+                _ghost_selections[key] = load_ghost_selections(cid, rc_db_id) or set()
+            selected = _ghost_selections[key]
+            from services import late_arrivals as late_svc
 
-        # ── ghost_tog (real user) ────────────────────────────────────────────
-        if data.startswith("ghost_tog_"):
-            parts = data.split("_")
-            if len(parts) < 4:
+            # ── ghost_moreout / ghost_lessout — show or hide the late drop-outs
+            if data.startswith(("ghost_moreout_", "ghost_lessout_")):
+                if data.startswith("ghost_moreout_"):
+                    _ghost_show_out.add(key)
+                else:
+                    _ghost_show_out.discard(key)
                 await bot.answer_callback_query(call.id)
-                return
-            rc_db_id = int(parts[2])
-            user_id = int(parts[3])
-            if await _refuse_recorded(call, rc_db_id, user_id):
-                return
-            key = (cid, rc_db_id)
-            if key not in _ghost_selections:
-                saved = load_ghost_selections(cid, rc_db_id)
-                _ghost_selections[key] = saved if saved else set()
-            if user_id in _ghost_selections[key]:
-                _ghost_selections[key].discard(user_id)
+
+            # ── ghost_togp / ghost_tog — 👻 no-show (proxy / member) ─────────
+            elif data.startswith(("ghost_togp_", "ghost_tog_")):
+                if data.startswith("ghost_togp_"):
+                    # The button carries a short key, not the name (64-byte
+                    # cap). Only a proxy on this session's card can be toggled.
+                    ident = match_callback_name(parts[3], (
+                        u["proxy_name"] for u in in_users + out_users
+                        if u.get("proxy_name") is not None))
+                    if ident is None:
+                        await bot.answer_callback_query(
+                            call.id, "That name isn't on this game's list any more.", show_alert=True)
+                        return
+                    late_kw = {"proxy_name": ident}
+                    who = next((u for u in in_users + out_users if u.get("proxy_name") == ident), {})
+                else:
+                    ident = int(parts[3].split("_")[0])
+                    late_kw = {"user_id": ident}
+                    who = next((u for u in in_users + out_users
+                                if u.get("proxy_name") is None and u.get("user_id") == ident), {})
+                if await _refuse_recorded(call, rc_db_id, ident):
+                    return
+                name = _who_name(who) if who else str(ident)
+                if ident in selected:
+                    selected.discard(ident)
+                    toast = f"✅ {name} showed up"
+                else:
+                    selected.add(ident)
+                    # Late and a no-show exclude each other.
+                    late_svc.set_late(cid, rc_db_id, late=False, marked_by=call.from_user.id,
+                                      **late_kw)
+                    toast = f"👻 {name} — no-show"
+                save_ghost_selections(cid, rc_db_id, selected)
+                await bot.answer_callback_query(call.id, toast)
+
+            # ── ghost_late / ghost_latep — ⏰ late (services/late_arrivals) ──
             else:
-                _ghost_selections[key].add(user_id)
-                from services import late_arrivals as late_svc
-                late_svc.set_late(cid, rc_db_id, user_id=user_id, late=False,
-                                  marked_by=call.from_user.id)
-            save_ghost_selections(cid, rc_db_id, _ghost_selections[key])
-            markup = _build_ghost_select_keyboard(
-                rc_db_id, get_rollcall_in_users(rc_db_id), _ghost_selections[key],
-                out_users=get_rollcall_out_users(rc_db_id), show_out=key in _ghost_show_out)
-            await bot.answer_callback_query(call.id)
-            await safe_edit_markup(cid, call.message.message_id, reply_markup=markup)
+                if parts[1] == "latep":
+                    ident = match_callback_name(parts[3], (u["proxy_name"] for u in in_users
+                                                             if u.get("proxy_name") is not None))
+                    uid, pname = None, ident
+                else:
+                    uid = int(parts[3])
+                    ident = uid if any(u.get("user_id") == uid for u in in_users) else None
+                    pname = None
+                if ident is None:
+                    await bot.answer_callback_query(
+                        call.id, "That player isn't on this game's IN list.", show_alert=True)
+                    return
+                if await _refuse_recorded(call, rc_db_id, ident):
+                    return
+                now_late = late_svc.who_key(uid, pname) not in late_svc.late_keys(rc_db_id)
+                late_svc.set_late(cid, rc_db_id, user_id=uid, proxy_name=pname,
+                                  late=now_late, marked_by=call.from_user.id)
+                if now_late and ident in selected:
+                    # Late and a no-show exclude each other.
+                    selected.discard(ident)
+                    save_ghost_selections(cid, rc_db_id, selected)
+                who = next((u for u in in_users
+                            if (u.get("proxy_name") if pname is not None else u.get("user_id")) == ident), {})
+                name = _who_name(who) if who else str(ident)
+                await bot.answer_callback_query(
+                    call.id, f"⏰ {name} late" if now_late else f"✅ {name} on time")
+
+            _picker_open(cid, mid, "review")
+            await _redraw_picker(cid, rc_db_id, mid, "review",
+                                 in_users=in_users, out_users=out_users)
             return
 
         # ── ghost_done ───────────────────────────────────────────────────────
         if data.startswith("ghost_done_"):
             rc_db_id = int(data.split("_", 2)[2])
+            _picker_closed(cid, mid)    # no trailing redraw over the summary
             key = (cid, rc_db_id)
             if key not in _ghost_selections:
                 saved = load_ghost_selections(cid, rc_db_id)

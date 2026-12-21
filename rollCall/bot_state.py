@@ -659,18 +659,44 @@ def format_mention_with_name(user: User) -> str:
     return user.name
 
 
+# A "yes, admin" answer from Telegram, reused for a minute. An admin working
+# through a panel (the late/no-show review, the penalty panel) taps a dozen
+# times in a row, and asking Telegram before answering each tap made every
+# one of them wait a round trip. Only a yes is kept: someone just made an
+# admin is never refused for a minute, and a demotion reaches us within one
+# (the web admin check reuses its membership answer for the same 60 s).
+_ADMIN_TTL_SECONDS = 60
+_admin_yes: dict = {}
+
+
+def reset_admin_cache_for_tests() -> None:
+    _admin_yes.clear()
+
+
 async def is_chat_admin(cid: int, uid: int) -> bool:
     """True if the chat's admin-mode setting is off, or uid is a Telegram
-    chat administrator/creator. Shared gate for financial-write inline
-    callbacks (settle_dues, penalty panel, payment panel, pick_collector) —
-    each call site keeps its own alert message/return value on failure.
+    chat administrator/creator. Shared gate for admin-only inline callbacks
+    in the chat they act on (settle_dues, penalty panel, payment panel,
+    pick_collector, the late/no-show review) — each call site keeps its own
+    alert message/return value on failure.
 
     Distinct from functions.py's admin_rights(message, manager), which
     takes a message object (used at command entry points, not callbacks)."""
-    if manager.get_admin_rights(cid):
-        member = await bot.get_chat_member(cid, uid)
-        return member.status in ("administrator", "creator")
-    return True
+    if not manager.get_admin_rights(cid):
+        return True
+    key = (cid, uid)
+    now = time.monotonic()
+    if _admin_yes.get(key, 0) > now:
+        return True
+    member = await bot.get_chat_member(cid, uid)
+    ok = member.status in ("administrator", "creator")
+    if ok:
+        if len(_admin_yes) > 4096:
+            _admin_yes.clear()
+        _admin_yes[key] = now + _ADMIN_TTL_SECONDS
+    else:
+        _admin_yes.pop(key, None)
+    return ok
 
 
 async def can_administer_chat(cid: int, uid: int) -> bool:

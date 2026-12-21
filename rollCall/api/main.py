@@ -34,6 +34,7 @@ from exceptions import (
     rollCallNotStarted,
     timeError,
 )
+from api import asset_version
 from api.partner_gateway import add_request_id, partner_gateway_middleware
 from api.rate_limit import rate_limit_middleware
 from api.security_headers import security_headers_middleware
@@ -288,7 +289,7 @@ def create_app() -> FastAPI:
 
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     async def _landing_page():
-        html = _index_index.read_text()
+        html = asset_version.page(_index_index)
         try:
             from bot_state import _telegram_status
             uname = (_telegram_status.get("bot_username") or "").lstrip("@")
@@ -311,11 +312,26 @@ def create_app() -> FastAPI:
 
     @app.get("/web/join/{token}", response_class=HTMLResponse, include_in_schema=False)
     async def _web_join_page(token: str):
-        return HTMLResponse(content=_web_index.read_text())
+        return HTMLResponse(content=asset_version.page(_web_index))
 
     @app.get("/web/group/{group_token}", response_class=HTMLResponse, include_in_schema=False)
     async def _web_group_page(group_token: str):
-        return HTMLResponse(content=_web_index.read_text())
+        return HTMLResponse(content=asset_version.page(_web_index))
+
+    # The pages the static mounts below would serve, answered here instead so
+    # their JS/CSS links carry content stamps (api/asset_version.py) — the
+    # edge then serves those assets without a round trip to this server.
+    def _stamped_page(file: Path):
+        async def _serve():
+            return HTMLResponse(content=asset_version.page(file))
+        return _serve
+
+    for _dir in ("web", "portal", "help"):
+        _page_file = Path(__file__).parent / _dir / "index.html"
+        if _page_file.is_file():
+            for _url in (f"/{_dir}/", f"/{_dir}/index.html"):
+                app.add_api_route(_url, _stamped_page(_page_file), methods=["GET"],
+                                  response_class=HTMLResponse, include_in_schema=False)
 
     # Clean /join/{token} alias — redirects to the web group page.
     # Gives admins a shorter, shareable invite URL.

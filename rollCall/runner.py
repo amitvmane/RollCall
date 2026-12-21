@@ -528,6 +528,7 @@ async def memory_prune_loop(interval_seconds: int = 600):
         _pending_payment_input, _pending_cancel_reason, _prune_pending,
         _panel_msg_ids, _sched_selection,
         _group_warning_cooldowns, _ghost_selections, _ghost_show_out,
+        _admin_yes,
     )
     from handlers.dues import (_settle_nudge_msgs, _pending_colupi,
                                _pending_colupi_input, _pending_upi_input)
@@ -610,6 +611,11 @@ async def memory_prune_loop(interval_seconds: int = 600):
             # state, so clearing wholesale past the cap is acceptable.
             if len(_ghost_show_out) > GHOST_SHOW_OUT_MAX:
                 _ghost_show_out.clear()
+            # is_chat_admin's one-minute "yes" answers (also capped at 4096
+            # where they are written): drop the expired ones.
+            _mono = time.monotonic()
+            for k in [k for k, exp in _admin_yes.items() if exp <= _mono]:
+                _admin_yes.pop(k, None)
 
             # Per-chat state — clean entries for chats whose rollcalls are
             # all gone, or panel ids past the current rollcall count.

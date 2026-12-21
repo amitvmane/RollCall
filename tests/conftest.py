@@ -136,3 +136,16 @@ sys.modules["aiohttp"] = MagicMock()
 check_reminders_mock = MagicMock()
 check_reminders_mock.start = MagicMock()
 sys.modules["check_reminders"] = check_reminders_mock
+
+
+# bot_state.is_chat_admin keeps a "yes, admin" for a minute; a test that
+# mocks get_chat_member to say something else must not see an earlier test's.
+import pytest as _pytest_admin_cache  # noqa: E402
+
+
+@_pytest_admin_cache.fixture(autouse=True)
+def _reset_admin_cache():
+    bs = sys.modules.get("bot_state")
+    if bs is not None and hasattr(bs, "reset_admin_cache_for_tests"):
+        bs.reset_admin_cache_for_tests()
+    yield

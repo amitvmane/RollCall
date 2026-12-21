@@ -3,7 +3,7 @@
 
 // Bump on any change to the caching strategy below. Note this is NOT the only
 // thing that ships new code any more — see the fetch handler.
-const CACHE = "rc-v7";   // v7: new icons (cache-first for images, so a bump is how they refresh)
+const CACHE = "rc-v8";   // v8: code cached under its path, without the ?v= content stamp
 // /shared/ is outside this worker's scope, but a controlled page's
 // subresources still pass through it — and without these the offline shell
 // renders with no theme tokens at all.
@@ -50,14 +50,20 @@ self.addEventListener("fetch", e => {
   // and the app is online-centric anyway — an offline user can't vote.
   if ((url.pathname.startsWith("/web/") || url.pathname.startsWith("/shared/")) &&
       (url.pathname.endsWith(".js") || url.pathname.endsWith(".css"))) {
+    //
+    // Pages name code with a content stamp (/web/app.js?v=3f2a…, see
+    // api/asset_version.py). The offline copy is kept under the bare path, so
+    // there is one entry per file rather than one per deploy, and the
+    // precached unstamped copy still answers a stamped request offline.
+    const key = url.origin + url.pathname;
     e.respondWith(
       fetch(e.request).then(r => {
         if (r.ok) {
           const clone = r.clone();
-          caches.open(CACHE).then(c => c.put(e.request, clone));
+          caches.open(CACHE).then(c => c.put(key, clone));
         }
         return r;
-      }).catch(() => caches.match(e.request))
+      }).catch(() => caches.match(key))
     );
     return;
   }

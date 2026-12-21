@@ -56,7 +56,7 @@ class LegacyGroup(IntegrationBase):
         for g in guests:
             await self.set_in_for(self.msg(f"/sif {g}", ADMIN_USER))
         rc_id = self.rc().id
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         return rc_id
 
     async def build(self):
@@ -70,7 +70,7 @@ class LegacyGroup(IntegrationBase):
             await self.vote_in(B)
             await self.vote_out(B)
         await self.vote_in(A)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         # Rained off: never counts.
         await self.start_rc("Rained off")
         await self.vote_in(A)
@@ -84,7 +84,7 @@ class LegacyGroup(IntegrationBase):
         await self.wait_limit(self.msg("/set_limit 2", ADMIN_USER))
         for u in (A, B, C):
             await self.vote_in(u)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         # Wipe the counters: this is what every member who played before
         # 2026-06-03 looks like in prod.
         _exec("DELETE FROM user_stats")
@@ -106,7 +106,7 @@ class LegacyGroup(IntegrationBase):
         await self.start_rc("First")
         await self.start_rc("Second")
         await self.vote_in(A)
-        await self.end_roll_call(self.msg("/erc 1", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc 1 played", ADMIN_USER))
         # The one still open: a limit, a promotion, teams, a drop after teams.
         db.update_chat_settings(CHAT_ID, teams_enabled=1)
         await self.wait_limit(self.msg("/set_limit 3", ADMIN_USER))

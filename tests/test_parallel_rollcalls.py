@@ -324,7 +324,7 @@ class TestEndRollcallWithParallel(TestParallelRollcallsBase):
         mgr = self._make_manager([rc1, rc2])
         mgr.get_rollcall.return_value = rc2
 
-        msg = self._make_message("/end_roll_call ::2")
+        msg = self._make_message("/end_roll_call played ::2")
         with self._rc_started(), self._admin_ok(), \
              patch('handlers.lifecycle.manager', mgr), \
              patch('services.rollcalls.manager', mgr), \
@@ -341,7 +341,7 @@ class TestEndRollcallWithParallel(TestParallelRollcallsBase):
 
         mgr = self._make_manager([rc1, rc2, rc3])
 
-        msg = self._make_message("/end_roll_call ::1")
+        msg = self._make_message("/end_roll_call played ::1")
         with self._rc_started(), self._admin_ok(), \
              patch('handlers.lifecycle.manager', mgr), \
              patch('services.rollcalls.manager', mgr), \

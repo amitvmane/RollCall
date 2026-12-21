@@ -47,7 +47,7 @@ class _Base(IntegrationBase):
             await self.vote_in(u)
         rc_id = rc.id
         if end:
-            await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+            await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         return rc_id
 
     async def sync(self):

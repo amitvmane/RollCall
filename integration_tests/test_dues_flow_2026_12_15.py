@@ -53,7 +53,7 @@ class _Base(IntegrationBase):
         for u in players:
             await self.vote_in(u)
         rc_id = rc.id
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         return rc_id
 
     def _balance(self, uid):

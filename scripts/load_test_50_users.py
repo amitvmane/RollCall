@@ -377,7 +377,7 @@ async def run_group_scenario(gid: int) -> list:
     rec("/event_fee sets game cost", len(out) > 0)
 
     bot_state._rate_limits.clear()
-    out = await feed("/erc", admin, chat_id=chat_id)
+    out = await feed("/erc played", admin, chat_id=chat_id)
     rec("/erc ends rollcall and posts a settle-now nudge", "settle" in text_of(out).lower(), text_of(out)[:200])
 
     # Full guided settle chain: settle_now -> penalty panel (ghost tracking

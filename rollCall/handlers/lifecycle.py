@@ -19,7 +19,7 @@ from bot_state import (
     _is_rate_limited, _get_display_name, format_mention_with_name,
     format_mention_with_name_md, _esc_md,
     warn_no_username, _dm_promoted_real_user, get_rc_db_id, reply_error,
-    safe_edit_text, safe_edit_markup,
+    safe_edit_text, safe_edit_markup, is_chat_admin,
 )
 from config import ADMINS
 from exceptions import (
@@ -368,6 +368,28 @@ async def get_end_confirm_keyboard(rc_number: int, rc_id) -> InlineKeyboardMarku
     return markup
 
 
+async def get_end_question_keyboard(rc_number: int, rc_id, keep_action: str = "endkeep") -> InlineKeyboardMarkup:
+    """Did the game happen? — Played ends it (btn_endconfirm), Cancelled goes
+    to the cancel-reason step (btn_cancelyes), Keep leaves it open. The panel
+    passes keep_action="endcancel" so "keep" redraws the panel; the /erc
+    question uses "endkeep", which just closes the question."""
+    markup = InlineKeyboardMarkup(row_width=2)
+    markup.add(
+        InlineKeyboardButton("✅ Played — end it", callback_data=_btn("endconfirm", rc_number, rc_id)),
+        InlineKeyboardButton("🚫 Cancelled", callback_data=_btn("cancelyes", rc_number, rc_id)),
+    )
+    markup.add(InlineKeyboardButton("↩️ Keep it open", callback_data=_btn(keep_action, rc_number, rc_id)))
+    return markup
+
+
+# One-tap cancel reasons under "Reason for cancelling?" (btn_cancelwhy<code>).
+CANCEL_REASONS = {
+    "rain": "🌧 Rain / weather",
+    "venue": "🏟 Venue unavailable",
+    "few": "👥 Not enough players",
+}
+
+
 async def get_cancelrc_confirm_keyboard(rc_number: int, rc_id) -> InlineKeyboardMarkup:
     markup = InlineKeyboardMarkup(row_width=2)
     markup.add(
@@ -378,7 +400,9 @@ async def get_cancelrc_confirm_keyboard(rc_number: int, rc_id) -> InlineKeyboard
 
 
 async def get_cancelrc_skip_keyboard(rc_number: int, rc_id) -> InlineKeyboardMarkup:
-    markup = InlineKeyboardMarkup()
+    markup = InlineKeyboardMarkup(row_width=1)
+    for code, label in CANCEL_REASONS.items():
+        markup.add(InlineKeyboardButton(label, callback_data=_btn("cancelwhy" + code, rc_number, rc_id)))
     markup.add(InlineKeyboardButton("⏭ Skip", callback_data=_btn("cancelskip", rc_number, rc_id)))
     return markup
 
@@ -765,6 +789,21 @@ async def end_roll_call(message):
                 del pmts[-1]
             except Exception:
                 raise incorrectParameter("The RollCallnumber must be a positive integer")
+        # "/erc played" — the admin already says the game happened: no question.
+        played = any(p.lower() == "played" for p in pmts)
+
+        if not played:
+            # Before its set time, or no time at all, the game may not have
+            # happened: ask Played / Cancelled / Keep open instead of
+            # recording attendance for a game called off (services.rollcalls.
+            # end_question). The buttons act on the rollcall by db id.
+            ensure_rc_number(cid, rc_number, manager)
+            rc = manager.get_rollcall(cid, rc_number)
+            question = rollcalls_svc.end_question_text(rc)
+            if question:
+                markup = await get_end_question_keyboard(rc_number + 1, _rc_db_id(rc))
+                await bot.send_message(cid, question, reply_markup=markup)
+                return
 
         async with manager.get_chat_write_lock(cid):
             ensure_rc_number(cid, rc_number, manager)
@@ -1184,6 +1223,17 @@ async def _cb_end_prompt(call, cid: int, rc_number: int, rc) -> None:
         await bot.answer_callback_query(call.id, "⛔ Only admins can end rollcalls", show_alert=True)
         return
     await bot.answer_callback_query(call.id)
+    question = rollcalls_svc.end_question_text(rc)
+    if question:
+        # The game may not have happened yet — ask Played / Cancelled first.
+        markup = await get_end_question_keyboard(rc_number, _rc_db_id(rc), keep_action="endcancel")
+        try:
+            await bot.edit_message_text(question, cid, call.message.message_id, reply_markup=markup)
+        except Exception as e:
+            if "message is not modified" not in str(e).lower():
+                logging.warning("End-question edit failed (chat=%s msg=%s): %s",
+                                cid, call.message.message_id, e)
+        return
     markup = await get_end_confirm_keyboard(rc_number, _rc_db_id(rc))
     # Auto-started rollcalls + /src with no args can leave rc.title empty
     # or "<Empty>". Show a sensible label instead of "''" in the prompt.
@@ -1266,45 +1316,15 @@ async def _cb_end_confirm(call, cid: int, rc_number: int, rc) -> None:
         except Exception:
             logging.exception(f"Failed to send finish list for chat {cid}")
 
-    # This message (the panel itself) was just stripped above; any other
-    # copy of the panel goes too.
-    if retired != call.message.message_id:
-        await _strip_panel(cid, retired)
-
-    if result["ghost_eligible"]:
-        ghost_markup = InlineKeyboardMarkup(row_width=2)
-        ghost_markup.add(
-            InlineKeyboardButton("👻 Yes, select ghosts", callback_data=f"ghost_yes_{result['ghost_rc_db_id']}"),
-            InlineKeyboardButton("✅ No, all showed up", callback_data=f"ghost_no_{result['ghost_rc_db_id']}")
-        )
-        await best_effort(bot.send_message(cid, f"👻 Did anyone ghost '{rc.title}'?",
-                                           reply_markup=ghost_markup), "ghost prompt", cid)
-
-    updated_rollcalls = manager.get_rollcalls(cid)
-    if not updated_rollcalls or not result.get("renumbered"):
-        return          # no number changed: the other panels are still right — no re-post, no ping
-    if manager.get_shh_mode(cid):
-        # No fresh panels in shh mode — correct the existing ones' "ID: N"
-        # instead, as /erc does, so a typed `/in ::N` hits the right rollcall.
-        await _redraw_renumbered_panels(cid, result)
-        return
-    lines = [f"⚠️ Rollcall #{ended_number} ended. IDs updated:"]
-    for entry in result["renumbered"]:
-        lines.append(f"  #{entry['old']} '{entry['title']}' → #{entry['new']}")
-    await best_effort(bot.send_message(cid, "\n".join(lines)), "renumber notice", cid)
-    for idx, rollcall in enumerate(updated_rollcalls):
-        new_id = idx + 1
-        try:
-            text = _build_panel_text(rollcall, new_id)
-            panel_markup = await get_status_keyboard(new_id, cid)
-            sent = await bot.send_message(cid, text, reply_markup=panel_markup)
-        except Exception as e:
-            logging.warning("Rollcall ended; renumbered panel #%s not delivered (chat=%s): %s",
-                            new_id, cid, e)
-            continue
-        if sent is not None:
-            _panel_msg_ids[(cid, new_id)] = sent.message_id
-            _persist_panel_msg_id(rollcall, sent.message_id)
+    # The rest — other copies of the panel, milestones, the settle reminder
+    # (dues groups) or the late / no-show review, renumbering — is exactly
+    # what /erc does: one shared tail, so the panel's End (and the /erc
+    # question's "Played", which comes here) can't drift from /erc again.
+    # This message (the panel or the question) was already rewritten above.
+    await _post_end_cleanup(
+        cid, ended_number, result, rc_title=rc.title,
+        retired=None if retired == call.message.message_id else retired,
+    )
 
 
 async def _cb_end_cancel(call, cid: int, rc_number: int, rc) -> None:
@@ -1317,6 +1337,18 @@ async def _cb_end_cancel(call, cid: int, rc_number: int, rc) -> None:
     except Exception as e:
         if "message is not modified" not in str(e).lower():
             logging.warning("Endcancel edit failed (chat=%s msg=%s): %s", cid, call.message.message_id, e)
+
+
+async def _cb_end_keep(call, cid: int, rc_number: int, rc) -> None:
+    """btn_endkeep — "Keep it open" on the question /erc posted: close the
+    question, leave the rollcall alone. Admin-only, like the question's
+    other buttons — a member must not dismiss the admin's question."""
+    if not await is_chat_admin(cid, call.from_user.id):
+        await bot.answer_callback_query(call.id, "⛔ Only admins can end rollcalls", show_alert=True)
+        return
+    await bot.answer_callback_query(call.id, "Kept open")
+    label = f"'{rc.title}'" if rc.title and rc.title != "<Empty>" else f"Rollcall #{rc_number}"
+    await safe_edit_text(cid, call.message.message_id, f"↩️ {label} is still open.")
 
 
 async def _cb_cancelrc_prompt(call, cid: int, rc_number: int, rc) -> None:
@@ -1377,7 +1409,7 @@ async def _cb_cancelrc_yes(call, cid: int, rc_number: int, rc) -> None:
     skip_markup = await get_cancelrc_skip_keyboard(rc_number, rc_db_id)
     try:
         await bot.edit_message_text(
-            "✏️ Reason for cancelling (optional)? Reply with text, or tap Skip.",
+            "✏️ Why was it cancelled? (optional) Tap a reason, reply with your own, or tap Skip.",
             cid, call.message.message_id, reply_markup=skip_markup,
         )
     except Exception as e:
@@ -1443,11 +1475,19 @@ async def _execute_cancel(cid: int, actor, pending: dict, message_id: int, reaso
     await _post_cancel_cleanup(cid, ended_number, result, retired=retired)
 
 
-async def _cb_cancelrc_skip(call, cid: int) -> None:
-    """btn_cancelskip_{rc_number} — skip the optional reason, cancel now."""
+async def _cb_cancelrc_skip(call, cid: int, reason: str | None = None) -> None:
+    """btn_cancelskip_{rc_number} — skip the optional reason, cancel now.
+    btn_cancelwhy<code> — the same with a one-tap reason (CANCEL_REASONS)."""
     pending = _pending_cancel_reason.pop((cid, call.from_user.id), None)
+    if pending is None:
+        # Another admin's prompt, or one that has expired — say so rather
+        # than a silent no-op.
+        await bot.answer_callback_query(
+            call.id, "Only the admin who chose Cancelled can finish this — or it has expired.",
+            show_alert=True)
+        return
     await bot.answer_callback_query(call.id)
-    await _execute_cancel(cid, call.from_user, pending, call.message.message_id, reason=None)
+    await _execute_cancel(cid, call.from_user, pending, call.message.message_id, reason=reason)
 
 
 @bot.message_handler(func=lambda m: (
@@ -1496,6 +1536,9 @@ async def callback_handler(call):
             # on anything in this button — and must still answer after that
             # rollcall closed.
             await _cb_cancelrc_skip(call, cid)
+            return
+        if action.startswith("cancelwhy"):
+            await _cb_cancelrc_skip(call, cid, reason=CANCEL_REASONS.get(action[len("cancelwhy"):]))
             return
 
         if rc_id is not None:
@@ -1550,6 +1593,11 @@ async def callback_handler(call):
         # ── Confirm end rollcall ──────────────────────────────────────────────
         if action == "endconfirm":
             await _cb_end_confirm(call, cid, rc_number, rc)
+            return
+
+        # ── "Keep it open" on the /erc question ───────────────────────────────
+        if action == "endkeep":
+            await _cb_end_keep(call, cid, rc_number, rc)
             return
 
         # ── Cancel end rollcall ───────────────────────────────────────────────

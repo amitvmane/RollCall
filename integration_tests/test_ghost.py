@@ -153,7 +153,7 @@ class TestMarkAbsent(IntegrationBase):
         await self.start_rc(title)
         for user in USERS[:n_users]:
             await self.vote_in(user)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
     async def test_mark_absent_ghost_tracking_disabled_sends_error(self):
         await self.toggle_ghost_tracking(self.msg("/toggle_ghost_tracking off", ADMIN_USER))

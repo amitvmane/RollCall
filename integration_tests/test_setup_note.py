@@ -57,7 +57,7 @@ class TestSetupNote(IntegrationBase):
         rc.location = "Turf 3"
         rc.event_fee = "600"
         rc.save()
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         from helpers import get_mock_bot
         get_mock_bot().send_message.reset_mock()
         await self.repeat_roll_call(self.msg("/repeat", ADMIN_USER))

@@ -35,7 +35,7 @@ class TestAttendanceRateUsesRealAttendance(IntegrationBase):
         # Vote IN then change mind to OUT — total_in bumps but final state is OUT.
         await self.vote_in(u)
         await self.vote_out(u)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
         # total_in is 1 in user_stats, but actual attendance is 0 because the
         # user's final status in the users table is 'out'.
@@ -58,7 +58,7 @@ class TestAttendanceRateUsesRealAttendance(IntegrationBase):
         await self.vote_in(u)
         await self.vote_out(u)
         await self.vote_in(u)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
         attended = db.get_user_attendance_count(CHAT_ID, u["id"])
         self.assertEqual(attended, 1, "ended IN in 1 rollcall = 1 attended")
@@ -76,11 +76,11 @@ class TestAttendanceRateUsesRealAttendance(IntegrationBase):
         # 2 rollcalls. User votes IN in only one of them; misses the other entirely.
         await self.start_rc("RC1")
         await self.vote_in(u)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
         await self.start_rc("RC2")
         # User does not vote in RC2 — no-show.
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
         from handlers.stats import build_user_stats_text
         text = await build_user_stats_text(CHAT_ID, u["id"], u["first_name"])
@@ -102,7 +102,7 @@ class TestLeaderboardRanksByActualAttendance(IntegrationBase):
         await self.vote_in(steady)
         await self.vote_in(flipper)
         await self.vote_out(flipper)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
         # By total_in: flipper=1, steady=1 — same. By real attendance:
         # steady=1, flipper=0. New ranking puts steady first.
@@ -134,12 +134,12 @@ class TestStreakResetsOnOutOrMaybe(IntegrationBase):
         u = USERS[0]
         await self.start_rc("RC1")
         await self.vote_in(u)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         self.assertEqual(self._streak(u["id"]), 1)
 
         await self.start_rc("RC2")
         await self.vote_out(u)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         self.assertEqual(self._streak(u["id"]), 0,
                          "voting OUT at end of rollcall must reset streak")
 
@@ -147,11 +147,11 @@ class TestStreakResetsOnOutOrMaybe(IntegrationBase):
         u = USERS[0]
         await self.start_rc("RC1")
         await self.vote_in(u)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
         await self.start_rc("RC2")
         await self.vote_maybe(u)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         self.assertEqual(self._streak(u["id"]), 0,
                          "voting MAYBE at end of rollcall must reset streak")
 
@@ -160,10 +160,10 @@ class TestStreakResetsOnOutOrMaybe(IntegrationBase):
         u = USERS[0]
         await self.start_rc("RC1")
         await self.vote_in(u)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
         await self.start_rc("RC2")
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         self.assertEqual(self._streak(u["id"]), 0)
         self.assertEqual(db.get_user_streaks(CHAT_ID, u["id"])["best_streak"], 1)
 
@@ -174,7 +174,7 @@ class TestProxyCountedInStats(IntegrationBase):
     async def test_proxy_personal_stats_finds_and_renders(self):
         await self.start_rc("RC1")
         await self.set_in_for(self.msg("/sif Alice", ADMIN_USER))
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
         from handlers.stats import build_proxy_stats_text
         text = await build_proxy_stats_text(CHAT_ID, "Alice", "Alice")
@@ -188,7 +188,7 @@ class TestProxyCountedInStats(IntegrationBase):
         await self.start_rc("RC1")
         await self.vote_in(USERS[0])
         await self.set_in_for(self.msg("/sif Alice", ADMIN_USER))
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
         rows = db.get_leaderboard_by_attendance(CHAT_ID, limit=10)
         kinds = [r['kind'] for r in rows]
@@ -202,7 +202,7 @@ class TestProxyCountedInStats(IntegrationBase):
         await self.start_rc("RC1")
         await self.vote_in(USERS[0])
         await self.set_in_for(self.msg("/sif Alice", ADMIN_USER))
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
         from handlers.stats import build_leaderboard_text
         text = await build_leaderboard_text(CHAT_ID)
@@ -215,7 +215,7 @@ class TestProxyCountedInStats(IntegrationBase):
         await self.vote_in(USERS[1])
         await self.set_in_for(self.msg("/sif Alice", ADMIN_USER))
         await self.set_in_for(self.msg("/sif Bob", ADMIN_USER))
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
         totals = db.get_group_attendance_totals(CHAT_ID)
         self.assertEqual(totals['total_rollcalls'], 1)
@@ -250,7 +250,7 @@ class TestProxyStreaks(IntegrationBase):
     async def test_proxy_in_at_erc_increments_streak(self):
         await self.start_rc("RC1")
         await self.set_in_for(self.msg("/sif Alice", ADMIN_USER))
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
         streaks = db.get_proxy_streaks(CHAT_ID, "Alice")
         self.assertEqual(streaks['current_streak'], 1)
@@ -260,12 +260,12 @@ class TestProxyStreaks(IntegrationBase):
         # Build a streak of 1
         await self.start_rc("RC1")
         await self.set_in_for(self.msg("/sif Alice", ADMIN_USER))
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
         # Next session: end OUT, streak should reset
         await self.start_rc("RC2")
         await self.set_out_for(self.msg("/sof Alice", ADMIN_USER))
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
         streaks = db.get_proxy_streaks(CHAT_ID, "Alice")
         self.assertEqual(streaks['current_streak'], 0,
@@ -275,11 +275,11 @@ class TestProxyStreaks(IntegrationBase):
     async def test_proxy_maybe_at_erc_resets_streak(self):
         await self.start_rc("RC1")
         await self.set_in_for(self.msg("/sif Alice", ADMIN_USER))
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
         await self.start_rc("RC2")
         await self.set_maybe_for(self.msg("/smf Alice", ADMIN_USER))
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
         streaks = db.get_proxy_streaks(CHAT_ID, "Alice")
         self.assertEqual(streaks['current_streak'], 0)
@@ -288,7 +288,7 @@ class TestProxyStreaks(IntegrationBase):
         for i in range(3):
             await self.start_rc(f"RC{i+1}")
             await self.set_in_for(self.msg("/sif Alice", ADMIN_USER))
-            await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+            await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         streaks = db.get_proxy_streaks(CHAT_ID, "Alice")
         self.assertEqual(streaks['current_streak'], 3)
         self.assertEqual(streaks['best_streak'], 3)
@@ -296,7 +296,7 @@ class TestProxyStreaks(IntegrationBase):
     async def test_proxy_stats_text_shows_streaks(self):
         await self.start_rc("RC1")
         await self.set_in_for(self.msg("/sif Alice", ADMIN_USER))
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
         from handlers.stats import build_proxy_stats_text
         text = await build_proxy_stats_text(CHAT_ID, "Alice", "Alice")
@@ -316,7 +316,7 @@ class TestGhostCountInPersonalStats(IntegrationBase):
         u = USERS[0]
         await self.start_rc("RC1")
         await self.vote_in(u)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         from handlers.stats import build_user_stats_text
         text = await build_user_stats_text(CHAT_ID, u["id"], u["first_name"])
         self.assertIn("Absences on record: 0", text)
@@ -328,7 +328,7 @@ class TestGhostCountInPersonalStats(IntegrationBase):
         # measuring.
         await self.start_rc("RC1")
         await self.vote_in(u)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         db.increment_ghost_count(CHAT_ID, u["id"], u["first_name"])
         db.increment_ghost_count(CHAT_ID, u["id"], u["first_name"])
         from handlers.stats import build_user_stats_text
@@ -344,7 +344,7 @@ class TestGhostCountInPersonalStats(IntegrationBase):
         # decrement doesn't undo our setup.
         await self.start_rc("RC1")
         await self.vote_in(u)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         for _ in range(2):
             db.increment_ghost_count(CHAT_ID, u["id"], u["first_name"])
         from handlers.stats import build_user_stats_text
@@ -354,7 +354,7 @@ class TestGhostCountInPersonalStats(IntegrationBase):
     async def test_proxy_stats_shows_ghost_count(self):
         await self.start_rc("RC1")
         await self.set_in_for(self.msg("/sif Alice", ADMIN_USER))
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         db.increment_ghost_count(CHAT_ID, -1, "Alice", proxy_name="Alice")
         from handlers.stats import build_proxy_stats_text
         text = await build_proxy_stats_text(CHAT_ID, "Alice", "Alice")
@@ -445,7 +445,7 @@ class TestProxyResolution(IntegrationBase):
     async def test_proxy_name_resolves_to_proxy_kind(self):
         await self.start_rc("RC1")
         await self.set_in_for(self.msg("/sif Charlie", ADMIN_USER))
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
         from handlers.stats import resolve_user_for_stats
         result = await resolve_user_for_stats(CHAT_ID, "Charlie")
@@ -475,7 +475,7 @@ class TestAmbiguousNameResolution(IntegrationBase):
         await self.start_rc("RC1")
         await self.vote_in(u1)
         await self.vote_in(u2)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
         # Rewrite u2's first_name in the users table to match u1.
         conn = db.get_connection()

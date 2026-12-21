@@ -35,7 +35,7 @@ class _Base(IntegrationBase):
         await self.start_rc(title)
         for u in USERS[:3]:
             await self.vote_in(u)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
     async def _cancelled_session(self, title="Rained off"):
         await self.start_rc(title)
@@ -196,7 +196,7 @@ class TestVotePeakTimes(IntegrationBase):
         await self.start_rc("Game")
         for u in USERS[:2]:
             await self.vote_in(u)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         text = await build_group_stats_text(CHAT_ID)
         self.assertIn("When people vote", text)
         self.assertIn("Busiest day", text)

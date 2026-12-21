@@ -50,7 +50,7 @@ class TestWebSettleFollowUp(_WebBase):
         from handlers import dues as dues_h
         rc = await self.start_rc("Nobody came")
         rc_id = rc.id
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         await dues_h.send_settle_nudge(CHAT_ID, rc_id, "Nobody came")
         r = self.post(f"/game/{rc_id}/dismiss", {})
         self.assertEqual(r.status_code, 200, r.text)

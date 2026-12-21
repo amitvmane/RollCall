@@ -31,7 +31,7 @@ class TestReminderDMs(IntegrationBase):
         a throwaway rollcall."""
         await self.start_roll_call(self.msg("/src Warmup", ADMIN_USER))
         await self.vote_in(user)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
     async def _run_check_once(self, timeout=1.0):
         from check_reminders import check
@@ -149,7 +149,7 @@ class TestExportStats(IntegrationBase):
         await self.start_rc("Game 1")
         await self.vote_in(USERS[0])
         await self.vote_in(USERS[1])
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
         get_mock_bot().send_document.reset_mock()
         await self.export_stats_command(self.msg("/export_stats", ADMIN_USER))
@@ -163,7 +163,7 @@ class TestExportStats(IntegrationBase):
         who isn't an admin gets the same CSV."""
         await self.start_rc("Game 1")
         await self.vote_in(USERS[0])
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         self.mgr.set_admin_rights(CHAT_ID, True)
         get_mock_bot().get_chat_member.return_value.status = "member"
         get_mock_bot().send_document.reset_mock()
@@ -173,7 +173,7 @@ class TestExportStats(IntegrationBase):
     async def test_export_stats_matches_direct_service_call(self):
         await self.start_rc("Game 1")
         await self.vote_in(USERS[0])
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
         csv_str = stats_svc.export_stats_csv(CHAT_ID)
         self.assertIn(USERS[0]["first_name"], csv_str)
@@ -184,7 +184,7 @@ class TestExportStats(IntegrationBase):
         evil = {**USERS[2], "first_name": "=cmd|' /C calc'!A0"}
         await self.start_rc("Game 1")
         await self.vote_in(evil)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
         rows = list(csv.DictReader(io.StringIO(stats_svc.export_stats_csv(CHAT_ID))))
         names = [r["name"] for r in rows]

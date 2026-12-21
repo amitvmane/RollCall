@@ -4852,10 +4852,44 @@ window.submitNewRollcall=async function(){
   }
 };
 
+// "Did the game happen?" — the same rule as Telegram's /erc
+// (services/rollcalls.end_question): ask when the set time is still ahead,
+// or when there is no time at all; once the time has passed, just confirm.
+function _endQuestionDue(rc){
+  return !rc||!rc.finalize_epoch||rc.finalize_epoch*1000>Date.now();
+}
+function _endqClose(){document.getElementById("endq-modal")?.classList.add("hidden");}
+window.endqKeep=function(){_endqClose();};
+window.endqReason=function(reason){
+  const el=document.getElementById("endq-reason");
+  if(el)el.value=reason;
+};
+window.endqPlayed=async function(){_endqClose();await _endRcWebNow();};
+window.endqCancelled=async function(){
+  const reason=(document.getElementById("endq-reason")?.value||"").trim();
+  _endqClose();
+  await _cancelRcWebNow(reason);
+};
+
 window.doEndRcWeb=async function(){
   if(!_idToken){toast("Verify your Telegram identity first.",3500);return;}
   if(!activeRcData){toast("No active rollcall to end.",2500);return;}
+  if(_endQuestionDue(activeRcData)){
+    const t=document.getElementById("endq-text");
+    const name=activeRcData.title?`"${activeRcData.title}"`:"This rollcall";
+    if(t)t.textContent=activeRcData.finalize_epoch
+      ?`${name} is set for ${activeRcData.finalize_date||"later"} — it hasn't started yet.`
+      :`${name} has no game time set.`;
+    const r=document.getElementById("endq-reason");if(r)r.value="";
+    document.getElementById("endq-modal")?.classList.remove("hidden");
+    return;
+  }
   if(!await _confirmAction(`End rollcall "${activeRcData.title}"? This cannot be undone.`))return;
+  await _endRcWebNow();
+};
+
+async function _endRcWebNow(){
+  if(!activeRcData){toast("No active rollcall to end.",2500);return;}
   const btn=document.getElementById("end-rc-btn");
   if(btn){btn.disabled=true;btn.textContent="Ending…";}
   try{
@@ -4877,7 +4911,7 @@ window.doEndRcWeb=async function(){
   }finally{
     if(btn){btn.disabled=false;btn.textContent="⏹ End Active Rollcall";}
   }
-};
+}
 
 // Cancel — /xrc parity. Unlike End, this records no stats at all: for a
 // session that didn't happen (rain, too few players), not one that just
@@ -4887,7 +4921,12 @@ window.doCancelRcWeb=async function(){
   if(!activeRcData){toast("No active rollcall to cancel.",2500);return;}
   if(!await _confirmAction(`Cancel rollcall "${activeRcData.title}"? No attendance will be recorded.`))return;
   const reasonEl=document.getElementById("cancel-rc-reason");
-  const reason=(reasonEl?.value||"").trim();
+  await _cancelRcWebNow((reasonEl?.value||"").trim());
+};
+
+async function _cancelRcWebNow(reason){
+  if(!activeRcData){toast("No active rollcall to cancel.",2500);return;}
+  const reasonEl=document.getElementById("cancel-rc-reason");
   const btn=document.getElementById("cancel-rc-btn");
   if(btn){btn.disabled=true;btn.textContent="Cancelling…";}
   try{
@@ -4912,7 +4951,7 @@ window.doCancelRcWeb=async function(){
   }finally{
     if(btn){btn.disabled=false;btn.textContent="🗑 Cancel Rollcall";}
   }
-};
+}
 
 // ── Add someone (admin votes for a non-Telegram member — /sif parity) ────
 // On the rollcall card, not in the admin menu. Names added before are

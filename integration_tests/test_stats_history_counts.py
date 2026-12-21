@@ -38,7 +38,7 @@ class TestStatsFromHistory(IntegrationBase):
             await self.vote_out(u)
         for u in maybes:
             await self.vote_maybe(u)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
     async def test_voted_in_is_never_below_played(self):
         for _ in range(3):
@@ -55,7 +55,7 @@ class TestStatsFromHistory(IntegrationBase):
         await self.vote_in(A)
         await self.vote_out(A)
         await self.vote_in(A)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         await self._game(maybes=[A])
         p = stats_svc.personal_stats(CHAT_ID, A["id"])
         self.assertEqual((p["total_in_votes"], p["total_out_votes"], p["total_maybe_votes"]), (1, 0, 1))
@@ -83,7 +83,7 @@ class TestStatsFromHistory(IntegrationBase):
         await self.vote_out(A)
         await self.vote_in(A)
         await self.vote_out(B)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         _wipe_counters()
         g = stats_svc.group_stats(CHAT_ID)
         self.assertEqual((g["real_vote_in"], g["real_vote_out"], g["real_vote_maybe"]), (1, 1, 0))
@@ -92,7 +92,7 @@ class TestStatsFromHistory(IntegrationBase):
         await self.start_rc("Guest game")
         await self.set_in_for(self.msg("/sif Ghosty", ADMIN_USER))
         await self.vote_in(A)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         await self._game(ins=[A], outs=[B])           # B voted, never played
         identity_svc.link_identities(CHAT_ID, "Ghosty", canonical_user_id=A["id"],
                                      admin_user_id=ADMIN_USER["id"], admin_name="Admin")
@@ -113,11 +113,11 @@ class TestStatsFromHistory(IntegrationBase):
         await self.start_rc("Both names")
         await self.set_in_for(self.msg("/sif Ghosty", ADMIN_USER))
         await self.vote_in(A)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         await self.start_rc("Guest only")
         await self.set_in_for(self.msg("/sif Ghosty", ADMIN_USER))
         await self.vote_out(A)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         await self._game(ins=[A])
         identity_svc.link_identities(CHAT_ID, "Ghosty", canonical_user_id=A["id"],
                                      admin_user_id=ADMIN_USER["id"], admin_name="Admin")
@@ -140,7 +140,7 @@ class TestStatsFromHistory(IntegrationBase):
         await self.wait_limit(self.msg("/set_limit 1", ADMIN_USER))
         await self.vote_in(A)
         await self.vote_in(B)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         p = stats_svc.personal_stats(CHAT_ID, B["id"])
         self.assertEqual(p["total_sessions_voted"], 1)
         self.assertEqual(p["total_in_votes"] + p["total_out_votes"] + p["total_maybe_votes"]
@@ -175,7 +175,7 @@ class TestStatsFromHistory(IntegrationBase):
         await self.start_rc("Guest game")
         await self.set_in_for(self.msg("/sif Ghosty", ADMIN_USER))
         await self.vote_in(B)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         db.upsert_chat_member(CHAT_ID, A["id"], A["first_name"])    # a member who never voted
         identity_svc.link_identities(CHAT_ID, "Ghosty", canonical_user_id=A["id"],
                                      admin_user_id=ADMIN_USER["id"], admin_name="Admin")
@@ -190,7 +190,7 @@ class TestStatsFromHistory(IntegrationBase):
         await self.vote_out(A)
         await self.vote_in(A)
         await self.vote_out(B)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         await self.start_rc("Rained off")
         await self.vote_in(C)
         await self.cancel_roll_call(self.msg("/xrc rain", ADMIN_USER))

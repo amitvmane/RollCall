@@ -37,7 +37,7 @@ class _Review(IntegrationBase):
             await self.vote_in(u)
         for g in guests:
             await self.set_in_for(self.msg(f"/sif {g}", ADMIN_USER))
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         self.rc_id = _last_rc_id()
 
     async def _tap(self, data, user=ADMIN_USER):

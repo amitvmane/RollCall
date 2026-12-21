@@ -28,7 +28,7 @@ class TestGuestNames(IntegrationBase):
         await self.start_rc("Week 1")
         for n in ("Ravi", "Ravee", "Sunil", "Xx", "Kiran"):
             await self._sif(n)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         await self.start_rc("Week 2")
         await self._sif("Ravi")
 

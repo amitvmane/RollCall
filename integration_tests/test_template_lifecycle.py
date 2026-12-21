@@ -372,7 +372,7 @@ class TestMultipleTemplateRollcalls(IntegrationBase):
         self._clear_rate(USERS_20[1])
         await self.in_user(self.msg("/in ::2", USERS_20[1]))  # goes to RC2
         # End RC1
-        await self.end_roll_call(self.msg("/erc ::1", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played ::1", ADMIN_USER))
         # RC2 is now at index 0 (renumbered to 1)
         remaining = self.mgr.get_rollcalls(CHAT_ID)
         self.assertEqual(len(remaining), 1)
@@ -388,7 +388,7 @@ class TestStatsAccumulationAcrossSessions(IntegrationBase):
             await self.vote_in(user)
         for user in USERS_20[n_in:n_in + n_out]:
             await self.vote_out(user)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
     async def test_stats_accumulate_over_three_sessions(self):
         for _ in range(3):

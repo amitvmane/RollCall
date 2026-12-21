@@ -54,7 +54,7 @@ class TestRepeatFlag(IntegrationBase):
         rc.location = "Turf"
         rc.event_fee = "500"
         rc.save()
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
         await self.repeat_roll_call(self.msg("/repeat repeat=biweekly", ADMIN_USER))
 
@@ -72,7 +72,7 @@ class TestRepeatFlag(IntegrationBase):
         silently changing the group's own template (location, fee, limit,
         schedule). The game still starts; the reply says why it won't repeat."""
         await self.start_roll_call(self.msg("/src Friday Football repeat=weekly", ADMIN_USER))
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         get_mock_bot().send_message.reset_mock()
         await self.start_roll_call(self.msg("/src Friday Football repeat=biweekly", ADMIN_USER))
 

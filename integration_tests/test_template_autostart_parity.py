@@ -43,7 +43,7 @@ class TestTemplateAutoStartParity(IntegrationBase):
     async def test_offset_only_matches_manual_start(self):
         tmpl = self._template("offsetonly", offsethours=3)
         sched = await self._finalize_via_scheduler(tmpl)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         manual = await self._finalize_via_manual("offsetonly")
         self.assertIsNotNone(manual)
         self.assertLess(abs((sched - manual).total_seconds()), 120)

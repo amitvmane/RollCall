@@ -132,7 +132,7 @@ class TestGhostSelectionsPersist(IntegrationBase):
         await self.vote_in(USERS[1])
         rc_db_id = self.rc(0).id
 
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
         # Open ghost prompt
         await self.ghost_callback_handler(make_call(f"ghost_yes_{rc_db_id}", ADMIN_USER))

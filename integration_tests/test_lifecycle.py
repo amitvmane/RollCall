@@ -100,7 +100,7 @@ class TestEndRollCall(IntegrationBase):
     async def test_erc_ends_rollcall(self):
         await self.start_rc("Sunday Game")
         self.assertEqual(len(self.mgr.get_rollcalls(CHAT_ID)), 1)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         self.assertEqual(len(self.mgr.get_rollcalls(CHAT_ID)), 0)
 
     async def test_erc_posts_finish_list(self):
@@ -108,11 +108,11 @@ class TestEndRollCall(IntegrationBase):
         for user in USERS[:3]:
             await self.vote_in(user)
         get_mock_bot().send_message.reset_mock()
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         self.assertGreater(self.sent_count(), 0)
 
     async def test_erc_with_no_rollcall_sends_error(self):
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         texts = self.sent_texts()
         self.assertTrue(any("no rollcall is open" in t.lower() for t in texts))
 
@@ -121,14 +121,14 @@ class TestEndRollCall(IntegrationBase):
         for user in USERS[:3]:
             await self.vote_in(user)
         get_mock_bot().send_message.reset_mock()
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         texts = self.sent_texts()
         # Ghost prompt or finish list should be sent
         self.assertGreater(self.sent_count(), 0)
 
     async def test_erc_by_attribution_shown(self):
         await self.start_rc()
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         texts = self.sent_texts()
         self.assertTrue(any("Admin" in t or "admin" in t.lower() for t in texts))
 

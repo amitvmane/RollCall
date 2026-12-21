@@ -66,7 +66,7 @@ class TestPanelButtonsCarryRollcallId(_Base):
         await self.start_roll_call(self.msg("/src Bravo", ADMIN_USER))
         panel_a = a.panel_msg_id
         self.assertIsInstance(panel_a, int)
-        await self.end_roll_call(self.msg("/erc ::1", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played ::1", ADMIN_USER))
         self.assertIn(panel_a, self.stripped_msg_ids())
 
     async def test_xrc_strips_the_cancelled_panels_buttons(self):
@@ -80,7 +80,7 @@ class TestPanelButtonsCarryRollcallId(_Base):
         a = await self.start_rc("Alpha")
         await self.start_roll_call(self.msg("/src Bravo", ADMIN_USER))
         a_id = a.id
-        await self.end_roll_call(self.msg("/erc ::1", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played ::1", ADMIN_USER))
         bravo = self.rc(0)
         self.assertEqual(bravo.title, "Bravo")
         self._clear_rate(USERS[0])
@@ -93,7 +93,7 @@ class TestPanelButtonsCarryRollcallId(_Base):
         a = await self.start_rc("Alpha")
         await self.start_roll_call(self.msg("/src Bravo", ADMIN_USER))
         panel_a = a.panel_msg_id
-        await self.end_roll_call(self.msg("/erc ::1", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played ::1", ADMIN_USER))
         self._clear_rate(USERS[0])
         await self.callback_handler(self.call("btn_in_1", USERS[0], message_id=panel_a))
         self.assertEqual(self.names(self.rc(0)), [])
@@ -102,7 +102,7 @@ class TestPanelButtonsCarryRollcallId(_Base):
         await self.start_rc("Alpha")
         await self.start_roll_call(self.msg("/src Bravo", ADMIN_USER))
         panel_b = self.rc(1).panel_msg_id
-        await self.end_roll_call(self.msg("/erc ::1", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played ::1", ADMIN_USER))
         # Bravo's old panel said "#2"; Bravo is #1 now and there is no #2.
         self._clear_rate(USERS[0])
         await self.callback_handler(self.call("btn_in_2", USERS[0], message_id=panel_b))
@@ -111,7 +111,7 @@ class TestPanelButtonsCarryRollcallId(_Base):
     async def test_vote_by_id_lands_after_renumbering(self):
         _, b, _ = await self.three_rollcalls()
         b_id = b.id
-        await self.end_roll_call(self.msg("/erc ::1", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played ::1", ADMIN_USER))
         self._clear_rate(USERS[0])
         await self.callback_handler(self.call(f"btn_in_2_{b_id}", USERS[0]))
         self.assertEqual(self.names(self.rc(0)), ["User1"])   # Bravo, now #1
@@ -126,7 +126,7 @@ class TestConfirmationsResolveById(_Base):
         _, b, _ = await self.three_rollcalls()
         b_id = b.id
         await self.callback_handler(self.call(f"btn_end_2_{b_id}", ADMIN_USER))
-        await self.end_roll_call(self.msg("/erc ::1", ADMIN_USER))   # Alpha
+        await self.end_roll_call(self.msg("/erc played ::1", ADMIN_USER))   # Alpha
         await self.callback_handler(self.call(f"btn_endconfirm_2_{b_id}", ADMIN_USER))
         titles = [r.title for r in self.mgr.get_rollcalls(CHAT_ID)]
         self.assertEqual(titles, ["Charlie"], "end-confirm closed the wrong rollcall")
@@ -137,7 +137,7 @@ class TestConfirmationsResolveById(_Base):
         await self.vote_in(u, rc_suffix="::2")
         await self.vote_in(u, rc_suffix="::3")
         await self.delete_user(self.msg("/delete_user User1 ::2", ADMIN_USER))
-        await self.end_roll_call(self.msg("/erc ::1", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played ::1", ADMIN_USER))
         await self.ghost_callback_handler(self.call(f"delconf_yes_1_{ADMIN_USER['id']}", ADMIN_USER))
         bravo, charlie = self.rc(0), self.rc(1)
         self.assertEqual((bravo.title, charlie.title), ("Bravo", "Charlie"))
@@ -150,7 +150,7 @@ class TestConfirmationsResolveById(_Base):
         await self.vote_in(u, rc_suffix="::2")
         await self.vote_in(u, rc_suffix="::3")
         await self.set_status_override(self.msg("/set_status User1 out ::2", ADMIN_USER))
-        await self.end_roll_call(self.msg("/erc ::1", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played ::1", ADMIN_USER))
         await self.ghost_callback_handler(self.call(f"ovrd_yes_1_{ADMIN_USER['id']}", ADMIN_USER))
         bravo, charlie = self.rc(0), self.rc(1)
         self.assertEqual(self.names(bravo, "outList"), ["User1"])
@@ -177,7 +177,7 @@ class TestConfirmationsResolveById(_Base):
         await self.vote_in(u, rc_suffix="::2")
         reconf = [d for d in _buttons(self.last_sent_markup()) if d.startswith("reconf_in_")]
         self.assertEqual(len(reconf), 1)
-        await self.end_roll_call(self.msg("/erc ::1", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played ::1", ADMIN_USER))
         await self.ghost_callback_handler(self.call(reconf[0], u))
         self.assertEqual(self.names(self.rc(0)), ["User1"])   # Bravo
         self.assertEqual(self.names(self.rc(1)), [])          # Charlie
@@ -323,7 +323,7 @@ class TestWebVoteByToken(_Base):
         from services.web import vote_by_token
         _, b, _ = await self.three_rollcalls()
         token = await self._token(b)
-        await self.end_roll_call(self.msg("/erc ::1", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played ::1", ADMIN_USER))
         await vote_by_token(token, "Walk-in", "in")
         self.assertEqual(self.names(self.rc(0)), ["Walk-in"])   # Bravo
         self.assertEqual(self.names(self.rc(1)), [])            # Charlie

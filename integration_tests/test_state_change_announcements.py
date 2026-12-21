@@ -114,7 +114,7 @@ class TestPromotionDoesNotSwallowTheVote(_AnnounceBase):
         await self.vote_out(USERS[0])
         via_command = len(self.sent_texts())
 
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         await self.capped_real()
         self.bs._rate_limits.clear()
         get_mock_bot().send_message.reset_mock()

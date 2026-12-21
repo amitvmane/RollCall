@@ -74,6 +74,24 @@
 <!-- New Rollcall modal — unified Start/Schedule/Template-create flow. Body
      is rendered by renderNewRollcallModalBody() in app.js so the Now vs
      Schedule (Once/Weekly/Biweekly/Monthly) sections can swap in place. -->
+<!-- "Did the game happen?" — End before the game's time (or with no time):
+     Played ends it, Cancelled cancels it (/xrc), Keep closes this. -->
+<div id="endq-modal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:200;display:flex;align-items:flex-end;justify-content:center">
+  <div style="background:var(--card);border-radius:18px 18px 0 0;padding:20px 16px 32px;width:100%;max-width:480px;max-height:88vh;overflow-y:auto">
+    <div style="font-size:1rem;font-weight:700;margin-bottom:6px">Did the game happen?</div>
+    <div id="endq-text" style="font-size:.88rem;color:var(--sub);margin-bottom:16px"></div>
+    <button class="btn btn-danger" id="endq-played-btn" style="width:100%;padding:12px;border-radius:10px;font-weight:600" data-on-click="endqPlayed">✅ Played — end it and count attendance</button>
+    <div style="margin-top:16px;font-size:.8rem;color:var(--sub)">🚫 Cancelled — no stats, nobody marked absent. Why?</div>
+    <div id="endq-reasons" style="display:flex;flex-wrap:wrap;gap:6px;margin:8px 0">
+      <button class="btn btn-secondary" style="padding:6px 10px;font-size:.8rem" data-on-click="endqReason" data-args='["🌧 Rain / weather"]'>🌧 Rain</button>
+      <button class="btn btn-secondary" style="padding:6px 10px;font-size:.8rem" data-on-click="endqReason" data-args='["🏟 Venue unavailable"]'>🏟 Venue</button>
+      <button class="btn btn-secondary" style="padding:6px 10px;font-size:.8rem" data-on-click="endqReason" data-args='["👥 Not enough players"]'>👥 Not enough players</button>
+    </div>
+    <input id="endq-reason" type="text" placeholder="Reason (optional)" maxlength="200" style="width:100%;box-sizing:border-box;padding:9px 12px;border-radius:8px;border:1.5px solid var(--border);background:var(--bg);color:var(--text);font-size:.88rem"/>
+    <button class="btn btn-secondary" id="endq-cancel-btn" style="width:100%;padding:12px;margin-top:6px;border-radius:10px;font-weight:600" data-on-click="endqCancelled">🚫 It was cancelled</button>
+    <button class="btn" style="width:100%;padding:12px;margin-top:16px;background:var(--border);color:var(--text);border-radius:10px;font-weight:600" data-on-click="endqKeep">↩️ Keep it open</button>
+  </div>
+</div>
 <div id="nrc-modal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:200;display:flex;align-items:flex-end;justify-content:center">
   <div style="background:var(--card);border-radius:18px 18px 0 0;padding:20px 16px 32px;width:100%;max-width:480px;max-height:88vh;overflow-y:auto">
     <div style="font-size:1rem;font-weight:700;margin-bottom:16px">＋ New Rollcall</div>

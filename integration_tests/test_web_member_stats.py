@@ -39,7 +39,7 @@ class TestWebMemberStats(IntegrationBase):
         for u in USERS[:3]:
             await self.vote_in(u)
         await self.set_in_for(self.msg("/sif Ann", ADMIN_USER))
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
     async def test_member_sees_another_members_stats(self):
         await self._played()

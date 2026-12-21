@@ -488,7 +488,7 @@ async def phase_dues():
     out = await feed("/add_adhoc Guest", ALICE)
     record("/add_adhoc adds a non-voter to the bill", bool(out))
 
-    await feed("/erc", ALICE)
+    await feed("/erc played", ALICE)
 
     out = await feed("/settle_dues", ALICE)
     record("/settle_dues responds after game close", bool(out))
@@ -570,7 +570,7 @@ async def phase_dues():
     for u in (ALICE, BOB, CAROL):
         bot_state._rate_limits.clear()      # the fake clock keeps Phase 19's votes "recent"
         await feed("/in", u)
-    out = await feed("/erc", ALICE)
+    out = await feed("/erc played", ALICE)
     nf_id = next((d.split(":")[1] for d in buttons_of(out) if d.startswith("settle_now:")), None)
     record("ended dues game posts a Settle-now nudge", nf_id is not None, f"buttons: {buttons_of(out)}")
     if nf_id:
@@ -816,7 +816,7 @@ async def phase_remaining_surface():
     # waitlister has to move up and be told about it. This shipped broken:
     # the delete path was the one slot-freeing path with no promotion step,
     # so the waitlist stalled until an unrelated /out happened to fire.
-    await feed("/erc", ALICE)
+    await feed("/erc played", ALICE)
     await feed("/src Waitlist Promotion Game", ALICE)
     await feed("/set_limit 2", ALICE)
     # These three voted seconds ago in the previous rollcall — the 2s
@@ -842,7 +842,7 @@ async def phase_remaining_surface():
 
     out = await feed("/whos_waiting", ALICE)
     record("waitlist is empty after the promotion", "Carol" not in text_of(out))
-    await feed("/erc", ALICE)
+    await feed("/erc played", ALICE)
 
     await feed("/src Surface Coverage Game 2", ALICE)
     await feed("/in", ALICE)
@@ -888,15 +888,15 @@ async def phase_remaining_surface():
 
     # /repeat clones the last ENDED rollcall, so it needs one to exist.
     await feed("/src Repeat Source", ALICE)
-    await feed("/erc", ALICE)
+    await feed("/erc played", ALICE)
 
     out = await feed("/repeat", ALICE)
     record("/repeat clones the last ended rollcall", bool(out))
-    await feed("/erc", ALICE)
+    await feed("/erc played", ALICE)
 
     out = await feed("/repeat repeat=weekly", ALICE)
     record("/repeat with a recurrence flag responds", bool(out))
-    await feed("/erc", ALICE)
+    await feed("/erc played", ALICE)
 
     # ALICE is uid 100 == ADMIN1, so she is the bot-owner/super-admin.
     out = await feed('/broadcast "scheduled maintenance tonight"', ALICE)
@@ -1149,7 +1149,7 @@ async def phase_vote_burst():
                f"waited {clock.slept}s")
         await _settle(clock)
         record("Normal: no deferred redraws left over", _outbox_empty())
-        await feed("/erc", ALICE)
+        await feed("/erc played", ALICE)
     finally:
         tg.uninstall()
 
@@ -1191,7 +1191,7 @@ async def phase_vote_burst():
         record("Burst /in: delivery state cleared afterwards", _outbox_empty())
         out = await feed("/whos_in", ALICE)
         record("Burst /in: /whos_in lists all 10", all(n in text_of(out) for n in names))
-        await feed("/erc", ALICE)
+        await feed("/erc played", ALICE)
     finally:
         tg.uninstall()
 
@@ -1225,7 +1225,7 @@ async def phase_vote_burst():
         record("Burst taps: no duplicate panel posted", not has_panel_send(out))
         record("Burst taps: no errors logged", not _errors, str(error_msgs()[:2]))
         record("Burst taps: delivery state cleared afterwards", _outbox_empty())
-        await feed("/erc", ALICE)
+        await feed("/erc played", ALICE)
     finally:
         tg.uninstall()
 
@@ -1276,7 +1276,7 @@ async def phase_vote_burst():
         record("Burst /out: nobody told it failed", not _no_false_failure(tg))
         record("Burst /out: no errors logged", not _errors, str(error_msgs()[:2]))
         record("Burst /out: delivery state cleared afterwards", _outbox_empty())
-        await feed("/erc", ALICE)
+        await feed("/erc played", ALICE)
     finally:
         tg.uninstall()
 
@@ -1333,7 +1333,7 @@ async def phase_mixed_command_burst():
 
         # /erc in the same second — Telegram is still refusing this chat.
         tg.attempted.clear()
-        out = await feed("/erc", ALICE)
+        out = await feed("/erc played", ALICE)
         await chat_outbox.drain()
         out = list(_outbound)
         record("/erc under throttling: the rollcall is ended", not manager.get_rollcalls(CHAT_ID))
@@ -1404,6 +1404,71 @@ async def phase_currency():
            money.currency_of(chat) == "USD" and "can't change" in text_of(out), text_of(out)[:160])
 
 
+async def phase_end_question():
+    """Ending a game that may not have happened asks Played / Cancelled /
+    Keep open (services.rollcalls.end_question): before its set time, or
+    with no time. Real telebot, fake Telegram."""
+    print("\n=== Phase: did the game happen? ===\n")
+    chat = -1001999000820
+
+    def _rc_id():
+        with _db._cursor() as cur:
+            cur.execute(f"SELECT MAX(id) FROM rollcalls WHERE chat_id = {_db.ph()}", (chat,))
+            row = cur.fetchone()
+        return list(row.values())[0] if isinstance(row, dict) else row[0]
+
+    def _open():
+        return len(manager.get_rollcalls(chat))
+
+    # Keep it open.
+    await feed("/src Rain test", ALICE, chat_id=chat)
+    out = await feed("/erc", ALICE, chat_id=chat)
+    btns = buttons_of(out)
+    record("/erc with no game time asks whether the game happened, and ends nothing yet",
+           "Did the game happen?" in text_of(out) and _open() == 1
+           and any(b.startswith("btn_endconfirm_") for b in btns)
+           and any(b.startswith("btn_cancelyes_") for b in btns)
+           and any(b.startswith("btn_endkeep_") for b in btns),
+           text_of(out)[:200] + str(btns))
+    keep = next(b for b in btns if b.startswith("btn_endkeep_"))
+    out = await feed_cb(keep, ALICE, chat_id=chat)
+    record("Keep it open leaves the rollcall open", _open() == 1 and "still open" in text_of(out),
+           text_of(out)[:160])
+
+    # Cancelled, with a one-tap reason.
+    rc_id = _rc_id()
+    out = await feed("/erc", ALICE, chat_id=chat)
+    cancel = next(b for b in buttons_of(out) if b.startswith("btn_cancelyes_"))
+    out = await feed_cb(cancel, ALICE, chat_id=chat)
+    rain = next((b for b in buttons_of(out) if b.startswith("btn_cancelwhyrain_")), None)
+    record("Cancelled offers one-tap reasons", rain is not None, str(buttons_of(out)))
+    out = await feed_cb(rain, ALICE, chat_id=chat)
+    row = _db.get_rollcall(rc_id)
+    record("a one-tap reason cancels it: no stats, the reason in the post",
+           _open() == 0 and bool(row.get("is_cancelled")) and "Rain" in text_of(out),
+           text_of(out)[:200])
+
+    # Played.
+    await feed("/src Played test", ALICE, chat_id=chat)
+    bot_state._rate_limits.clear()
+    await feed("/in", _VOTERS[0], chat_id=chat)
+    rc_id = _rc_id()
+    out = await feed("/erc", ALICE, chat_id=chat)
+    played = next(b for b in buttons_of(out) if b.startswith("btn_endconfirm_"))
+    out = await feed_cb(played, ALICE, chat_id=chat)
+    row = _db.get_rollcall(rc_id)
+    record("Played ends it with stats", _open() == 0 and not row.get("is_cancelled"),
+           text_of(out)[:200])
+
+    # After the set time: no question.
+    await feed("/src Timed test", ALICE, chat_id=chat)
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    manager.get_rollcall(chat, 0).finalizeDate = _dt.now(_tz.utc) - _td(minutes=2)
+    out = await feed("/erc", ALICE, chat_id=chat)
+    record("/erc after the game's time ends at once",
+           _open() == 0 and "Did the game happen?" not in text_of(out), text_of(out)[:160])
+
+
 async def phase_late_arrivals():
     """Post-game review: ⏰ late beside each player, opt-in tags after Done."""
     print("\n=== Phase: late arrivals ===\n")
@@ -1420,7 +1485,7 @@ async def phase_late_arrivals():
     for v in _VOTERS[:2]:
         bot_state._rate_limits.clear()
         await feed("/in", v, chat_id=chat)
-    out = await feed("/erc", ALICE, chat_id=chat)
+    out = await feed("/erc played", ALICE, chat_id=chat)
     record("the post-game prompt asks about late and no-shows",
            "Anyone late or a no-show" in text_of(out), text_of(out)[-160:])
     with _db._cursor() as cur:
@@ -1482,7 +1547,7 @@ async def phase_stats_season():
                 await feed("/xrc", ALICE, chat_id=chat)
                 cancelled.append((rc_id, votes, set()))
                 continue
-            await feed("/erc", ALICE, chat_id=chat)
+            await feed("/erc played", ALICE, chat_id=chat)
             ins = [u for u, v in votes.items() if v == "in"]
             ghosts = set()
             if ins and rng.random() < 0.7:
@@ -1657,7 +1722,7 @@ async def phase_insights():
     ok, d = contains(out, "recap", "Games played")
     record("/recap posts the member's recap", ok, d)
 
-    await feed("/erc", ALICE)
+    await feed("/erc played", ALICE)
 
     # Inline mode: Alice has played here and is a tracked member.
     await feed("/src Shared Game", ALICE)
@@ -1678,7 +1743,7 @@ async def phase_insights():
     titles = [r.title for r in (_answers[0] if _answers else [])]
     record("inline query offers the open game as a shareable card",
            "Shared Game" in titles and not _errors, f"titles={titles} errors={error_msgs()[:2]}")
-    await feed("/erc", ALICE)
+    await feed("/erc played", ALICE)
 
 
 async def phase_buzz_mute():
@@ -1688,12 +1753,12 @@ async def phase_buzz_mute():
     print("\n=== Phase: buzz mute (stop pinging people who never answer) ===\n")
     from services import buzz_mute
     for _ in manager.get_rollcalls(CHAT_ID):
-        await feed("/erc", ALICE)
+        await feed("/erc played", ALICE)
     await feed("/src Warmup", ALICE)
     for u in (BOB, EVE):
         bot_state._rate_limits.clear()
         await feed("/in", u)            # both become known members
-    await feed("/erc", ALICE)
+    await feed("/erc played", ALICE)
     for g in range(3):                  # three games; Eve never answers the buzz
         await feed(f"/src Game {g}", ALICE)
         bot_state._rate_limits.clear()
@@ -1703,7 +1768,7 @@ async def phase_buzz_mute():
         if g == 0:
             ok, d = contains(out, "eve")
             record("/buzz pings a member who hasn't voted", ok, d)
-        await feed("/erc", ALICE)
+        await feed("/erc played", ALICE)
     record("three unanswered buzzes: Eve is skipped",
            EVE[0] in buzz_mute.muted_ids(CHAT_ID) and BOB[0] not in buzz_mute.muted_ids(CHAT_ID))
     await feed("/src Game 3", ALICE)
@@ -1737,7 +1802,7 @@ async def phase_buzz_mute():
     out = await feed("/buzz_mute nope", ALICE)
     ok, d = contains(out, "number")
     record("/buzz_mute rejects a bad value", ok, d)
-    await feed("/erc", ALICE)
+    await feed("/erc played", ALICE)
 
 
 async def phase_web_only_group():
@@ -1963,7 +2028,7 @@ async def phase_teams():
     out = await feed_cb(f"tm:back:{rc.id}", BOB)
     record("🔙 Back returns to the vote panel", has_call(out, "edit_message_text") and not _errors,
            error_msgs()[:2])
-    out = await feed("/erc", ALICE)
+    out = await feed("/erc played", ALICE)
     ok, d = contains(out, "Teams:", "Team A", "Team B", "Guesty")
     record("the end summary shows the teams instead of the IN list",
            ok and "In:\n" not in text_of(out), d)
@@ -2020,7 +2085,7 @@ async def phase_ux_copy():
     record("/sif without a name says what to type", ok, d)
 
     _outbound.clear()
-    out = await feed("/erc ::2", ALICE)
+    out = await feed("/erc played ::2", ALICE)
     await _settle()
     out += list(_outbound)
     t = text_of(out)
@@ -2038,7 +2103,7 @@ async def phase_ux_copy():
     t = text_of(out)
     record("ending the last rollcall from its button doesn't re-post the others as new panels",
            "IDs updated" not in t and not has_panel_send(out), t[-200:])
-    await feed("/erc", ALICE)
+    await feed("/erc played", ALICE)
 
 
 async def phase_teams_live_sheets():
@@ -2221,7 +2286,7 @@ async def phase_teams_live_sheets():
     await feed("/sport football", ALICE)
 
     await feed("/sport game", ALICE)
-    await feed("/erc", ALICE)
+    await feed("/erc played", ALICE)
     record("ending the game stops following its sheets", key not in ht._live, str(ht._live)[:200])
     await feed("/teams off", ALICE)
 
@@ -2258,7 +2323,7 @@ async def phase_close_races():
         vote = asyncio.ensure_future(bot.process_new_updates(
             [make_message_update("/in ::2", *_VOTERS[0])]))
         await asyncio.sleep(0); await asyncio.sleep(0)               # saved; confirmation waiting
-        await bot.process_new_updates([make_message_update("/erc ::1", *ALICE)])
+        await bot.process_new_updates([make_message_update("/erc played ::1", *ALICE)])
         await vote
         await chat_outbox.drain()
         edits = [a for n, a, _ in _outbound if n == "edit_message_text" and a[2] == second_panel]
@@ -2271,12 +2336,12 @@ async def phase_close_races():
                [u.user_id for u in manager.get_rollcall(CHAT_ID, 0).inList])
         record("Renumber race: no errors logged", not _errors, str(error_msgs()[:2]))
         clock.now += 60
-        await feed("/erc", ALICE)
+        await feed("/erc played", ALICE)
     finally:
         tg.uninstall()
 
     # ── 1b: no burst at all — closing #1 must still relabel #2's panel ────
-    for close_cmd in ("/erc ::1", "/xrc ::1"):
+    for close_cmd in ("/erc played ::1", "/xrc ::1"):
         clock = _FakeClock()
         tg = _ThrottlingTelegram(clock, burst=1000)
         tg.install()
@@ -2291,7 +2356,7 @@ async def phase_close_races():
             record(f"{close_cmd.split()[0]} of #1: the remaining panel is relabelled ID 1",
                    bool(edits) and "Title: Second" in edits[-1] and "ID: 1" in edits[-1],
                    repr(edits[-1][:40]) if edits else "no edit")
-            await feed("/erc", ALICE)
+            await feed("/erc played", ALICE)
         finally:
             tg.uninstall()
 
@@ -2308,7 +2373,7 @@ async def phase_close_races():
             await feed("/in", v)
         tg.refuse_if = lambda text: "Ended by" in text
         _outbound.clear(); _errors.clear(); tg.attempted.clear()
-        out = await feed("/erc", ALICE)
+        out = await feed("/erc played", ALICE)
         await chat_outbox.drain()
         out = list(_outbound)
         texts = [str(a[1]) for n, a, _ in out if n == "send_message"]
@@ -2344,7 +2409,7 @@ async def phase_close_races():
                repr(edits[-1][:40]) if edits else "no edit")
         record("End button (shh): no errors logged", not _errors, str(error_msgs()[:2]))
         await feed("/louder", ALICE)
-        await feed("/erc", ALICE)
+        await feed("/erc played", ALICE)
     finally:
         tg.uninstall()
 
@@ -2376,7 +2441,7 @@ async def phase_close_races():
         record("End button, ghost prompt refused: admin not told it failed", not _no_false_failure(tg))
         record("End button, ghost prompt refused: no errors logged", not _errors, str(error_msgs()[:2]))
         tg.refuse_if = None
-        await feed("/erc", ALICE)
+        await feed("/erc played", ALICE)
         await feed("/toggle_ghost_tracking off", ALICE)
     finally:
         tg.uninstall()
@@ -2514,7 +2579,7 @@ async def run_all():
     print("    having them /in themselves) must not have /buzz ping their real")
     print("    account too, once that proxy alias is merged to it.")
 
-    await feed("/erc", ALICE)  # isolate from Phase 5's ambient rollcall state
+    await feed("/erc played", ALICE)  # isolate from Phase 5's ambient rollcall state
     _errors.clear()
     await feed("/src BuzzMergeCheck", ALICE)
     await feed("/louder", ALICE)
@@ -2560,7 +2625,7 @@ async def run_all():
     ok, d = contains(out, "/sif @username")
     record("/help sif tells admins to use /sif @username for group members", ok, d)
 
-    await feed("/erc", ALICE)
+    await feed("/erc played", ALICE)
     record("Phase 5a -- no ERROR-level logs emitted", len(_errors) == 0,
            str(error_msgs()) if _errors else "")
 
@@ -2594,7 +2659,7 @@ async def run_all():
     ok = len(_too_long) == _long_before and "x" * 100 in text_of(out) and "x" * 101 not in text_of(out)
     record("/in with a 4,000-character comment: capped at 100, panel stays sendable", ok,
            f"too long: {_too_long[_long_before:]}")
-    await feed("/erc", ALICE)
+    await feed("/erc played", ALICE)
 
     # Titles went into Markdown unescaped in a few messages. "Sunday_Game"
     # opens italics that never close, so Telegram refused the message: the
@@ -2610,7 +2675,7 @@ async def run_all():
     record("Vote-reminder DM for an underscore title parses as Markdown",
            bool(_dms) and len(_bad_markdown) == _md_before,
            f"{len(_dms)} DM(s), refused: {_bad_markdown[_md_before:]}")
-    await feed("/erc", ALICE)
+    await feed("/erc played", ALICE)
     out = await feed("/ef 500", ALICE)
     ok, d = contains(out, "Event Fee set to 500", "Sunday")
     record("/ef on an ended underscore-titled game confirms, Markdown parses",
@@ -2626,7 +2691,7 @@ async def run_all():
     print("    Traced to force_new=True on the ghosted-proxy reconfirm path only --")
     print("    every other vote/proxy-vote path edits the existing panel in place.")
 
-    await feed("/erc", ALICE)  # clear any leftover
+    await feed("/erc played", ALICE)  # clear any leftover
     _errors.clear()
     await feed("/src GhostPanelConsistency", ALICE)
     await feed("/louder", ALICE)  # ensure shh is OFF so confirmations are visible
@@ -2703,7 +2768,7 @@ async def run_all():
     ok, d = contains(out, _word, _guest)
     record("...tapping 'Yes, add anyway' adds them; a long-named web guest is IN too", ok, d)
 
-    out = await feed("/erc", ALICE)
+    out = await feed("/erc played", ALICE)
     _ask = next((d for d in buttons_of(out) if d.startswith("ghost_yes_")), None)
     out = await feed_cb(_ask, ALICE) if _ask else []
     # Rows are [name] [👻] [⏰]: find each name's 👻 by its callback key.
@@ -2780,8 +2845,8 @@ async def run_all():
     # was ended in Phase 13's endconfirm; if still active, this gets queued
     # depending on the bot's max-rollcall policy)
     # Ensure clean state first
-    await feed("/erc", ALICE)
-    await feed("/erc", ALICE)
+    await feed("/erc played", ALICE)
+    await feed("/erc played", ALICE)
     _errors.clear()
 
     out = await feed("/start_template practice", ALICE)
@@ -2805,8 +2870,8 @@ async def run_all():
            f"got: {text_of(out)[:200]!r}")
 
     # Clean up template-started rollcalls
-    await feed("/erc", ALICE)
-    await feed("/erc", ALICE)
+    await feed("/erc played", ALICE)
+    await feed("/erc played", ALICE)
     _errors.clear()
 
     # /delete_template
@@ -2981,7 +3046,7 @@ async def run_all():
 
     if fired is not None:
         idx = rollcalls.index(fired)
-        await feed(f"/erc ::{idx + 1}", ALICE)
+        await feed(f"/erc played ::{idx + 1}", ALICE)
 
     print("\n=== Phase 8c: /schedule_once with save_as_template (opted in) ===\n")
 
@@ -3015,7 +3080,7 @@ async def run_all():
     kept = next((rc for rc in rollcalls if rc.title == "Weekly Standup Game"), None)
     if kept is not None:
         idx = rollcalls.index(kept)
-        await feed(f"/erc ::{idx + 1}", ALICE)
+        await feed(f"/erc played ::{idx + 1}", ALICE)
     out = await feed("/delete_template standup_keeper", ALICE)
     ok = len(_errors) == 0
     record("Cleanup: /delete_template standup_keeper (test hygiene)", ok)
@@ -3098,7 +3163,7 @@ async def run_all():
     ok = len(_errors) == 0
     record("/set_template can be created while a rollcall is active", ok,
            str(error_msgs()) if not ok else "")
-    await feed("/erc", ALICE)
+    await feed("/erc played", ALICE)
     _errors.clear()
 
     # ── Reported from production, 2026-09-23 ──────────────────────────────
@@ -3156,7 +3221,7 @@ async def run_all():
                any("Web" in t for t, _ in _url_buttons(panel_out)),
                f"url buttons on /panel: {_url_buttons(panel_out)}")
 
-        await feed("/erc", ALICE)
+        await feed("/erc played", ALICE)
     finally:
         if _prev_base is None:
             _os.environ.pop("WEB_BASE_URL", None)
@@ -3173,7 +3238,7 @@ async def run_all():
                    for row in (getattr((_kw or {}).get("reply_markup"), "keyboard", []) or [])
                    for b in row),
            "a web button appeared with no WEB_BASE_URL set")
-    await feed("/erc", ALICE)
+    await feed("/erc played", ALICE)
 
     print("\n=== Phase 9: Admin overrides ===\n")
 
@@ -3236,7 +3301,7 @@ async def run_all():
     print("    (the bug fixed 2026-06-16: UnboundLocalError on format_mention_with_name_md)")
     # Pre-conditions: ensure a clean active rollcall (Phase 8b's lifecycle
     # churn may have left zero active). shh OFF, real int user_id, group chat.
-    await feed("/erc", ALICE)  # clear any leftover
+    await feed("/erc played", ALICE)  # clear any leftover
     _errors.clear()
     await feed("/src CallbackRegression", ALICE)
     await feed("/louder", ALICE)  # ensure shh is OFF
@@ -3302,7 +3367,7 @@ async def run_all():
     print("\n=== Phase 12: Deep proxy lifecycle (set_limit + waitlist promotion) ===\n")
 
     # New rollcall for proxy testing — reset state
-    await feed("/erc", ALICE)
+    await feed("/erc played", ALICE)
     await feed("/src ProxyTest", ALICE)
     await feed("/set_limit 2", ALICE)
 
@@ -3433,7 +3498,7 @@ async def run_all():
 
     # /erc ::1 ends only RC#1
     morning_id = manager.get_rollcall(CHAT_ID, 0).id
-    out = await feed("/erc ::1", ALICE)
+    out = await feed("/erc played ::1", ALICE)
     ok = len(_errors) == 0
     record("/erc ::1 ends only RC#1 without error", ok, str(error_msgs()) if not ok else "")
     record("/erc ::1 strips the ended panel's buttons",
@@ -3454,7 +3519,7 @@ async def run_all():
     record("/rollcalls shows only Evening (RC#1 ended, RC#2 remains)", ok,
            f"got: {text_of(out)[:150]!r}")
 
-    out = await feed("/erc ::1", ALICE)
+    out = await feed("/erc played ::1", ALICE)
     ok = len(_errors) == 0
     record("/erc ::1 ends the remaining Evening rollcall", ok, str(error_msgs()) if not ok else "")
 
@@ -3467,7 +3532,7 @@ async def run_all():
            ok, f"got: {text_of(out)[:100]!r}")
 
     # /erc with no active rollcall
-    out = await feed("/erc", ALICE)
+    out = await feed("/erc played", ALICE)
     ok = len(_errors) == 0  # should not raise; should return curated message
     record("/erc with no rollcall: no internal error", ok, str(error_msgs()) if not ok else "")
 
@@ -3513,7 +3578,7 @@ async def run_all():
     record("Callback with non-int rc_number handled gracefully", ok, str(error_msgs()) if not ok else "")
 
     # Close error-test rollcall
-    await feed("/erc", ALICE)
+    await feed("/erc played", ALICE)
 
     await phase_dues()
     await phase_remaining_surface()
@@ -3523,6 +3588,7 @@ async def run_all():
     await phase_stats_season()
     await phase_currency()
     await phase_late_arrivals()
+    await phase_end_question()
     await phase_insights()
     await phase_teams()
     await phase_teams_live_sheets()

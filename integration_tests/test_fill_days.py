@@ -27,7 +27,7 @@ class TestFillDays(IntegrationBase):
             from handlers.lifecycle import cancel_roll_call
             await cancel_roll_call(self.msg("/cancel_roll_call", ADMIN_USER))
         else:
-            await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+            await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         with db._cursor(commit=True) as cur:
             cur.execute(f"UPDATE rollcalls SET finalize_date = {_ph()} WHERE id = {_ph()}",
                         (f"{day} 18:00:00", rid))

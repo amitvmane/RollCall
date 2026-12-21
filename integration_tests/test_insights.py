@@ -158,7 +158,7 @@ class TestRecap(_Base):
         await self.start_rc("G")
         for u in users:
             await self.vote_in(u)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
     async def test_teammates_count_shared_games_by_identity(self):
         twin = {**USERS[3], "first_name": "User2"}  # same first name as USERS[1]
@@ -327,7 +327,7 @@ class TestInlineShare(_Base):
     async def test_only_groups_the_user_still_belongs_to(self):
         await self.start_rc("Open Game")
         await self.vote_in(USERS[0])
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         await self.start_rc("Next Game")
         db.upsert_chat_member(CHAT_ID, USERS[0]["id"], "User1")
         with patch.dict(os.environ, {"WEB_BASE_URL": "https://rc.test"}):

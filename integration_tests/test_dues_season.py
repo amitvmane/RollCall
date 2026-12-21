@@ -68,7 +68,7 @@ class SeasonBase(IntegrationBase):
         rc_db_id = rc.db_id
         for u in USERS[:n_in]:
             await self.vote_in(u)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         _bump_ended_at(rc_db_id, bump)
         return rc_db_id
 

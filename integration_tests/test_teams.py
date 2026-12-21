@@ -678,7 +678,7 @@ class TestEndSummary(_Base):
         _svc().form(rc, 2, "Admin", actor_id=1)
         await self.vote_out(USERS[5])
         get_mock_bot().reset_mock()
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         text = self._summary()
         self.assertIn("Teams:", text)
         self.assertIn("🔴 Team A", text)
@@ -690,7 +690,7 @@ class TestEndSummary(_Base):
     async def test_no_teams_keeps_the_usual_summary(self):
         await self._game_with(3)
         get_mock_bot().reset_mock()
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         text = self._summary()
         self.assertIn("In:\n1. ", text)
         self.assertNotIn("Teams:", text)
@@ -700,7 +700,7 @@ class TestEndSummary(_Base):
         _svc().form(rc, 2, "Admin", actor_id=1)
         db.update_chat_settings(CHAT_ID, teams_enabled=0)
         get_mock_bot().reset_mock()
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         self.assertNotIn("Teams:", self._summary())
 
 
@@ -881,7 +881,7 @@ class TestPublishedVersions(_Base):
         _svc().form(rc, 2, "Admin", actor_id=1)
         self._pub(self._rc())
         rid = self._rc().id
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         self.assertEqual(db.list_team_versions(rid), [])
 
     async def test_restore_with_someone_gone_and_someone_new(self):

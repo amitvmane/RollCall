@@ -22,7 +22,7 @@ class TestC1AttendanceRateIncrements(IntegrationBase):
         await self.vote_out(USERS[1])
         await self.vote_maybe(USERS[2])
 
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
         import db as _db
         conn = _db.get_connection()
@@ -159,7 +159,7 @@ class TestH2ReconfUpsertsChatMember(IntegrationBase):
         from db import increment_ghost_count, get_active_members
         # Manually mark this user as having ghosted to trigger reconf on next /in.
         increment_ghost_count(CHAT_ID, USERS[0]["id"], USERS[0]["first_name"])
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         await self.start_rc("test2")
 
         # Clear chat_members so we can verify the upsert ran.

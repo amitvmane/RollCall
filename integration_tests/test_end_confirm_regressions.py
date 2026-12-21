@@ -93,7 +93,7 @@ class TestEndConfirmDismissesPrompt(IntegrationBase):
         edits = get_mock_bot().edit_message_text.call_args_list
         self.assertGreater(len(edits), 0)
         text_arg = edits[-1][0][0]
-        self.assertIn("this rollcall", text_arg,
+        self.assertIn("this rollcall", text_arg.lower(),
             "<Empty> title should render as 'this rollcall', not '<Empty>' or ''")
         self.assertNotIn("'<Empty>'", text_arg)
         self.assertNotIn("''", text_arg)

@@ -361,9 +361,15 @@ COMMANDS = [
     },
     {
         "name": "end_roll_call", "aliases": ["erc"], "scope": "admin", "category": "Rollcall",
-        "args": "[::N]", "sample": "/erc ::2",
+        "args": "[played] [::N]", "sample": "/erc ::2",
         "summary": "End the active rollcall",
-        "details": "Closes the rollcall, prints the final IN/OUT/MAYBE lists, attributes the ender, and triggers the ghost-mark prompt if ghost tracking is on.",
+        "details": (
+            "Closes the rollcall, prints the final IN/OUT/MAYBE lists, attributes the ender, and "
+            "triggers the late / no-show review if ghost tracking is on.\n\n"
+            "Before the game's set time, or when it has no time, the bot first asks whether the "
+            "game happened: ✅ Played ends it as usual, 🚫 Cancelled cancels it like /xrc (no "
+            "stats, pick a reason), ↩️ Keep it open does nothing. /erc played skips the question."
+        ),
     },
     {
         "name": "cancel_roll_call", "aliases": ["xrc"], "scope": "admin", "category": "Rollcall",

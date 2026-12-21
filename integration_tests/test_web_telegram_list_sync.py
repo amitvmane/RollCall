@@ -56,7 +56,7 @@ class TestListsFingerprint(IntegrationBase):
         await self.wait_limit(self.msg("/set_limit 1", ADMIN_USER))
         changed("a limit (B to the waitlist)")
         self.assertEqual([u.user_id for u in self.rc().waitList], [B["id"]])
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         changed("the rollcall ended")
 
     def test_presence_carries_it(self):
@@ -78,7 +78,7 @@ class TestPanelRedrawFollowsTheId(IntegrationBase):
         await self.start_rc("First")
         await self.start_rc("Second")
         second = self.rc(1).id
-        await self.end_roll_call(self.msg("/erc 1", ADMIN_USER))   # Second is now #1
+        await self.end_roll_call(self.msg("/erc 1 played", ADMIN_USER))   # Second is now #1
         shown = AsyncMock()
         with patch("handlers.lifecycle.show_panel_for_rollcall", shown):
             await mirror_panel_to_telegram(CHAT_ID, 2, rollcall_id=second)   # number from before
@@ -89,7 +89,7 @@ class TestPanelRedrawFollowsTheId(IntegrationBase):
         await self.start_rc("First")
         await self.start_rc("Second")
         second = self.rc(1).id
-        await self.end_roll_call(self.msg("/erc 1", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc 1 played", ADMIN_USER))
         self.assertEqual(_rollcall_now(CHAT_ID, second, 2).id, second)
         self.assertIsNone(_rollcall_now(CHAT_ID, 999_999, 1), "a closed one is not another's list")
         self.assertEqual(_rollcall_now(CHAT_ID, None, 1).id, second, "old pages: by number")

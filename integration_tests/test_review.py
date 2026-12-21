@@ -58,7 +58,7 @@ class _Games(IntegrationBase):
             await self.vote_out(u)
         for g in guests:
             await self.set_in_for(self.msg(f"/sif {g}", ADMIN_USER))
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         rid = _last_rollcall_id()
         y, m, d = (int(x) for x in day.split("-"))
         played = IST.localize(datetime(y, m, d, hour, 0))
@@ -388,7 +388,7 @@ class TestMilestonePost(_Games):
         await self.start_rc("Sunday")
         await self.vote_in(A)
         await self.vote_in(B)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         self.assertEqual(self._milestone_posts(), [
             f"🎉 Milestones — 'Sunday'\n🏅 1st game with the group: {A['first_name']} and {B['first_name']}"])
 
@@ -415,5 +415,5 @@ class TestMilestonePost(_Games):
         self.mgr.set_shh_mode(CHAT_ID, True)
         await self.start_rc("Sunday")
         await self.vote_in(A)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         self.assertEqual(self._milestone_posts(), [])

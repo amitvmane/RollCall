@@ -112,7 +112,7 @@ class TestLateDrops(IntegrationBase):
         return rc
 
     async def _end(self):
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
     def _count(self, user=U):
         return stats_svc.personal_stats(CHAT_ID, user["id"])["late_drops"]

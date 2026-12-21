@@ -98,7 +98,7 @@ class TestHistory(IntegrationBase):
         await self.start_rc("Past Game")
         for user in USERS[:3]:
             await self.vote_in(user)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         get_mock_bot().send_message.reset_mock()
         await self.history_command(self.msg("/history", ADMIN_USER))
         texts = self.sent_texts()
@@ -112,7 +112,7 @@ class TestHistory(IntegrationBase):
             await self.start_rc(f"Game {i+1}")
             for user in USERS[:2]:
                 await self.vote_in(user)
-            await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+            await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         get_mock_bot().send_message.reset_mock()
         await self.history_command(self.msg("/history 2 2", ADMIN_USER))
         texts = self.sent_texts()
@@ -170,7 +170,7 @@ class TestBuzz(IntegrationBase):
         await self.start_rc()
         for user in USERS[:3]:
             await self.vote_in(user)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         get_mock_bot().send_message.reset_mock()
         # Now buzz without any active rollcall
         await self.buzz_command(self.msg("/buzz Heads up!", ADMIN_USER))

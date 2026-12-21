@@ -1899,7 +1899,7 @@ class TestErcRenumberingMessage(unittest.IsolatedAsyncioTestCase):
         m.get_shh_mode.return_value = False
 
         msg = MagicMock()
-        msg.text = "/erc"
+        msg.text = "/erc played"
         msg.chat.id = 100
         msg.from_user.id = 1
         msg.from_user.first_name = "Alice"

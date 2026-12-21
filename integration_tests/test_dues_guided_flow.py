@@ -93,7 +93,7 @@ class TestGuidedSettleViaNudge(GuidedFlowBase):
         await self._play_game(fee="300", n_in=3)
 
         # 1. /erc ends the game → persistent nudge appears
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         state = self._nudge_state()
         self.assertIsNotNone(state, "settle nudge not tracked after /erc")
         rc_id, nudge_mid = state
@@ -142,7 +142,7 @@ class TestGuidedSettleViaNudge(GuidedFlowBase):
     async def test_settle_now_after_already_settled_is_safe(self):
         _enable_dues()
         await self._play_game(fee="300", n_in=3)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         rc_id, nudge_mid = self._nudge_state()
 
         # Someone settles via the fast path while the nudge sits pinned
@@ -166,7 +166,7 @@ class TestNoTierDeadEndFixed(GuidedFlowBase):
     async def test_settle_now_without_tiers_reaches_confirm_card(self):
         _enable_dues(tiers=False)
         await self._play_game(fee="200", n_in=2)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         rc_id, nudge_mid = self._nudge_state()
 
         await self.settle_now_callback(self.call(f"settle_now:{rc_id}", ADMIN_USER,

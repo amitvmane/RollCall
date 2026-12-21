@@ -37,7 +37,7 @@ class _EndedSession(IntegrationBase):
         await self.start_rc("Victim Game")
         for user in USERS[:n_users]:
             await self.vote_in(user)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         rc_id = db.get_unprocessed_rollcalls(CHAT_ID, days=30)[0]["id"]
         db.get_or_create_chat(OTHER_CHAT)
         bot = get_mock_bot()

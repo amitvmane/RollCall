@@ -60,7 +60,7 @@ class TestMultiRollcallRouting(IntegrationBase):
         await self.start_rc("First")
         await self.start_rc("Second")
         self.assertEqual(len(self.mgr.get_rollcalls(CHAT_ID)), 2)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         rcs = self.mgr.get_rollcalls(CHAT_ID)
         self.assertEqual(len(rcs), 1)
         self.assertEqual(rcs[0].title, "Second")
@@ -85,7 +85,7 @@ class TestMultiRollcallRouting(IntegrationBase):
         self.assertEqual(len(rc2.inList), 1)
 
     async def test_erc_with_no_active_rollcall_sends_error(self):
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         texts = self.sent_texts()
         self.assertTrue(any("no rollcall is open" in t.lower() for t in texts))
 

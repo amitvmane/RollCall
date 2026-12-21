@@ -28,7 +28,7 @@ class TestPlayedRule(IntegrationBase):
         for v in voters:
             await self.vote_in(v)
         rc_id = self.rc().id
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         return rc_id
 
     async def _cancelled_game(self, *voters):
@@ -69,7 +69,7 @@ class TestPlayedRule(IntegrationBase):
     async def test_merged_guest_games_count_everywhere_the_same(self):
         await self.start_rc("Guest game")
         await self.set_in_for(self.msg("/sif Ghosty", ADMIN_USER))
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         await self._game(U)
         identity_svc.link_identities(CHAT_ID, "Ghosty", canonical_user_id=U["id"],
                                      admin_user_id=ADMIN_USER["id"], admin_name="Admin")

@@ -600,7 +600,7 @@ class TestSettleDuesPicker(IntegrationBase):
         await self.event_fee(self.msg(f"/ef {fee}", ADMIN_USER))
         for u in USERS[:n_in]:
             await self.vote_in(u)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
     async def test_settle_dues_on_active_rollcall_announces_who_ended_it(self):
         """/settle_dues with no args on a still-open rollcall ends it and
@@ -739,7 +739,7 @@ class TestSettleDuesZeroInAndConfirmCard(IntegrationBase):
         await self.event_fee(self.msg(f"/ef {fee}", ADMIN_USER))
         for u in USERS[:n_in]:
             await self.vote_in(u)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
     async def test_zero_in_game_shows_cancel_skip_card_not_error(self):
         _enable_dues()
@@ -973,7 +973,7 @@ class TestPenaltyPanelFirstTimeProxy(IntegrationBase):
         await self.start_rc("Proxy Penalty Test")
         await self.set_in_for(self.msg("/sif A1", ADMIN_USER))
         await self.event_fee(self.msg("/ef 300", ADMIN_USER))
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
         await self.dues_settle_dues(self.msg("/settle_dues", ADMIN_USER))
         (cid, mid), = [(c, m) for (c, m) in self.penalty_panel_sessions if c == CHAT_ID]
@@ -1063,7 +1063,7 @@ class TestPenaltyPanelAlreadyClosedGuard(IntegrationBase):
         rc.event_fee = "300"
         for u in USERS[:3]:
             await self.vote_in(u)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
 
         await self.dues_settle_dues(self.msg("/settle_dues", ADMIN_USER))
         (cid, mid), = [(c, m) for (c, m) in self.penalty_panel_sessions if c == CHAT_ID]

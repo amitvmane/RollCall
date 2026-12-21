@@ -54,7 +54,7 @@ class GuestBase(IntegrationBase):
             if ctx:
                 ctx.stop()
         rc_id = self.rc().id
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         if no_shows is not None:
             ghost_svc.review_session(CHAT_ID, rc_id, set(no_shows))
         return rc_id

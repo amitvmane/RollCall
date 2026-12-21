@@ -213,7 +213,7 @@ class TestErcGhostPrompt(GhostTestBase):
              patch('handlers.lifecycle.manager', self.manager), \
              patch('services.rollcalls.manager', self.manager), \
              patch('rollcall_manager.manager', self.manager):
-            await self.end_roll_call(self._make_message("/erc"))
+            await self.end_roll_call(self._make_message("/erc played"))
 
         # At least 3 messages: finish list, ghost prompt, (possibly renumber)
         self.assertGreaterEqual(self._sent_count(), 2)
@@ -233,7 +233,7 @@ class TestErcGhostPrompt(GhostTestBase):
              patch('handlers.lifecycle.manager', self.manager), \
              patch('services.rollcalls.manager', self.manager), \
              patch('rollcall_manager.manager', self.manager):
-            await self.end_roll_call(self._make_message("/erc"))
+            await self.end_roll_call(self._make_message("/erc played"))
 
         texts = [self.bot_state.bot.send_message.call_args_list[i][0][1]
                  for i in range(self._sent_count())]
@@ -247,7 +247,7 @@ class TestErcGhostPrompt(GhostTestBase):
              patch('handlers.lifecycle.manager', self.manager), \
              patch('services.rollcalls.manager', self.manager), \
              patch('rollcall_manager.manager', self.manager):
-            await self.end_roll_call(self._make_message("/erc"))
+            await self.end_roll_call(self._make_message("/erc played"))
 
         texts = [self.bot_state.bot.send_message.call_args_list[i][0][1]
                  for i in range(self._sent_count())]
@@ -267,7 +267,7 @@ class TestErcGhostPrompt(GhostTestBase):
              patch('handlers.lifecycle.manager', self.manager), \
              patch('services.rollcalls.manager', self.manager), \
              patch('rollcall_manager.manager', self.manager):
-            await self.end_roll_call(self._make_message("/erc"))
+            await self.end_roll_call(self._make_message("/erc played"))
 
         texts = [self.bot_state.bot.send_message.call_args_list[i][0][1]
                  for i in range(self._sent_count())]

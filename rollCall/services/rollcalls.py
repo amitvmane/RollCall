@@ -246,6 +246,62 @@ async def _push_rollcall_ended(chat_id: int, title: str) -> None:
         logging.exception("[push] _push_rollcall_ended failed chat=%s", chat_id)
 
 
+def end_question(rc, now: datetime | None = None) -> dict | None:
+    """Should a person ending this rollcall first be asked "did the game
+    happen?" — Played (end with stats) / Cancelled (/xrc) / Keep it open.
+
+    Ending records attendance, streaks and a no-show review; a game called
+    off for rain ended with /erc counted as played. So: ask whenever the game
+    may not have happened yet — its set time is still ahead, or it has no
+    time at all (nothing tells early from on time). Once the set time has
+    passed, end straight away. Returns None (no question) or
+    {"set_for": aware datetime | None, "label": "Sun 7:00 PM" | None,
+     "away": "3h 10m" | None}. One rule for Telegram (/erc, the panel's End)
+    and the web page (which applies the same test to finalize_epoch).
+    """
+    fd = getattr(rc, "finalizeDate", None)
+    if fd is None:
+        return {"set_for": None, "label": None, "away": None}
+    try:
+        tz = pytz.timezone(getattr(rc, "timezone", None) or "Asia/Kolkata")
+    except Exception:
+        tz = pytz.timezone("Asia/Kolkata")
+    if fd.tzinfo is None:
+        try:
+            fd = tz.localize(fd)
+        except Exception:
+            fd = tz.localize(fd, is_dst=True)
+    now = now or datetime.now(pytz.utc)
+    if now >= fd:
+        return None
+    local = fd.astimezone(tz)
+    label = local.strftime("%a %d %b, %I:%M %p").replace(" 0", " ")
+    mins = int(round((fd - now).total_seconds() / 60))
+    if mins >= 48 * 60:
+        away = f"{mins // (24 * 60)} days"
+    elif mins >= 60:
+        away = f"{mins // 60}h {mins % 60}m" if mins % 60 else f"{mins // 60}h"
+    else:
+        away = f"{max(mins, 1)} min"
+    return {"set_for": fd, "label": label, "away": away}
+
+
+def end_question_text(rc) -> str | None:
+    """The question's wording, or None when no question is due."""
+    q = end_question(rc)
+    if q is None:
+        return None
+    name = f"'{rc.title}'" if rc.title and rc.title != "<Empty>" else "This rollcall"
+    if q["label"]:
+        head = f"⏳ {name} is set for {q['label']} — {q['away']} from now."
+    else:
+        head = f"⏳ {name} has no game time set."
+    return (f"{head}\nDid the game happen?\n\n"
+            "✅ Played — end it and count attendance\n"
+            "🚫 Cancelled — no stats, nobody marked absent\n"
+            "↩️ Keep it open")
+
+
 async def end_rollcall(
     chat_id: int,
     rc_number: int,

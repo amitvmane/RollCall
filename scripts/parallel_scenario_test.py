@@ -132,7 +132,7 @@ async def run_group(gid):
     rec(f"{g} /mark_ditch applies the no-show tier", ditch_player in text_of(out), text_of(out)[:200])
 
     # ── Close the game through the guided settle chain, WITH a subsidy ───────
-    out = await feed("/erc", admin, chat_id=chat_id)
+    out = await feed("/erc played", admin, chat_id=chat_id)
     settle_now = find_callback(out, "settle_now:")
     mid = last_message_id(out)
     rec(f"{g} /erc posts the settle-now nudge", settle_now is not None, text_of(out)[:200])

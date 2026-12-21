@@ -406,7 +406,7 @@ async def phase_e_continue_operating():
            len(_errors) == 0, str(_errors[:3]) if _errors else "")
 
     # End RC#1, verify RC#2 survives
-    out = await feed("/erc ::1", ALICE)
+    out = await feed("/erc played ::1", ALICE)
     record("Phase E: /erc ::1 ends Morning rollcall",
            len(_errors) == 0, str(_errors[:3]) if _errors else "")
 
@@ -428,8 +428,8 @@ async def phase_e_continue_operating():
            len(_errors) == 0, str(_errors[:3]) if _errors else "")
 
     # Cleanup
-    await feed("/erc", ALICE)
-    await feed("/erc", ALICE)
+    await feed("/erc played", ALICE)
+    await feed("/erc played", ALICE)
     _errors.clear()
 
     record("Phase E: clean shutdown, no ERROR logs", len(_errors) == 0,
@@ -477,8 +477,8 @@ async def phase_f_log_hygiene():
            len(_errors) == 0, str(_errors[:3]) if _errors else "")
 
     # No active rollcall
-    await feed("/erc", ALICE)  # close LogHygieneRC
-    await feed("/erc", ALICE)  # close remaining if any
+    await feed("/erc played", ALICE)  # close LogHygieneRC
+    await feed("/erc played", ALICE)  # close remaining if any
     _errors.clear()
 
     await feed("/in", BOB)  # no active rollcall

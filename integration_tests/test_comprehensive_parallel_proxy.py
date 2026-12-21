@@ -304,7 +304,7 @@ class TestParallelRollcallRenumbering(IntegrationBase):
         await self.start_rc("Event B")
         await self.set_in_for(self.msg("/sif Alice ::2", ADMIN_USER))
         self.assertIn("Alice", _in_names(self.rc(1)))
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))  # ends Event A
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))  # ends Event A
         # Event B is now rc #1
         rc = self.rc(0)
         self.assertEqual(rc.title, "Event B")
@@ -317,8 +317,8 @@ class TestParallelRollcallRenumbering(IntegrationBase):
         for name in PROXIES:
             await self.set_in_for(self.msg(f"/sif {name} ::3", ADMIN_USER))
         self.assertEqual(len(self.rc(2).inList), 10)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))   # end A
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))   # end B
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))   # end A
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))   # end B
         rc = self.rc(0)  # C is now #1
         self.assertEqual(rc.title, "C")
         self.assertEqual(len(rc.inList), 10)
@@ -329,7 +329,7 @@ class TestParallelRollcallRenumbering(IntegrationBase):
         await self.start_rc("Second")
         await self.start_rc("Third")
         await self.set_in_for(self.msg("/sif Alice ::2", ADMIN_USER))
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))   # removes First
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))   # removes First
         # Second is now ::1, Third is now ::2
         await self.set_in_for(self.msg("/sif Bob ::1", ADMIN_USER))
         self.assertIn("Bob", _in_names(self.rc(0)))   # was Second
@@ -341,7 +341,7 @@ class TestParallelRollcallRenumbering(IntegrationBase):
         for name in PROXIES[:4]:
             await self.set_in_for(self.msg(f"/sif {name} ::2", ADMIN_USER))
         self.assertEqual(len(self.rc(1).waitList), 2)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))  # end A
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))  # end A
         rc = self.rc(0)  # B is now #1
         self.assertEqual(len(rc.inList), 2)
         self.assertEqual(len(rc.waitList), 2)
@@ -349,7 +349,7 @@ class TestParallelRollcallRenumbering(IntegrationBase):
     async def test_new_votes_go_to_correct_rc_after_renumber(self):
         await self.start_rc("X")
         await self.start_rc("Y")
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))  # remove X
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))  # remove X
         await self.vote_in(USERS[0])   # default → Y (now rc #1)
         self.assertIn(USERS[0]["id"], {u.user_id for u in self.rc(0).inList})
 
@@ -679,7 +679,7 @@ class TestCommandCornerCases(IntegrationBase):
         """Default /erc ends rollcall #1 (the oldest/first one)."""
         await self.start_rc("Old")
         await self.start_rc("New")
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         remaining = self.mgr.get_rollcalls(CHAT_ID)
         self.assertEqual(len(remaining), 1)
         self.assertEqual(remaining[0].title, "New")
@@ -748,7 +748,7 @@ class TestCommandCornerCases(IntegrationBase):
     async def test_history_command_returns_results_after_erc(self):
         await self.start_rc("Past Event")
         await self.vote_in(USERS[0])
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         get_mock_bot().send_message.reset_mock()
         await self.history_command(self.msg("/history", USERS[0]))
         self.assertGreater(self.sent_count(), 0)
@@ -756,7 +756,7 @@ class TestCommandCornerCases(IntegrationBase):
     async def test_stats_command_runs_without_error(self):
         await self.start_rc()
         await self.vote_in(USERS[0])
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         await self.stats_command(self.msg("/stats", USERS[0]))
         self.assertGreater(self.sent_count(), 0)
 

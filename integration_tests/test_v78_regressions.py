@@ -44,7 +44,7 @@ class TestGhostDecrementAllPaths(IntegrationBase):
         await self.start_rc()
         for u in in_users:
             await self.vote_in(u)
-        await self.end_roll_call(self.msg("/erc", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         sessions = db.get_unprocessed_rollcalls(CHAT_ID, days=30)
         return sessions[0]["id"]
 

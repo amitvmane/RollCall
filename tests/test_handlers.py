@@ -1005,19 +1005,19 @@ class TestSetTitle(HandlerTestBase):
 class TestEndRollCall(HandlerTestBase):
 
     async def test_ends_rollcall(self):
-        msg = self._make_message("/end_roll_call")
+        msg = self._make_message("/end_roll_call played")
         with self._rc_started(), self._admin_ok(), self._patch_manager():
             await self.end_roll_call(msg)
         self.manager.remove_rollcall.assert_called_once_with(100, 0)
 
     async def test_no_rollcall_sends_error(self):
-        msg = self._make_message("/end_roll_call")
+        msg = self._make_message("/end_roll_call played")
         with self._rc_not_started(), self._admin_ok(), self._patch_manager():
             await self.end_roll_call(msg)
         self.assertGreater(self._sent_count(), 0)
 
     async def test_no_admin_rights_sends_error(self):
-        msg = self._make_message("/end_roll_call")
+        msg = self._make_message("/end_roll_call played")
         with self._rc_started(), self._admin_denied(), self._patch_manager():
             await self.end_roll_call(msg)
         sent = self._sent_text()
@@ -1025,7 +1025,7 @@ class TestEndRollCall(HandlerTestBase):
 
     async def test_sends_finish_list(self):
         self.rc.finishList.return_value = "Title: Test\nID: __RCID__\nIn:\nNobody"
-        msg = self._make_message("/end_roll_call")
+        msg = self._make_message("/end_roll_call played")
         with self._rc_started(), self._admin_ok(), self._patch_manager():
             await self.end_roll_call(msg)
         texts = [c[0][1] for c in self.bot_state.bot.send_message.call_args_list]
@@ -1532,7 +1532,7 @@ class TestErcSummaryLine(HandlerTestBase):
         self.rc.outList = [MagicMock()]
         self.rc.maybeList = []
         self.rc.finishList.return_value = "Title: Test\nID: __RCID__\nIn: Alice, Bob"
-        msg = self._make_message("/erc")
+        msg = self._make_message("/erc played")
         with self._rc_started(), self._admin_ok(), self._patch_manager():
             await self.end_roll_call(msg)
         texts = [c[0][1] for c in self.bot_state.bot.send_message.call_args_list]
@@ -1551,7 +1551,7 @@ class TestErcSummaryLine(HandlerTestBase):
         self.rc.outList = []
         self.rc.maybeList = []
         self.rc.finishList.return_value = "Title: Test\nID: __RCID__\nIn: Alice, Bob, Carol"
-        msg = self._make_message("/erc")
+        msg = self._make_message("/erc played")
         with self._rc_started(), self._admin_ok(), self._patch_manager():
             await self.end_roll_call(msg)
         texts = [c[0][1] for c in self.bot_state.bot.send_message.call_args_list]
@@ -1565,7 +1565,7 @@ class TestErcSummaryLine(HandlerTestBase):
         self.rc.outList = [MagicMock()]
         self.rc.maybeList = [MagicMock()]
         self.rc.finishList.return_value = "Title: Test\nID: __RCID__\nIn: Nobody"
-        msg = self._make_message("/erc")
+        msg = self._make_message("/erc played")
         with self._rc_started(), self._admin_ok(), self._patch_manager():
             await self.end_roll_call(msg)
         texts = [c[0][1] for c in self.bot_state.bot.send_message.call_args_list]

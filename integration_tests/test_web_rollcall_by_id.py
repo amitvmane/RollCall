@@ -5,7 +5,7 @@ rollcall the page was showing (rollcall_id) and on the exact member
 
 Before: body.rollcall_num - 1 was resolved after the fact, so a page loaded
 before an earlier rollcall closed acted on the next one; and a remove sent the
-disambiguated label ("Ravi (@ravi)"), which the name matcher could not find.
+disambiguated label ("Ravi (ravi)"), which the name matcher could not find.
 """
 import asyncio
 import os
@@ -120,9 +120,9 @@ class TestWebActionsByRollcallId(unittest.TestCase):
         asyncio.run(vote_in(CHAT_ID, 4002, "Ravi", "ravi"))
         rc = self.manager.get_rollcall(CHAT_ID, 0)
         real = next(u for u in rc.inList if u.user_id == 4002)
-        self.assertEqual(real.name, "Ravi (@ravi)")
+        self.assertEqual(real.name, "Ravi (ravi)")
         page = self.client.get(f"/api/v1/web/group/{self.chat['group_web_token']}").json()
-        row = next(u for u in page["rollcalls"][0]["in"] if u["name"] == "Ravi (@ravi)")
+        row = next(u for u in page["rollcalls"][0]["in"] if u["name"] == "Ravi (ravi)")
         self.assertEqual(row["user_id"], 4002)
         r = self.client.post(self._url("rollcalls/remove-user"), json={
             "id_token": self.token, "rollcall_num": 1, "rollcall_id": self.alpha_id,

@@ -11,7 +11,7 @@ names:
     guest name with the names merged into it), so two of their names on
     one game is ONE game for them and one player in that game;
   - played = IN and not marked absent (the /stats rule);
-  - namesakes stay two people, told apart by @username or a number.
+  - namesakes stay two people, told apart by username (no @) or a number.
 
 The review also says from when the group's games are on record — a group
 whose history starts mid-year is reviewed from that day, and says so — and
@@ -123,7 +123,7 @@ def _labels(chat_id: int, people: dict) -> None:
     for p in sorted(people.values(), key=lambda x: str(x["key"])):
         if seen[p["name"]] > 1:
             if p["username"]:
-                p["name"] = f"{p['name']} (@{p['username']})"
+                p["name"] = f"{p['name']} ({p['username']})"   # no @: a post, never a tag
             else:
                 seq[p["name"]] = seq.get(p["name"], 0) + 1
                 p["name"] = f"{p['name']} ({seq[p['name']]})"

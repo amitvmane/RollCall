@@ -25,3 +25,17 @@ class TestVoteEchoNoTag(IntegrationBase):
         self.assertFalse(any("@" + B["username"] in t for t in self.sent_texts()))
         await self.vote_out(A)                      # B moves up: they must hear it
         self.assertTrue(any("@" + B["username"] in t for t in self.sent_texts()), self.sent_texts())
+
+
+class TestNamesakeLabelNoTag(IntegrationBase):
+
+    async def test_member_and_same_named_guest_listed_without_a_tag(self):
+        await self.start_rc("Sunday")
+        await self.vote_in(A)
+        await self.set_in_for(self.msg(f"/sif {A['first_name']}", ADMIN_USER))
+        from rollcall_manager import manager
+        from helpers import CHAT_ID
+        rc = manager.get_rollcall(CHAT_ID, 0)
+        names = sorted(u.name for u in rc.inList)
+        self.assertEqual(names, sorted([f"{A['first_name']} ({A['username']})", A["first_name"]]))
+        self.assertFalse(any("@" + A["username"] in t for t in self.sent_texts()), self.sent_texts())

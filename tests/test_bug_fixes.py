@@ -250,11 +250,12 @@ class TestUserNoneUsername(unittest.TestCase):
         self.assertNotIn("None", new_user.name)
         self.assertIn("101", new_user.name)
 
-    def test_user_with_username_name_conflict_uses_at_username(self):
-        """When username is present, use @username in disambiguation."""
+    def test_user_with_username_name_conflict_uses_username_without_at(self):
+        """When username is present, it tells namesakes apart — without @:
+        the list is re-posted, and an @ there would ping them each time."""
         existing = User("Alice", "alice_old", 100, [])
         new_user = User("Alice", "alice_new", 101, [existing])
-        self.assertIn("@alice_new", new_user.name)
+        self.assertEqual(new_user.name, "Alice (alice_new)")
 
 
 # ---------------------------------------------------------------------------

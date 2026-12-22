@@ -155,7 +155,7 @@ class RollCall:
             user.username   = user_data['username']
             user.comment    = user_data['comment'] or ''
             if user_data['first_name'] in all_proxy_names and user_data['username']:
-                user.name = f"{user_data['first_name']} (@{user_data['username']})"
+                user.name = f"{user_data['first_name']} ({user_data['username']})"
             else:
                 user.name = user_data['first_name']
 
@@ -228,9 +228,10 @@ class RollCall:
         """
         Ensures real user and proxy with same first_name can coexist.
         - If real user being added and proxy with same name exists:
-          → set real user display name to 'FirstName (@username)'
+          → set real user display name to 'FirstName (username)' — no @:
+          a label on a list that is re-posted, never a tag
         - If proxy being added and real user with same name exists:
-          → update that real user's display name to 'FirstName (@username)'
+          → update that real user's display name to 'FirstName (username)'
           → persist updated name to DB
         """
         if type(user.user_id) == int:
@@ -241,7 +242,7 @@ class RollCall:
             )
             if proxy_exists:
                 if user.username:
-                    user.name = f"{user.first_name} (@{user.username})"
+                    user.name = f"{user.first_name} ({user.username})"
                 else:
                     user.name = f"{user.first_name} (real)"
         else:
@@ -250,7 +251,7 @@ class RollCall:
             for us in self.allNames:
                 if us.first_name == user.first_name and type(us.user_id) == int:
                     if us.username:
-                        us.name = f"{us.first_name} (@{us.username})"
+                        us.name = f"{us.first_name} ({us.username})"
                     else:
                         us.name = f"{us.first_name} (real)"
                     # Persist updated display name to DB
@@ -643,7 +644,7 @@ class User:
         if type(self.user_id) == int:
             for user in allNames:
                 if self.name == user.name and self.user_id != user.user_id:
-                    suffix = f"@{self.username}" if self.username else str(self.user_id)
+                    suffix = self.username if self.username else str(self.user_id)
                     self.name = f"{self.name} ({suffix})"
     
     def __str__(self):

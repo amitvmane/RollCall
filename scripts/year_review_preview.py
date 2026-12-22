@@ -120,13 +120,16 @@ def recount(chat_id: int, year: int) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[1])
     ap.add_argument("db", help="SQLite backup file (read via a temporary copy)")
-    ap.add_argument("--year", type=int, help="the year reviewed (default: this year)")
+    ap.add_argument("--year", type=int, help="the year reviewed (default: the one the next 1 Jan post covers)")
     ap.add_argument("--chat", type=int, help="only this chat id")
     ap.add_argument("--text", action="store_true", help="print every post in full")
     ap.add_argument("--names", action="store_true", help="print names instead of ids")
     args = ap.parse_args()
 
-    year = args.year or _dt.date.today().year
+    # Default: the year the next 1 Jan post reviews. In January that is the
+    # year just ended (the post goes out on the 1st, caught up to the 3rd).
+    today = _dt.date.today()
+    year = args.year or (today.year - 1 if today.month == 1 else today.year)
     post_day = _dt.date(year + 1, 1, 1)
     # The same safe copy the audit uses — loaded under its own name: the app
     # has a rollCall/data_audit.py too, and the two must not shadow each other.

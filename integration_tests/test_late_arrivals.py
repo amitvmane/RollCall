@@ -367,3 +367,64 @@ class TestBigGameReviewFits(_Review):
             self.assertEqual(kb.keyboard[0].callback_data, f"ghost_tog_{self.rc_id}_9000")
             self.assertTrue(kb.keyboard[0].text.startswith("👻 ✓ "))
             self.assertEqual(kb.keyboard[1].callback_data, f"ghost_late_{self.rc_id}_9000")
+
+
+class TestNamesakesToldApart(_Review):
+    """Two players called the same: the review, the late fix, the closing
+    summary and the penalty panel all tell them apart (the user could not
+    tell which Amit to mark)."""
+
+    AMIT1 = {"id": 501, "first_name": "Amit", "last_name": None, "username": "amit_k"}
+    AMIT2 = {"id": 502, "first_name": "amit", "last_name": None, "username": None}
+    AMIT3 = {"id": 503, "first_name": "Amit", "last_name": None, "username": None}
+
+    async def _namesake_game(self):
+        await self.toggle_ghost_tracking(self.msg("/toggle_ghost_tracking on", ADMIN_USER))
+        await self.start_rc("Sunday")
+        for u in (self.AMIT1, self.AMIT2, self.AMIT3, A):
+            await self.vote_in(u)
+        await self.set_in_for(self.msg("/sif AMIT", ADMIN_USER))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
+        self.rc_id = _last_rc_id()
+
+    def test_labels_rule(self):
+        from bot_state import namesake_labels
+        users = [{"user_id": 1, "first_name": "Amit", "username": "amit_k"},
+                 {"user_id": 2, "first_name": "Amit", "username": None},
+                 {"user_id": 3, "first_name": "Bob", "username": "bob"},
+                 {"user_id": None, "first_name": "amit", "proxy_name": "amit"}]
+        self.assertEqual(namesake_labels(users), {1: "Amit (amit_k)", 2: "Amit", 3: "Bob", "amit": "amit (guest)"})
+        self.assertFalse(any("@" in v for v in namesake_labels(users).values()), "a label, never a tag")
+        two_bare = users[1:2] + [{"user_id": 4, "first_name": "AMIT", "username": None}]
+        self.assertEqual(namesake_labels(two_bare), {2: "Amit (1)", 4: "AMIT (2)"})
+
+    async def test_review_buttons_name_each_amit_differently(self):
+        await self._namesake_game()
+        await self._tap(f"ghost_yes_{self.rc_id}")
+        labels = [t for t in self._buttons() if "mit" in t.lower()]
+        self.assertEqual(sorted(labels), sorted(["Amit (amit_k)", "amit (1)", "Amit (2)", "AMIT (guest)"]))
+        self.assertIn(A["first_name"], self._buttons())
+
+    async def test_closing_summary_names_them_without_a_tag(self):
+        from handlers.ghost import _late_summary
+        await self._namesake_game()
+        await self._tap(f"ghost_yes_{self.rc_id}")
+        await self._tap(f"ghost_late_{self.rc_id}_{self.AMIT1['id']}")
+        self.assertEqual(_late_summary(self.rc_id), "\n⏰ Late: Amit (amit_k)")
+
+    async def test_penalty_panel_buttons_tell_them_apart_but_charge_by_name(self):
+        db.update_chat_settings(CHAT_ID, dues_enabled=1, upi_vpa="club@upi")
+        from services import dues as dues_svc
+        dues_svc.seed_default_penalty_tiers(CHAT_ID)
+        await self._namesake_game()
+        from handlers.penalty_panel import send_penalty_panel, _sessions, _player_view
+        await send_penalty_panel(CHAT_ID, self.rc_id, "Sunday", ghost_eligible=True)
+        (cid, mid), session = next(iter(_sessions.items()))
+        tier = db.get_penalty_tiers(CHAT_ID)[0]
+        _, kb = _player_view(session, tier)
+        texts = [b.text for b in kb.keyboard]
+        for want in ("◻ Amit (amit_k)", "◻ amit (1)", "◻ Amit (2)", "◻ AMIT (guest)"):
+            self.assertIn(want, texts)
+        # The recorded name is untouched — the label is only for the button.
+        self.assertEqual({m["member_name"] for m in session.members if m["_identity"] in (501, 502, 503)},
+                         {"Amit", "amit"})

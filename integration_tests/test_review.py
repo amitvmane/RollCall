@@ -458,3 +458,30 @@ class TestYearReviewDryRunRecount(_Games):
         ind = self._recount()
         self.assertEqual(len(ind["games"]), 1)
         self.assertNotEqual(r["game_count"], len(ind["games"]), "the recount must notice")
+
+    async def test_every_line_of_the_post_agrees_and_a_wrong_line_is_caught(self):
+        await self.game("2026-03-01", ins=[A, B], guests=["Ghosty", "Gus"])
+        await self.game("2026-03-08", ins=[A, B, C])
+        await self.game("2026-05-02", ins=[A], guests=["gus"])
+        await self.game("2025-12-30", ins=[A, B], outs=[C])
+        identity_svc.link_identities(CHAT_ID, "Ghosty", canonical_user_id=C["id"],
+                                     admin_user_id=ADMIN_USER["id"], admin_name="Admin")
+        mod = self._module()
+        r = self.year()
+        body = review.text(r, "G")
+        ind = mod.full_recount(CHAT_ID, 2026)
+        self.assertEqual(mod.check_text(body, ind, 2026), [])
+        for a, b in [("Games played: 3", "Games played: 4"),
+                     ("Different players: 4", "Different players: 5"),
+                     ("— 3 of 3 (100%)", "— 2 of 3 (67%)")]:
+            self.assertIn(a, body)
+            self.assertTrue(mod.check_text(body.replace(a, b), ind, 2026), a)
+
+    def _module(self):
+        import importlib.util
+        import os
+        path = os.path.join(os.path.dirname(__file__), "..", "scripts", "year_review_preview.py")
+        spec = importlib.util.spec_from_file_location("_yr_preview2", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod

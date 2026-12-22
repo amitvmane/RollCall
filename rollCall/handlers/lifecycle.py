@@ -17,7 +17,7 @@ from bot_state import (
     _pending_cancel_reason, _prune_pending, _pending_live,
     _log_task_exc,
     _is_rate_limited, _get_display_name, format_mention_with_name,
-    format_mention_with_name_md, _esc_md,
+    format_mention_with_name_md, voter_name_md, _esc_md,
     warn_no_username, _dm_promoted_real_user, get_rc_db_id, reply_error,
     safe_edit_text, safe_edit_markup, is_chat_admin,
 )
@@ -1125,7 +1125,7 @@ async def _cb_vote(call, cid: int, rc_number: int, rc, action: str) -> None:
                 _u = User(user_name_v, user_uname_v, user_id_v, [])
                 await best_effort(bot.send_message(
                     cid,
-                    f"{format_mention_with_name_md(_u)} → WAITING for '{_esc_md(rc.title)}' (ID: {rc_number})",
+                    f"{voter_name_md(_u)} → WAITING for '{_esc_md(rc.title)}' (ID: {rc_number})",
                     parse_mode="Markdown",
                 ), "waitlist announcement", cid)
             else:
@@ -1139,7 +1139,7 @@ async def _cb_vote(call, cid: int, rc_number: int, rc, action: str) -> None:
                 _u = User(user_name_v, user_uname_v, user_id_v, [])
                 await best_effort(bot.send_message(
                     cid,
-                    f"{format_mention_with_name_md(_u)} → {label} for '{_esc_md(rc.title)}' (ID: {rc_number})",
+                    f"{voter_name_md(_u)} → {label} for '{_esc_md(rc.title)}' (ID: {rc_number})",
                     parse_mode="Markdown",
                 ), "vote announcement", cid)
             else:

@@ -117,6 +117,177 @@ def recount(chat_id: int, year: int) -> dict:
     return {"games": games, "members": {u: len(g) for u, g in played.items()}}
 
 
+def full_recount(chat_id: int, year: int) -> dict:
+    """Every figure the post shows, counted again from the raw rows without
+    services.review: people folded through identity_links (followed to the
+    end of a chain, not one hop), played = IN and no no-show row."""
+    import pytz
+    import db
+    ph = db.ph()
+    f = "FALSE" if db.db_type == "postgresql" else "0"
+    completed = f"r.is_active = {f} AND COALESCE(r.is_cancelled, {f}) = {f}"
+
+    def rows(sql, *args):
+        with db._cursor() as cur:
+            cur.execute(sql, args)
+            return [dict(r) for r in cur.fetchall()]
+
+    chat = rows(f"SELECT timezone FROM chats WHERE chat_id = {ph}", chat_id)
+    try:
+        group_tz = pytz.timezone((chat[0].get("timezone") if chat else None) or "Asia/Kolkata")
+    except Exception:
+        group_tz = pytz.timezone("Asia/Kolkata")
+    every = rows(f"SELECT r.id, r.title, r.finalize_date, r.created_at, r.ended_at, r.timezone "
+                 f"FROM rollcalls r WHERE r.chat_id = {ph} AND {completed}", chat_id)
+    day = {g["id"]: _day(g, group_tz) for g in every}
+    first_ever = min((d for d in day.values() if d), default=None)
+    games = sorted((g["id"] for g in every if day[g["id"]] and day[g["id"]].year == year),
+                   key=lambda i: (day[i], i))
+    in_year = set(games)
+    title = {g["id"]: (g.get("title") or "") for g in every}
+
+    links = {l["alias_proxy_name"].lower(): l for l in rows(
+        f"SELECT alias_proxy_name, canonical_user_id, canonical_proxy_name FROM identity_links "
+        f"WHERE chat_id = {ph} AND status = 'linked'", chat_id)}
+
+    def person(uid, name):
+        if uid is not None:
+            return ("real", int(uid))
+        seen, n = set(), (name or "").lower()
+        while n in links and n not in seen:
+            seen.add(n)
+            l = links[n]
+            if l["canonical_user_id"] is not None:
+                return ("real", int(l["canonical_user_id"]))
+            n = (l["canonical_proxy_name"] or "").lower()
+        return ("proxy", n)
+
+    ghosts_u = {(g["rollcall_id"], int(g["user_id"])) for g in rows(
+        f"SELECT rollcall_id, user_id FROM ghost_events WHERE chat_id = {ph} AND user_id IS NOT NULL", chat_id)}
+    ghosts_p = {(g["rollcall_id"], (g["proxy_name"] or "").lower()) for g in rows(
+        f"SELECT rollcall_id, proxy_name FROM ghost_events WHERE chat_id = {ph} AND user_id IS NULL", chat_id)}
+
+    played: dict = {}          # person -> set(game ids)
+    for u in rows(f"SELECT u.rollcall_id, u.user_id, u.status FROM users u JOIN rollcalls r "
+                  f"ON r.id = u.rollcall_id WHERE r.chat_id = {ph} AND u.user_id IS NOT NULL", chat_id):
+        if u["rollcall_id"] in in_year and u["status"] == "in" \
+                and (u["rollcall_id"], int(u["user_id"])) not in ghosts_u:
+            played.setdefault(person(u["user_id"], None), set()).add(u["rollcall_id"])
+    for p in rows(f"SELECT p.rollcall_id, p.name, p.status FROM proxy_users p JOIN rollcalls r "
+                  f"ON r.id = p.rollcall_id WHERE r.chat_id = {ph} AND p.name IS NOT NULL", chat_id):
+        if p["rollcall_id"] in in_year and p["status"] == "in" \
+                and (p["rollcall_id"], p["name"].lower()) not in ghosts_p:
+            played.setdefault(person(None, p["name"]), set()).add(p["rollcall_id"])
+
+    per_game = {g: sum(1 for s in played.values() if g in s) for g in games}
+    n = len(games)
+    turnouts = sum(per_game.values())
+    best = max(games, key=lambda g: (per_game[g], -games.index(g))) if games else None
+    months: dict = {}
+    for g in games:
+        months[(day[g].year, day[g].month)] = months.get((day[g].year, day[g].month), 0) + 1
+
+    def run(s):
+        b = c = 0
+        for g in games:
+            c = c + 1 if g in s else 0
+            b = max(b, c)
+        return b
+    runs = {k: run(s) for k, s in played.items()}
+    top_run = max(runs.values(), default=0)
+
+    final_in = {(u["rollcall_id"], int(u["user_id"])) for u in rows(
+        f"SELECT u.rollcall_id, u.user_id FROM users u JOIN rollcalls r ON r.id = u.rollcall_id "
+        f"WHERE r.chat_id = {ph} AND u.user_id IS NOT NULL AND u.status IN ('in', 'waitlist')", chat_id)}
+    late_drops = sum(1 for d in rows(f"SELECT rollcall_id, user_id FROM late_drops WHERE chat_id = {ph}", chat_id)
+                     if d["rollcall_id"] in in_year and (d["rollcall_id"], int(d["user_id"])) not in final_in)
+    late_arr = sum(1 for a in rows(f"SELECT rollcall_id FROM late_arrivals WHERE chat_id = {ph}", chat_id)
+                   if a["rollcall_id"] in in_year)
+    return {"n": n, "players": len(played), "turnouts": turnouts,
+            "avg": round(turnouts / n, 1) if n else 0.0,
+            "best": (per_game[best], day[best], title[best]) if best else None,
+            "months": months, "first_ever": first_ever,
+            "counts": sorted((len(s) for s in played.values()), reverse=True),
+            "every_game": sum(1 for s in played.values() if n and len(s) == n),
+            "top_run": top_run, "top_run_people": sum(1 for v in runs.values() if top_run and v == top_run),
+            "late_drops": late_drops, "late_arrivals": late_arr}
+
+
+def check_text(body: str, ind: dict, year: int) -> list:
+    """Each line of the post against full_recount. Returns what disagrees."""
+    import calendar
+    import re
+    out = []
+    n = ind["n"]
+    lines = body.splitlines()
+
+    def has(prefix, expected):
+        got = next((ln for ln in lines if ln.startswith(prefix)), None)
+        if got != expected:
+            out.append(f"post says {got!r}, recount says {expected!r}")
+
+    has("🏟 Games played:", f"🏟 Games played: {n}")
+    has("👥 Different players:", f"👥 Different players: {ind['players']}")
+    avg = ind["avg"]
+    avg_s = str(int(avg)) if avg == int(avg) else str(avg)
+    has("🙋 Average per game:", f"🙋 Average per game: {avg_s} player{'' if avg == 1 else 's'}")
+    if ind["best"] and n > 1:
+        k, d, t = ind["best"]
+        has("📈 Biggest game:", f"📈 Biggest game: {k} players on {d.strftime('%a')} {d.day} {d.strftime('%b')}"
+            + (f" — {t}" if t else ""))
+    if len(ind["months"]) > 1:
+        (y, m), k = max(ind["months"].items(), key=lambda kv: (kv[1], -kv[0][1]))
+        has("📆 Busiest month:", f"📆 Busiest month: {calendar.month_name[m]} ({k} games)")
+        start = ind["first_ever"] if ind["first_ever"] and ind["first_ever"].year == year else _dt.date(year, 1, 1)
+        has("📊 Month by month:", "📊 Month by month: " + " · ".join(
+            f"{calendar.month_abbr[mm]} {ind['months'].get((year, mm), 0)}" for mm in range(start.month, 13)))
+        if sum(ind["months"].values()) != n:
+            out.append("months do not add up to the games")
+    from_record = bool(ind["first_ever"] and _dt.date(year, 1, 1) < ind["first_ever"])
+    says_from = any("Games are on record from" in ln for ln in lines)
+    if says_from != from_record:
+        out.append(f"'on record from' note shown={says_from}, recount={from_record}")
+    if from_record:
+        f = ind["first_ever"]
+        if not any(f"on record from {f.day} {f.strftime('%b')} {f.year}" in ln for ln in lines):
+            out.append(f"'on record from' date is not {f}")
+    top = [ln for ln in lines if re.match(r"^\d+\. .+ — \d+ of \d+ \(\d+%\)$", ln)]
+    got = [int(re.search(r" — (\d+) of (\d+)", ln).group(1)) for ln in top]
+    if got != ind["counts"][:len(got)]:
+        out.append(f"Most games list {got}, recount {ind['counts'][:len(got)]}")
+    for ln in top:
+        a, b = map(int, re.search(r" — (\d+) of (\d+) \((\d+)%\)", ln).groups()[:2])
+        pct = int(re.search(r"\((\d+)%\)", ln).group(1))
+        if b != n or pct != round(100 * a / n):
+            out.append(f"bad line {ln!r}")
+    ranks = [int(ln.split(".")[0]) for ln in top]
+    exp_ranks, r_, last = [], 0, None
+    for i, c in enumerate(got):
+        if c != last:
+            r_, last = i + 1, c
+        exp_ranks.append(r_)
+    if ranks != exp_ranks:
+        out.append(f"ranks {ranks}, expected {exp_ranks}")
+    if got and len(got) < min(15, len(ind["counts"])):
+        nxt = ind["counts"][len(got)]
+        if nxt == got[-1]:
+            out.append("Most games list cut in the middle of a tie")
+    ev = next((ln for ln in lines if ln.startswith("💯 Every game:")), None)
+    if bool(ev) != bool(ind["every_game"] and n > 1):
+        out.append(f"'Every game' line shown={bool(ev)}, recount {ind['every_game']} people")
+    lr = next((ln for ln in lines if ln.startswith("🔥 Longest run:")), None)
+    if ind["top_run"] >= 3:
+        if not lr or not lr.endswith(f"— {ind['top_run']} games in a row"):
+            out.append(f"Longest run line {lr!r}, recount {ind['top_run']}")
+    elif lr:
+        out.append(f"Longest run shown but recount is {ind['top_run']}")
+    for prefix, key in (("⏱ Late drop-outs: ", "late_drops"), ("🐢 Late arrivals: ", "late_arrivals")):
+        ln = next((x for x in lines if x.startswith(prefix)), None)
+        if ln is not None and int(ln[len(prefix):].split()[0]) != ind[key]:
+            out.append(f"{ln!r}, recount {ind[key]}")
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[1])
     ap.add_argument("db", help="SQLite backup file (read via a temporary copy)")
@@ -191,6 +362,8 @@ def main() -> int:
                                  f"review {a} played, recount {b}")
             if any(p["played"] > r["game_count"] for p in r["people"]):
                 found.append("someone played more games than the group had")
+            if body:
+                found += check_text(body, full_recount(chat_id, year), year)
 
             if why:
                 skips += 1

@@ -100,8 +100,11 @@ def _late_summary(rc_db_id: int) -> str:
     """'\n⏰ Late: A, B' for the review's closing message ('' if nobody)."""
     from services import late_arrivals as late_svc
     late = late_svc.late_keys(rc_db_id)
-    names = [u.get("first_name") or u.get("proxy_name") or "?" for u in get_rollcall_in_users(rc_db_id)
-             if late_svc.who_key(u.get("user_id"), u.get("proxy_name")) in late]
+    from bot_state import namesake_labels
+    ins = get_rollcall_in_users(rc_db_id)
+    labels = namesake_labels(ins)
+    names = [labels.get(u.get("proxy_name") if u.get("proxy_name") is not None else u.get("user_id")) or "?"
+             for u in ins if late_svc.who_key(u.get("user_id"), u.get("proxy_name")) in late]
     return f"\n⏰ Late: {', '.join(names)}" if names else ""
 
 
@@ -453,8 +456,11 @@ def _fix_keyboard(cid: int, rc_db_id: int, in_users=None):
     from utils.text import callback_key
     late = late_svc.late_keys(rc_db_id)
     ghosts = (_late_fix.get((cid, rc_db_id)) or {}).get("ghosts") or set()
+    from bot_state import namesake_labels
     kb = InlineKeyboardMarkup(row_width=2)
-    for u in (get_rollcall_in_users(rc_db_id) if in_users is None else in_users):
+    users = get_rollcall_in_users(rc_db_id) if in_users is None else in_users
+    labels = namesake_labels(users)
+    for u in users:
         pname = u.get("proxy_name")
         ident = pname if u.get("user_id") is None else u.get("user_id")
         if ident in ghosts:
@@ -462,7 +468,7 @@ def _fix_keyboard(cid: int, rc_db_id: int, in_users=None):
         data = (f"latefix_tp_{rc_db_id}_{callback_key(pname)}" if pname is not None
                 else f"latefix_t_{rc_db_id}_{u['user_id']}")
         marked = late_svc.who_key(u.get("user_id"), pname) in late
-        name = u.get("first_name") or pname or "?"
+        name = labels.get(ident) or u.get("first_name") or pname or "?"
         kb.row(InlineKeyboardButton(("⏰ " if marked else "") + name, callback_data=f"latefix_i_{rc_db_id}"),
                InlineKeyboardButton("⏰ ✓" if marked else "⏰", callback_data=data))
     kb.add(InlineKeyboardButton("✅ Done", callback_data=f"latefix_d_{rc_db_id}"))

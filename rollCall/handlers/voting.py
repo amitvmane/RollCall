@@ -13,7 +13,7 @@ from datetime import datetime
 
 from bot_state import (
     bot, _pending_reconf, _is_rate_limited, _get_display_name, best_effort,
-    format_mention_with_name_md, _esc_md,
+    format_mention_with_name_md, voter_name_md, _esc_md,
     warn_no_username, reply_error,
 )
 from exceptions import rollCallNotStarted, incorrectParameter, rateLimited
@@ -156,7 +156,7 @@ async def in_user(message):
                 from models import User
                 u = User(display_name, username, user_id, [])
                 await best_effort(bot.send_message(
-                    cid, _note_line(format_mention_with_name_md(u), "WAITING", result),
+                    cid, _note_line(voter_name_md(u), "WAITING", result),
                     parse_mode="Markdown"), "waitlist note", cid)
         elif result["action"] == "waitlisted":
             if not manager.get_shh_mode(cid):
@@ -169,7 +169,7 @@ async def in_user(message):
                 u = User(display_name, username, user_id, [])
                 await best_effort(bot.send_message(
                     cid,
-                    _vote_line(format_mention_with_name_md(u), "IN", result),
+                    _vote_line(voter_name_md(u), "IN", result),
                     parse_mode="Markdown",
                 ), "IN announcement", cid)
 
@@ -215,7 +215,7 @@ async def out_user(message):
             from models import User
             u = User(display_name, username, user_id, [])
             await best_effort(bot.send_message(
-                cid, _vote_line(format_mention_with_name_md(u), "OUT", result),
+                cid, _vote_line(voter_name_md(u), "OUT", result),
                 parse_mode="Markdown",
             ), "OUT announcement", cid)
 
@@ -266,7 +266,7 @@ async def maybe_user(message):
             u = User(display_name, username, user_id, [])
             await best_effort(bot.send_message(
                 cid,
-                _vote_line(format_mention_with_name_md(u), "MAYBE", result),
+                _vote_line(voter_name_md(u), "MAYBE", result),
                 parse_mode="Markdown",
             ), "MAYBE announcement", cid)
 

@@ -185,7 +185,7 @@ def _player_view(
     locked = _locked_indices(session, tier_name)
     for idx, m in enumerate(session.members):
         if idx in locked:
-            label = f"🔒 {m['member_name']}"[:24]
+            label = f"🔒 {m.get('label') or m['member_name']}"[:32]
             buttons.append(
                 InlineKeyboardButton(label, callback_data=f"pen_locked:{rc}:{idx}")
             )
@@ -194,7 +194,7 @@ def _player_view(
         # Late drop-outs are selectable but flagged — the admin should never
         # charge one without noticing which list they were in.
         tag   = " ⤵" if m.get("was_out") else ""
-        label = f"{check} {m['member_name']}{tag}"[:24]
+        label = f"{check} {m.get('label') or m['member_name']}{tag}"[:32]
         buttons.append(
             InlineKeyboardButton(label, callback_data=f"pen_g:{rc}:{idx}")
         )
@@ -538,6 +538,14 @@ def _members_for_rollcall(rollcall_id: int) -> list:
             continue          # can't be both; IN wins
         seen.add(m["_identity"])
         members.append(m)
+    # Namesakes told apart on the buttons ("Amit (amit_k)") — same rule
+    # as the no-show review (bot_state.namesake_labels).
+    from bot_state import namesake_labels
+    rows = list(get_rollcall_in_users(rollcall_id)) + list(db.get_rollcall_out_users(rollcall_id))
+    labels = namesake_labels([r for r in rows if (r.get("proxy_name") if r.get("proxy_name") is not None
+                                                   else r.get("user_id")) in seen])
+    for m in members:
+        m["label"] = labels.get(m["_identity"]) or m["member_name"]   # buttons only
     return members
 
 

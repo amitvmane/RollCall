@@ -725,6 +725,14 @@ async def can_administer_chat(cid: int, uid: int) -> bool:
     return status in ("member", "administrator", "creator")
 
 
+def voter_name_md(user: User) -> str:
+    """A person's own vote echoed to the group: their name, NO tag. They
+    just tapped it — an @ would ping them on every vote. Tags are kept for
+    news someone must hear (moved off the waiting list, their guest moved,
+    a no-show warning, the late/no-show tag post)."""
+    return _esc_md(user.name or user.first_name or "Someone")
+
+
 def format_mention_with_name_md(user: User) -> str:
     """Markdown-safe version: escapes special chars in @username/name; preserves tg:// links."""
     if _is_web_only(user.user_id):
@@ -799,8 +807,45 @@ def _fmt_ended_at(ended_at) -> str:
 # Telegram's cap on buttons in one inline keyboard.
 _GHOST_KB_MAX_BUTTONS = 100
 
+def namesake_labels(users: list) -> dict:
+    """{ident: label} for people listed together (ident = guest name, else
+    user id — as the review keys them). A first name only one of them has is
+    shown as is; two people with the same name (any capitals) are told
+    apart: a member by "(username)" — no @: it is a label, never a tag (the
+    one post that tags people is the late/no-show tag post); members with no username by "(1)",
+    "(2)"… in list order (the only one without keeps the bare name); a
+    guest sharing a member's name gets "(guest)"."""
+    def first(u):
+        return (u.get("proxy_name") if u.get("proxy_name") is not None
+                else u.get("first_name") or u.get("username") or str(u.get("user_id")))
+    count: dict = {}
+    bare: dict = {}           # namesake members without a username
+    for u in users:
+        k = (first(u) or "").strip().casefold()
+        count[k] = count.get(k, 0) + 1
+        if u.get("proxy_name") is None and not u.get("username"):
+            bare[k] = bare.get(k, 0) + 1
+    seq: dict = {}
+    out: dict = {}
+    for u in users:
+        name = first(u) or "?"
+        k = name.strip().casefold()
+        pname = u.get("proxy_name")
+        ident = pname if pname is not None else u.get("user_id")
+        if count[k] < 2:
+            out[ident] = name
+        elif pname is not None:
+            out[ident] = f"{name} (guest)"
+        elif u.get("username"):
+            out[ident] = f"{name} ({u['username']})"
+        else:
+            seq[k] = seq.get(k, 0) + 1
+            out[ident] = f"{name} ({seq[k]})" if bare[k] > 1 else name
+    return out
+
+
 def _ghost_row(rc_db_id: int, u: dict, selected_ids: set, suffix: str = "",
-               late: set | None = None, compact: bool = False) -> list:
+               late: set | None = None, compact: bool = False, label: str | None = None) -> list:
     """One player's row in the post-game review: their name (showing the
     mark, tapping it only explains), then 👻 no-show, then ⏰ late — only one
     of the two can be on. `late=None` (a late drop-out, who never came):
@@ -815,6 +860,8 @@ def _ghost_row(rc_db_id: int, u: dict, selected_ids: set, suffix: str = "",
         ident = u['user_id']
         name = u.get('first_name') or u.get('username') or str(ident)
         ghost_data = f"ghost_tog_{rc_db_id}_{ident}"
+    if label:
+        name = label
     is_ghost = ident in selected_ids
     is_late = late is not None and who_key(u.get('user_id'), proxy_name) in late
     if compact:
@@ -868,8 +915,14 @@ def _build_ghost_select_keyboard(rc_db_id: int, in_users: list, selected_ids: se
     shown_out = len(out_users) if show_out else 0
     full = 3 * len(in_users) + 2 * shown_out + (1 if out_users else 0) + 1
     compact = full > _GHOST_KB_MAX_BUTTONS
+    # Two players with the same first name must be told apart here, or
+    # nobody can tell which one to mark (namesake_labels).
+    labels = namesake_labels(list(in_users) + list(out_users))
+
+    def lab(u):
+        return labels.get(u.get('proxy_name') if u.get('proxy_name') is not None else u.get('user_id'))
     for u in in_users:
-        markup.row(*_ghost_row(rc_db_id, u, selected_ids, late=late, compact=compact))
+        markup.row(*_ghost_row(rc_db_id, u, selected_ids, late=late, compact=compact, label=lab(u)))
 
     if out_users:
         if show_out:
@@ -877,7 +930,7 @@ def _build_ghost_select_keyboard(rc_db_id: int, in_users: list, selected_ids: se
                 "— dropped out late —", callback_data=f"ghost_lessout_{rc_db_id}"))
             for u in out_users:
                 markup.row(*_ghost_row(rc_db_id, u, selected_ids, suffix=" (was OUT)",
-                                       compact=compact))
+                                       compact=compact, label=lab(u)))
         else:
             n_sel = sum(
                 1 for u in out_users

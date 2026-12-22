@@ -206,7 +206,9 @@ async def buzz_command(message):
             else:
                 filtered.append(part)
         if filtered:
-            custom_msg = _esc_md(" ".join(filtered))   # sent as Markdown: "own_bat" must not break it
+            # Sent as Markdown ("own_bat" must not break it); capped so the
+            # note plus a chunk of mentions stays under Telegram's 4096.
+            custom_msg = _esc_md(" ".join(filtered)[:900])
 
         no_rollcall = roll_call_not_started(message, manager) is False
 
@@ -252,7 +254,15 @@ async def buzz_command(message):
             await bot.send_message(cid, msg_text, parse_mode="Markdown")
             return
 
+        # A few at a time: /buzz all can be a hundred members, and a hundred
+        # getChatMember calls at once trips Telegram's flood limit.
+        gate = asyncio.Semaphore(8)
+
         async def _check_member(u):
+            async with gate:
+                return await _check_member_now(u)
+
+        async def _check_member_now(u):
             uid = u['user_id']
             try:
                 member = await asyncio.wait_for(bot.get_chat_member(cid, uid), timeout=5.0)
@@ -293,11 +303,19 @@ async def buzz_command(message):
                 await bot.send_message(cid, msg_text, parse_mode="Markdown")
             return
 
-        mentions = _build_mention_list(to_ping)
+        # Telegram refuses a message over 4096 characters — the whole buzz
+        # would be lost. Mentions go in chunks; the first carries the note.
+        chunks = _mention_chunks(to_ping)
+        mentions = chunks[0]
+
+        async def _rest():
+            for more in chunks[1:]:
+                await bot.send_message(cid, more, parse_mode="Markdown")
 
         if no_rollcall:
             note = custom_msg or "Just a heads-up from the group! 👋"
             await bot.send_message(cid, f"📣 {note}\n\n{mentions}", parse_mode="Markdown")
+            await _rest()
         else:
             if custom_msg:
                 note = custom_msg
@@ -308,6 +326,7 @@ async def buzz_command(message):
                 titles = ", ".join(f"*{_esc_md(t)}*" for t in rollcall_titles)
                 note = f"active rollcalls ({titles}) are open — have you voted?"
             await bot.send_message(cid, f"👋 Hey {mentions}\n\n{note}{muted_note}", parse_mode="Markdown")
+            await _rest()
             from services import buzz_mute
             buzz_mute.record(cid, svc.get("rollcall_ids") or [], [u["user_id"] for u in to_ping])
         log_admin_action(cid, message.from_user.id, message.from_user.first_name, "buzz",
@@ -315,6 +334,26 @@ async def buzz_command(message):
 
     except Exception as e:
         await reply_error(cid, e)
+
+
+_MENTION_CHUNK = 3000   # leaves room for the note (custom messages are capped)
+
+
+def _mention_chunks(users: list) -> list:
+    """The mentions of _build_mention_list, split so no message passes
+    Telegram's 4096-character limit (never mid-mention)."""
+    chunks, cur = [], ""
+    for u in users:
+        one = _build_mention_list([u])
+        if not one:
+            continue
+        if cur and len(cur) + 1 + len(one) > _MENTION_CHUNK:
+            chunks.append(cur)
+            cur = one
+        else:
+            cur = f"{cur} {one}" if cur else one
+    chunks.append(cur)
+    return chunks
 
 
 def _build_mention_list(users: list) -> str:

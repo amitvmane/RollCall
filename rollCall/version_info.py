@@ -129,6 +129,24 @@ def collect() -> dict:
     }
 
 
+def tls_summary() -> str:
+    """The TLS library and whether it offers post-quantum key exchange.
+
+    OpenSSL 3.5+ offers the hybrid X25519MLKEM768 group FIRST by default, so
+    every HTTPS call this process makes (Telegram, webhooks, SMTP, weather)
+    is post-quantum wherever the other side supports it — Telegram's API and
+    Cloudflare's edge both do (checked 2026-12-22). Older OpenSSL silently
+    falls back to classical X25519; this line makes that visible at boot."""
+    try:
+        import ssl
+        major, minor = ssl.OPENSSL_VERSION_INFO[:2]
+        pq = (major, minor) >= (3, 5)
+        return f"{ssl.OPENSSL_VERSION} — post-quantum key exchange " + (
+            "ON (X25519MLKEM768)" if pq else "OFF (needs OpenSSL 3.5+: rebuild on python:3.12-slim-trixie)")
+    except Exception:
+        return "unknown"
+
+
 def log_startup_banner(logger, *, db_type: str = "?", database_url: str = "",
                        rest_api_enabled: bool = False) -> None:
     """Log one block naming everything that shipped. Called once, at boot.
@@ -153,6 +171,7 @@ def log_startup_banner(logger, *, db_type: str = "?", database_url: str = "",
     logger.info(f"   App:        {info['app_version']}  "
                f"(commit {info['commit']}, built {info['built_at']})")
     logger.info(f"   Python:     {info['python']}  [{info['platform']}]")
+    logger.info(f"   TLS:        {tls_summary()}")
     logger.info(f"   Database:   {db_type}"
                + (f"  ({_redact_dsn(database_url.split('?')[0])})" if database_url else ""))
 

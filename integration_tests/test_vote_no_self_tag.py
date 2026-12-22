@@ -39,3 +39,18 @@ class TestNamesakeLabelNoTag(IntegrationBase):
         names = sorted(u.name for u in rc.inList)
         self.assertEqual(names, sorted([f"{A['first_name']} ({A['username']})", A["first_name"]]))
         self.assertFalse(any("@" + A["username"] in t for t in self.sent_texts()), self.sent_texts())
+
+
+class TestBuzzLongLists(IntegrationBase):
+
+    def test_mentions_are_chunked_under_telegrams_limit(self):
+        from handlers.lists import _mention_chunks
+        people = [{"user_id": 10_000 + i, "first_name": f"Player number {i}", "username": None}
+                  for i in range(200)]
+        chunks = _mention_chunks(people)
+        self.assertGreater(len(chunks), 1)
+        self.assertTrue(all(len(c) <= 3000 for c in chunks))
+        joined = " ".join(chunks)
+        for p in people:
+            self.assertIn(f"tg://user?id={p['user_id']})", joined)
+        self.assertEqual(_mention_chunks([]), [""])

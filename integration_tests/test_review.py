@@ -417,3 +417,44 @@ class TestMilestonePost(_Games):
         await self.vote_in(A)
         await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         self.assertEqual(self._milestone_posts(), [])
+
+
+class TestYearReviewDryRunRecount(_Games):
+    """scripts/year_review_preview.py's recount is independent of the review:
+    it agrees on honest data and catches a review that files games wrongly."""
+
+    def _recount(self, year=2026):
+        import importlib.util
+        import os
+        path = os.path.join(os.path.dirname(__file__), "..", "scripts", "year_review_preview.py")
+        spec = importlib.util.spec_from_file_location("_yr_preview", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.recount(CHAT_ID, year)
+
+    async def test_agrees_with_the_review(self):
+        await self.game("2026-03-01", ins=[A, B], guests=["Ghosty"])
+        await self.game("2026-12-31", ins=[A], hour=23)      # closed on 1 Jan: still 2026
+        await self.game("2025-12-30", ins=[A, B], outs=[C])  # last year; C a member
+        identity_svc.link_identities(CHAT_ID, "Ghosty", canonical_user_id=C["id"],
+                                     admin_user_id=ADMIN_USER["id"], admin_name="Admin")
+        r, ind = self.year(), self._recount()
+        self.assertEqual(r["game_count"], len(ind["games"]))
+        members = {p["key"][1]: p["played"] for p in r["people"] if p["kind"] == "real"}
+        self.assertEqual(members, ind["members"])
+        self.assertEqual(ind["members"], {A["id"]: 2, B["id"]: 1, C["id"]: 1})
+
+    async def test_catches_a_review_that_files_a_game_in_the_wrong_year(self):
+        # Break it: the review files every game by when the bot CLOSED it.
+        rid = await self.game("2026-12-31", ins=[A], hour=23)
+        _set_dates(rid, ended="2026-12-31 20:00:00")          # 01:30 on 1 Jan, IST
+        real = review.game_day
+
+        def by_close(row, tz):
+            return real({"ended_at": row.get("ended_at")}, tz)
+
+        with patch.object(review, "game_day", by_close):
+            r = self.year()
+        ind = self._recount()
+        self.assertEqual(len(ind["games"]), 1)
+        self.assertNotEqual(r["game_count"], len(ind["games"]), "the recount must notice")

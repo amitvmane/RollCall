@@ -75,7 +75,7 @@ BACKUP_DIR  := $(DATA_DIR)/backups
 # it complains.
 BACKUP_MAX_AGE_HOURS ?= 48
 
-.PHONY: help up down start stop restart build rebuild logs logs-cf status version ux-walk stats-audit data-audit data-audit-accept deploy-diff deploy url notify token group-token chats \
+.PHONY: help up down start stop restart build rebuild logs logs-cf status version ux-walk stats-audit data-audit data-audit-accept year-review-preview deploy-diff deploy url notify token group-token chats \
         backup-now backup-check backup-list backup-remote backup-remote-logs backup-remote-ls \
         migrate-data check-data-dir restore backup-remote-get backup-remote-latest restore-remote \
         up-postgres db-shell db-counts backup-remote-prune backup-remote-size \
@@ -100,6 +100,7 @@ help: ## Show this help
 	@printf "  \033[36m%-20s\033[0m %s\n" "make version" "What is running vs. this checkout (version, commit, build time)"
 	@printf "  \033[36m%-20s\033[0m %s\n" "make ux-walk" "Dev only: Telegram transcript + web screenshots of a seeded group"
 	@printf "  \033[36m%-20s\033[0m %s\n" "make data-audit" "Check every group's stats, money, rollcalls, owners on the newest backup (read-only copy; runs nightly too)"
+	@printf "  \033[36m%-20s\033[0m %s\n" "make year-review-preview" "What each group gets on 1 Jan, numbers re-checked, on the newest backup (sends nothing)"
 	@printf "  \033[36m%-20s\033[0m %s\n" "make deploy-diff" "Numbers every group would see change: running commit vs this checkout, on the newest backup"
 	@printf "  \033[36m%-20s\033[0m %s\n" "make url"     "Public URL and all group voting links"
 	@printf "  \033[36m%-20s\033[0m %s\n" "make notify"  "Send all voting links to Telegram admin"
@@ -408,6 +409,11 @@ data-audit: ## Data audit on the newest SQLite snapshot (a temp copy inside the 
 	if [ -z "$$newest" ]; then echo "No snapshot in $(BACKUP_DIR)"; exit 1; fi; \
 	echo "Auditing $$(basename $$newest)"; \
 	docker exec $(BOT) python /app/scripts/data_audit.py /app/data/backups/$$(basename $$newest) $(ARGS)
+
+year-review-preview: ## Dry run of the 1 Jan year in review on the newest snapshot (ARGS="--text --names" to read the posts)
+	@newest=$$(ls -t $(BACKUP_DIR)/rollcall-*.db.gz 2>/dev/null | head -1); \
+	if [ -z "$$newest" ]; then echo "No snapshot in $(BACKUP_DIR)"; exit 1; fi; \
+	docker exec $(BOT) python /app/scripts/year_review_preview.py /app/data/backups/$$(basename $$newest) $(ARGS)
 
 data-audit-accept: ## After checking a reported ledger change (restore/merge): make it the new baseline
 	@newest=$$(ls -t $(BACKUP_DIR)/rollcall-*.db.gz 2>/dev/null | head -1); \

@@ -5397,7 +5397,7 @@ function renderBalancesTable(){
     const cls=b.balance>0?"owed":"settled";
     const label=b.balance>0?_money(b.balance):b.balance<0?`${_money(Math.abs(b.balance))} cr`:"Settled";
     const paid=b.balance>0?`<button class="mark-paid-btn" data-i="${i}">Mark paid</button>`:"";
-    return `<tr><td>${esc(b.member_name)}</td><td class="${cls}">${esc(label)}</td><td class="dues-row-acts">${paid}<button class="dues-more-btn" data-i="${i}" aria-label="More actions for ${esc(b.member_name)}">⋯</button></td></tr>
+    return `<tr><td>${esc(b.label||b.member_name)}</td><td class="${cls}">${esc(label)}</td><td class="dues-row-acts">${paid}<button class="dues-more-btn" data-i="${i}" aria-label="More actions for ${esc(b.member_name)}">⋯</button></td></tr>
       <tr class="dues-more-row hidden" id="dues-more-${i}"><td colspan="3">
         <button class="btn btn-secondary dues-act" data-act="waive" data-i="${i}">🕊 Waive</button>
         <button class="btn btn-secondary dues-act" data-act="adjust" data-i="${i}">🧾 Adjust</button>

@@ -26,6 +26,7 @@ def _ts() -> str:
 def get_non_responders(
     chat_id: int,
     rc_number: int | None = None,
+    include_muted: bool = False,
 ) -> dict:
     """
     Return chat members who haven't yet voted on the specified rollcall(s).
@@ -34,6 +35,8 @@ def get_non_responders(
       chat_id   — Telegram chat id
       rc_number — 0-based rollcall index, or None to check ALL active rollcalls
                   (a member who voted on any one rollcall is considered responsive)
+      include_muted — True (/buzz pending): members who stopped answering
+                  buzzes are pinged too; by default they are skipped
 
     Returns:
       {
@@ -53,7 +56,7 @@ def get_non_responders(
 
     if not has_active:
         from services import buzz_mute
-        muted = buzz_mute.muted_ids(chat_id)
+        muted = set() if include_muted else buzz_mute.muted_ids(chat_id)
         return {
             "candidates": [u for u in (candidates or []) if u.get("user_id") not in muted],
             "muted": [u for u in (candidates or []) if u.get("user_id") in muted],
@@ -107,7 +110,7 @@ def get_non_responders(
     # Members who keep not answering buzzes are skipped (services/buzz_mute) —
     # here, so /buzz, auto-buzz and the DM/push reminders all agree.
     from services import buzz_mute
-    muted = buzz_mute.muted_ids(chat_id)
+    muted = set() if include_muted else buzz_mute.muted_ids(chat_id)
     skipped = [u for u in remaining if u.get("user_id") in muted]
     remaining = [u for u in remaining if u.get("user_id") not in muted]
     return {

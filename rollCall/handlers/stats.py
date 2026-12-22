@@ -315,12 +315,12 @@ def _fmt_leaderboard(data: dict) -> str:
     for row in entries:
         attended = row["sessions_attended"]
         voted = row["total_sessions_voted"]
+        # Names, never @tags: this list is posted again and again and an @
+        # pinged everyone on it. Namesakes come labelled ("Amit (amit_k)").
         if row["kind"] == "proxy":
             name_text = f"{_esc(row['display_name'])} (via /sif)"
-        elif row.get("username"):
-            name_text = f"@{_esc(row['username'])}"
         else:
-            name_text = _esc(row["display_name"] or "User")
+            name_text = _esc(row["display_name"] or row.get("username") or "User")
         if total_rcs > 0:
             lines.append(
                 f"{row['rank']}. {name_text} — ✅ {attended}/{total_rcs} ({_pct_str(row['attendance_rate'])})  ·  🗳 {voted}/{total_rcs} ({_pct_str(row['voting_rate'])})"

@@ -614,10 +614,13 @@ COMMANDS = [
     },
     {
         "name": "buzz", "aliases": [], "scope": "admin", "category": "User Management",
-        "args": "[message] [::N]", "sample": '/buzz "anyone in for tomorrow?"',
+        "args": "[all | pending] [message] [::N]", "sample": '/buzz "anyone in for tomorrow?"',
         "summary": "Ping members who haven't voted",
         "details": (
-            "Pings everyone the bot has seen who hasn't voted on ANY currently-active rollcall. "
+            "Pings everyone the bot has seen who hasn't voted on ANY currently-active rollcall, "
+            "skipping members who stopped answering buzzes (/buzz_mute). "
+            "/buzz pending pings everyone who hasn't voted, those members included. "
+            "/buzz all pings every member of the group — rollcall or not, voted or not. "
             "Members an admin added with /sif @username, or under a name merged with them, count as voted. "
             "Optional custom message replaces the default. ::N narrows to a specific rollcall. "
             "30-second per-chat cooldown."

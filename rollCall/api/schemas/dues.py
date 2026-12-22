@@ -160,6 +160,7 @@ class DuesMemberBalance(BaseModel):
     member_name: str
     balance: int
     user_id: Optional[int] = None
+    label: Optional[str] = Field(None, description="Name to show: two people with one name told apart, e.g. \"Amit (amit_k)\". member_name stays the key.")
 
     model_config = {"extra": "ignore"}
 

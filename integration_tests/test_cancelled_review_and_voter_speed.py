@@ -155,7 +155,9 @@ class TestFastestVoters(IntegrationBase):
             _exec("UPDATE users SET first_name = 'Abhi' WHERE rollcall_id = ?", (rc,))
         entries = stats_svc.response_time_board(CHAT_ID)["entries"]
         self.assertEqual(len(entries), 2, "two people named Abhi are two rows")
-        self.assertEqual({e["display_name"] for e in entries}, {"Abhi"})
+        # …and told apart by username, never an @tag (utils.names).
+        self.assertEqual({e["display_name"] for e in entries},
+                         {f"Abhi ({twin_a['username']})", f"Abhi ({twin_b['username']})"})
 
 
 class TestVotePeakTimes(IntegrationBase):

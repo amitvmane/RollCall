@@ -808,40 +808,17 @@ def _fmt_ended_at(ended_at) -> str:
 _GHOST_KB_MAX_BUTTONS = 100
 
 def namesake_labels(users: list) -> dict:
-    """{ident: label} for people listed together (ident = guest name, else
-    user id — as the review keys them). A first name only one of them has is
-    shown as is; two people with the same name (any capitals) are told
-    apart: a member by "(username)" — no @: it is a label, never a tag (the
-    one post that tags people is the late/no-show tag post); members with no username by "(1)",
-    "(2)"… in list order (the only one without keeps the bare name); a
-    guest sharing a member's name gets "(guest)"."""
+    """{ident: label} for review rows (ident = guest name, else user id) —
+    utils.names.label_namesakes's rule: "Amit (amit_k)", no @."""
+    from utils.names import label_namesakes
+
     def first(u):
         return (u.get("proxy_name") if u.get("proxy_name") is not None
                 else u.get("first_name") or u.get("username") or str(u.get("user_id")))
-    count: dict = {}
-    bare: dict = {}           # namesake members without a username
-    for u in users:
-        k = (first(u) or "").strip().casefold()
-        count[k] = count.get(k, 0) + 1
-        if u.get("proxy_name") is None and not u.get("username"):
-            bare[k] = bare.get(k, 0) + 1
-    seq: dict = {}
-    out: dict = {}
-    for u in users:
-        name = first(u) or "?"
-        k = name.strip().casefold()
-        pname = u.get("proxy_name")
-        ident = pname if pname is not None else u.get("user_id")
-        if count[k] < 2:
-            out[ident] = name
-        elif pname is not None:
-            out[ident] = f"{name} (guest)"
-        elif u.get("username"):
-            out[ident] = f"{name} ({u['username']})"
-        else:
-            seq[k] = seq.get(k, 0) + 1
-            out[ident] = f"{name} ({seq[k]})" if bare[k] > 1 else name
-    return out
+    labels = label_namesakes(users, name=first, is_guest=lambda u: u.get("proxy_name") is not None,
+                             username=lambda u: u.get("username"))
+    return {(u.get("proxy_name") if u.get("proxy_name") is not None else u.get("user_id")): lab
+            for u, lab in zip(users, labels)}
 
 
 def _ghost_row(rc_db_id: int, u: dict, selected_ids: set, suffix: str = "",

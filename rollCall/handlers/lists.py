@@ -185,6 +185,12 @@ async def buzz_command(message):
 
         msg = message.text.strip()
         parts = msg.split()
+        # /buzz all — every member, rollcall or not, voted or not, muted too.
+        # /buzz pending — everyone who hasn't voted, muted members included.
+        # Plain /buzz — who hasn't voted, minus members who stopped answering.
+        mode = parts[1].lower() if len(parts) > 1 and parts[1].lower() in ("all", "pending") else None
+        if mode:
+            parts = parts[:1] + parts[2:]
 
         # rc_number is None when ::N is NOT given (default = union across all
         # active rollcalls), or 0-based index when admin explicitly targets one.
@@ -204,7 +210,13 @@ async def buzz_command(message):
 
         no_rollcall = roll_call_not_started(message, manager) is False
 
-        svc = lists_svc.get_non_responders(cid, rc_number)
+        svc = lists_svc.get_non_responders(cid, rc_number, include_muted=mode is not None)
+        if mode == "all":
+            # Everyone the bot knows in this group — a heads-up, not a "have
+            # you voted?" nudge, so it is not logged as an unanswered buzz.
+            from db import get_active_members
+            svc = dict(svc, candidates=get_active_members(cid) or [], muted=[])
+            no_rollcall = True
         candidates = svc["candidates"]
         rollcall_titles = svc["rollcall_titles"]
         # Skipped for ignoring buzzes (services/buzz_mute) — said, not hidden.
@@ -299,7 +311,7 @@ async def buzz_command(message):
             from services import buzz_mute
             buzz_mute.record(cid, svc.get("rollcall_ids") or [], [u["user_id"] for u in to_ping])
         log_admin_action(cid, message.from_user.id, message.from_user.first_name, "buzz",
-                         details=f"pinged {len(to_ping)} member(s)")
+                         details=f"pinged {len(to_ping)} member(s)" + (f" ({mode})" if mode else ""))
 
     except Exception as e:
         await reply_error(cid, e)

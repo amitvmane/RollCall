@@ -1778,6 +1778,24 @@ async def phase_buzz_mute():
     out = await feed("/buzz", ALICE)
     ok, d = contains(out, "Not pinged:")
     record("/buzz says who it skipped instead of pinging them", ok and "@eve" not in text_of(out), d)
+    bot_state._buzz_cooldowns.clear()
+    out = await feed("/buzz pending", ALICE)
+    record("/buzz pending pings who hasn't voted, skipped members too",
+           "@eve" in text_of(out) and "@bob" not in text_of(out) and not _errors, text_of(out)[:200])
+    def _buzz_rows():
+        import db as _db
+        with _db._cursor() as cur:
+            cur.execute(f"SELECT COUNT(*) FROM buzz_log WHERE chat_id = {_db.ph()}", (CHAT_ID,))
+            r = cur.fetchone()
+        return list(r.values())[0] if isinstance(r, dict) else r[0]
+    before = _buzz_rows()
+    bot_state._buzz_cooldowns.clear()
+    out = await feed("/buzz all are we on?", ALICE)
+    after = _buzz_rows()
+    record("/buzz all pings everyone, voted or not, with the message",
+           "@eve" in text_of(out) and "@bob" in text_of(out) and "are we on?" in text_of(out) and not _errors,
+           text_of(out)[:200])
+    record("/buzz all is a heads-up: not logged as an unanswered buzz", after == before, (before, after))
     out = await feed("/buzz_mute", ALICE)
     ok, d = contains(out, "Skipped now:", "Eve (3)")
     record("/buzz_mute lists who is skipped", ok and not _errors, d or error_msgs()[:2])

@@ -806,17 +806,17 @@ def dues_snapshot(chat_id: int) -> dict:
     if owed:
         lines.append("\n💰 *Outstanding:*")
         for b in sorted(owed, key=lambda x: -x["balance"]):
-            lines.append(f"  {_esc_md(b['member_name'])}  {_money.fmt(chat_id, b['balance'])}")
+            lines.append(f"  {_esc_md(b.get('label') or b['member_name'])}  {_money.fmt(chat_id, b['balance'])}")
     else:
         lines.append("\n✅ No outstanding balances")
 
     if credit:
         lines.append("\n🟢 *Credits:*")
         for b in credit:
-            lines.append(f"  {_esc_md(b['member_name'])}  −{_money.fmt(chat_id, abs(b['balance']))}")
+            lines.append(f"  {_esc_md(b.get('label') or b['member_name'])}  −{_money.fmt(chat_id, abs(b['balance']))}")
 
     if settled:
-        names = ", ".join(_esc_md(b["member_name"]) for b in settled[:8])
+        names = ", ".join(_esc_md(b.get("label") or b["member_name"]) for b in settled[:8])
         extra = f" (+{len(settled) - 8} more)" if len(settled) > 8 else ""
         lines.append(f"\n✔ Settled: {names}{extra}")
 

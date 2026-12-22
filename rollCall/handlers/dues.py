@@ -1511,7 +1511,7 @@ def _ledger_text(cid: int) -> str:
     for b in balances:
         bal = b["balance"]
         icon = "🔴" if bal > 0 else ("🟢" if bal < 0 else "⚪")
-        lines.append(f"{icon} {_esc_md(b['member_name'])}: {_money.fmt(cid, bal)}")
+        lines.append(f"{icon} {_esc_md(b.get('label') or b['member_name'])}: {_money.fmt(cid, bal)}")
     return "\n".join(lines)
 
 

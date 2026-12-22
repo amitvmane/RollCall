@@ -168,6 +168,9 @@ def group_stats(chat_id: int) -> dict:
     total_rollcalls = get_chat_ended_rollcall_count(chat_id)
     lb = get_leaderboard_by_attendance(chat_id, limit=5)
     ghost_board = get_ghost_leaderboard(chat_id)[:5]
+    late_board = get_late_drop_leaderboard(chat_id, limit=5)
+    lb_names = _labels(chat_id, lb, lambda r: r.get("display_name") or r.get("proxy_name"))
+    ghost_names = _labels(chat_id, ghost_board, lambda r: r.get("user_name") or r.get("proxy_name"))
     real_slots = int(totals.get("real_attendance_slots") or 0)
     proxy_slots = int(totals.get("proxy_attendance_slots") or 0)
     # People, not rows: a guest name merged into a member is that member, so
@@ -198,28 +201,37 @@ def group_stats(chat_id: int) -> dict:
             {
                 # Leaderboard rows carry display_name; there is no first_name
                 # key, so real members used to come out nameless here.
-                "name": row.get("display_name") or row.get("proxy_name"),
+                "name": lb_names[i],
                 "sessions": int(row.get("attended") or 0),
                 "attendance_rate": _pct(int(row.get("attended") or 0), total_rollcalls),
             }
-            for row in lb
+            for i, row in enumerate(lb)
         ],
         "ghost_leaderboard": [
             {
-                "name": row.get("user_name") or row.get("proxy_name"),
+                "name": ghost_names[i],
                 "ghost_count": int(row.get("ghost_count") or 0),
                 # Who the row is, so the web can open their stats.
                 "user_id": row.get("user_id"),
                 "proxy_name": None if row.get("user_id") else row.get("proxy_name"),
             }
-            for row in ghost_board
+            for i, row in enumerate(ghost_board)
         ],
         "late_drop_leaderboard": [
-            {"name": row.get("user_name"), "late_drops": row["late_drops"], "user_id": row.get("user_id")}
-            for row in get_late_drop_leaderboard(chat_id, limit=5)
+            {"name": name, "late_drops": row["late_drops"], "user_id": row.get("user_id")}
+            for row, name in zip(late_board, _labels(chat_id, late_board, lambda r: r.get("user_name") or "Member"))
         ],
         "late_drop_hours": LATE_DROP_HOURS,
     }
+
+
+def _labels(chat_id: int, rows: list, name, guest_mark: str = "") -> list:
+    """Names for a list of people, two with one name told apart
+    (utils.names: "Amit (amit_k)", no @). Guests are marked by the
+    renderers ("via /sif"), so no guest mark here by default."""
+    from utils.names import label_namesakes, member_username
+    return label_namesakes(rows, name=name, is_guest=lambda r: r.get("user_id") is None,
+                           username=lambda r: member_username(chat_id, r), guest_mark=guest_mark)
 
 
 def leaderboard(chat_id: int, limit: int = 10, players_only: bool = True) -> dict:
@@ -236,10 +248,11 @@ def leaderboard(chat_id: int, limit: int = 10, players_only: bool = True) -> dic
     rows = get_leaderboard_by_attendance(chat_id, limit=10_000 if players_only else limit)
     if players_only:
         rows = [r for r in rows if int(r.get("attended") or 0) > 0][:limit]
+    labels = _labels(chat_id, rows, lambda r: r.get("display_name") or r.get("first_name") or r.get("proxy_name"))
     entries = [
         {
             "rank": i + 1,
-            "display_name": row.get("display_name") or row.get("first_name") or row.get("proxy_name"),
+            "display_name": labels[i],
             "username": row.get("username"),
             "user_id": row.get("user_id"),
             "kind": row.get("kind", "proxy" if row.get("user_id") is None else "real"),
@@ -397,7 +410,10 @@ def response_time_board(chat_id: int, limit: int = 10) -> dict:
         for uid, e in by_user.items() if len(e["secs"]) >= floor
     ]
     entries.sort(key=lambda x: (x["median_response_seconds"], x["best_response_seconds"], -x["rollcall_count"]))
-    return {"entries": entries[:limit], "record": record, "min_votes": floor}
+    entries = entries[:limit]
+    for e, name in zip(entries, _labels(chat_id, entries, lambda r: r.get("display_name") or r.get("username"))):
+        e["display_name"] = name
+    return {"entries": entries, "record": record, "min_votes": floor}
 
 
 def response_time_stats(chat_id: int, limit: int = 10) -> list:

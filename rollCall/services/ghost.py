@@ -140,15 +140,21 @@ def find_ghost_record(chat_id: int, name: str) -> Optional[dict]:
 
 
 def ghost_leaderboard(chat_id: int) -> list:
-    """Return the ghost (no-show) leaderboard for a chat."""
+    """Return the ghost (no-show) leaderboard for a chat. Two people with
+    one name are told apart (utils.names — "Amit (amit_k)", no @)."""
+    from utils.names import label_namesakes, member_username
+    rows = get_ghost_leaderboard(chat_id)
+    names = label_namesakes(rows, name=lambda r: r.get("user_name") or r.get("proxy_name"),
+                            is_guest=lambda r: r.get("user_id") is None,
+                            username=lambda r: member_username(chat_id, r), guest_mark="")
     return [
         {
-            "name": row.get("user_name") or row.get("proxy_name"),
+            "name": name,
             "user_id": row.get("user_id"),
             "is_proxy": row.get("user_id") is None,
             "ghost_count": row.get("ghost_count", 0),
         }
-        for row in get_ghost_leaderboard(chat_id)
+        for row, name in zip(rows, names)
     ]
 
 

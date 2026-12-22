@@ -7437,6 +7437,13 @@ def get_all_dues_balances(chat_id: int, nonzero_only: bool = False) -> List[Dict
         for row in result:
             if not row["member_name"]:
                 row["member_name"] = _member_display_name(chat_id, row["user_id"])
+        # "label": what lists show — two people with one name told apart
+        # (utils.names). member_name stays the name entries are keyed by.
+        from utils.names import label_namesakes, member_username
+        for row, lab in zip(result, label_namesakes(
+                result, name=lambda r: r["member_name"], is_guest=lambda r: r["user_id"] is None,
+                username=lambda r: member_username(chat_id, r))):
+            row["label"] = lab
         if nonzero_only:
             result = [r for r in result if (r["balance"] or 0) != 0]
         result.sort(key=lambda r: r["balance"] or 0, reverse=True)

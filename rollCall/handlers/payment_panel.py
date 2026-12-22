@@ -84,7 +84,7 @@ def _resolve_row(session: "_PaymentSession", idx: int, key: str):
 
 
 def _fmt_balance_label(chat_id: int, row: dict) -> str:
-    return f"{row['member_name']} — {_money.fmt(chat_id, row['balance'])}"[:64]
+    return f"{row.get('label') or row['member_name']} — {_money.fmt(chat_id, row['balance'])}"[:64]
 
 
 def _list_view(session: "_PaymentSession") -> Tuple[str, InlineKeyboardMarkup]:
@@ -99,7 +99,7 @@ def _list_view(session: "_PaymentSession") -> Tuple[str, InlineKeyboardMarkup]:
 def _player_action_view(session: "_PaymentSession", idx: int) -> Tuple[str, InlineKeyboardMarkup]:
     row = session.balances[idx]
     key = _row_key(row)
-    text = f"💰 *{_esc_md(row['member_name'])}* owes {_money.fmt(session.chat_id, row['balance'])}\nMark as paid:"
+    text = f"💰 *{_esc_md(row.get('label') or row['member_name'])}* owes {_money.fmt(session.chat_id, row['balance'])}\nMark as paid:"
     kb = InlineKeyboardMarkup(row_width=2)
     kb.add(
         InlineKeyboardButton(f"✅ Full {_money.fmt(session.chat_id, row['balance'])}", callback_data=f"pay_full:{idx}:{key}"),
@@ -120,7 +120,7 @@ def _history_view(session: "_PaymentSession", idx: int) -> Tuple[str, InlineKeyb
         member_name=row["member_name"] if row["user_id"] is None else None,
         limit=10,
     )
-    lines = [f"📜 *{_esc_md(row['member_name'])}* — recent entries:"]
+    lines = [f"📜 *{_esc_md(row.get('label') or row['member_name'])}* — recent entries:"]
     if not entries:
         lines.append("_No ledger entries found._")
     for e in entries:

@@ -116,17 +116,14 @@ def _labels(chat_id: int, people: dict) -> None:
         else:
             p["name"] = p.get("guest_name") or key[1]
             p["username"] = None
-    seen: dict = {}
-    for p in people.values():
-        seen[p["name"]] = seen.get(p["name"], 0) + 1
-    seq: dict = {}
-    for p in sorted(people.values(), key=lambda x: str(x["key"])):
-        if seen[p["name"]] > 1:
-            if p["username"]:
-                p["name"] = f"{p['name']} ({p['username']})"   # no @: a post, never a tag
-            else:
-                seq[p["name"]] = seq.get(p["name"], 0) + 1
-                p["name"] = f"{p['name']} ({seq[p['name']]})"
+    # Namesakes told apart by the one rule every list uses (utils.names):
+    # "Amit (amit_k)" — no @, the post would ping them — else (1), (2).
+    from utils.names import label_namesakes
+    ordered = sorted(people.values(), key=lambda x: str(x["key"]))
+    for p, lab in zip(ordered, label_namesakes(
+            ordered, name=lambda x: x["name"], is_guest=lambda x: x["key"][0] == "proxy",
+            username=lambda x: x.get("username"), guest_mark="")):
+        p["name"] = lab
 
 
 def period(chat_id: int, start: date, end: date) -> dict:

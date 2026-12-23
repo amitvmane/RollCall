@@ -1,4 +1,6 @@
-FROM python:3.12-slim
+# trixie (Debian 13) pinned: its OpenSSL 3.5 offers post-quantum key
+# exchange (X25519MLKEM768) by default — see version_info.tls_summary.
+FROM python:3.12-slim-trixie
 
 # Set working directory
 WORKDIR /app

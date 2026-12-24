@@ -68,3 +68,28 @@ class TestLists(IntegrationBase):
         self.assertEqual(rows[601]["label"], "Amit (amit_k)")
         self.assertEqual(rows[602]["label"], "AMIT (amit_p)")
         self.assertEqual({rows[601]["member_name"], rows[602]["member_name"]}, {"Amit", "AMIT"})
+
+    async def test_web_no_show_card_marks_a_guest_sharing_a_members_name(self):
+        """A member with no username and a guest of the same name: the web
+        Stats card's no-show list had both as "Neha". The guest says so; its
+        proxy_name stays exact (the card opens their stats by it)."""
+        neha = {"id": 604, "first_name": "Neha", "last_name": None, "username": None}
+        await self.start_rc("Sunday")
+        await self.vote_in(neha)
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
+        with db._cursor() as cur:
+            cur.execute(f"SELECT MAX(id) FROM rollcalls WHERE chat_id = {db.ph()}", (CHAT_ID,))
+            row = cur.fetchone()
+            rc = list(row.values())[0] if isinstance(row, dict) else row[0]
+        db.add_ghost_event(rc, CHAT_ID, user_id=604, user_name="Neha")
+        db.increment_ghost_count(CHAT_ID, 604, "Neha")
+        db.add_ghost_event(rc, CHAT_ID, None, user_name="Neha", proxy_name="Neha")
+        db.increment_ghost_count(CHAT_ID, -1, "Neha", proxy_name="Neha")
+        board = {(e["name"], e["proxy_name"]) for e in stats_svc.group_stats(CHAT_ID)["ghost_leaderboard"]}
+        self.assertEqual(board, {("Neha", None), ("Neha (guest)", "Neha")})
+        # The guest's row opens the guest's stats (by name), not user -1.
+        guest = next(e for e in stats_svc.group_stats(CHAT_ID)["ghost_leaderboard"] if e["proxy_name"])
+        self.assertIsNone(guest["user_id"])
+        # Telegram's board marks the guest "(via /sif)" from is_proxy.
+        tg = {(e["name"], e["is_proxy"], e["user_id"]) for e in ghost_svc.ghost_leaderboard(CHAT_ID)}
+        self.assertEqual(tg, {("Neha", False, 604), ("Neha", True, None)})

@@ -167,6 +167,38 @@ class WebhookRejected(ValueError):
     pass
 
 
+# NAT64: 64:ff9b::/96 carries an IPv4 address in its last 32 bits; the
+# local-use 64:ff9b:1::/48 is never a public destination.
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+_NAT64_LOCAL = ipaddress.ip_network("64:ff9b:1::/48")
+
+
+def _is_public(ip) -> bool:
+    """A webhook may only go to a public address. `is_global` alone is not
+    enough: Python calls ::127.0.0.1 (the old IPv4-compatible form) and
+    64:ff9b::7f00:1 (NAT64 of 127.0.0.1) global. An IPv6 address carrying
+    an IPv4 one — mapped, 6to4, Teredo, IPv4-compatible, NAT64 — is public
+    only if the IPv4 inside is public too."""
+    if isinstance(ip, str):
+        ip = ipaddress.ip_address(ip)
+    if not ip.is_global:
+        return False
+    if ip.version == 4:
+        return True
+    if ip in _NAT64_LOCAL:
+        return False
+    inner = []
+    if ip.ipv4_mapped:
+        inner.append(ip.ipv4_mapped)
+    if ip.sixtofour:
+        inner.append(ip.sixtofour)
+    if ip.teredo:
+        inner.extend(ip.teredo)
+    if ip.packed[:12] == bytes(12) or ip in _NAT64:
+        inner.append(ipaddress.IPv4Address(ip.packed[12:]))
+    return all(v4.is_global for v4 in inner)
+
+
 def _validate_url(url: str) -> str:
     url = (url or "").strip()
     parts = urlsplit(url)
@@ -181,7 +213,7 @@ def _validate_url(url: str) -> str:
         ip = None   # a hostname — checked again at connect time (_PublicOnlyResolver)
     # Outside the try: WebhookRejected IS a ValueError, and catching it as
     # "not an IP literal" once let https://127.0.0.1 through.
-    if ip is not None and not ip.is_global:
+    if ip is not None and not _is_public(ip):
         raise WebhookRejected("The URL must point at a public address.")
     if ip is None and (host == "localhost" or host.endswith((".local", ".internal", ".localhost"))
                        or "." not in host):
@@ -266,7 +298,7 @@ class _PublicOnlyResolver:
 
     async def resolve(self, host, port=0, family=socket.AF_INET):
         hosts = await self._inner.resolve(host, port, family)
-        public = [h for h in hosts if ipaddress.ip_address(h["host"]).is_global]
+        public = [h for h in hosts if _is_public(h["host"])]
         if not public:
             raise OSError(f"{host} does not resolve to a public address")
         return public

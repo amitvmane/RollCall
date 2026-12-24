@@ -139,19 +139,26 @@ def find_ghost_record(chat_id: int, name: str) -> Optional[dict]:
     return None
 
 
+def _is_guest_row(row: dict) -> bool:
+    """A no-show leaderboard row is a guest's when it names one."""
+    return row.get("proxy_name") is not None
+
+
 def ghost_leaderboard(chat_id: int) -> list:
     """Return the ghost (no-show) leaderboard for a chat. Two people with
     one name are told apart (utils.names — "Amit (amit_k)", no @)."""
     from utils.names import label_namesakes, member_username
     rows = get_ghost_leaderboard(chat_id)
+    # A guest's row carries its proxy_name (and user_id -1, the sentinel
+    # ghost_records stores for guests) -- never test user_id for None here.
     names = label_namesakes(rows, name=lambda r: r.get("user_name") or r.get("proxy_name"),
-                            is_guest=lambda r: r.get("user_id") is None,
+                            is_guest=_is_guest_row,
                             username=lambda r: member_username(chat_id, r), guest_mark="")
     return [
         {
             "name": name,
-            "user_id": row.get("user_id"),
-            "is_proxy": row.get("user_id") is None,
+            "user_id": None if _is_guest_row(row) else row.get("user_id"),
+            "is_proxy": _is_guest_row(row),
             "ghost_count": row.get("ghost_count", 0),
         }
         for row, name in zip(rows, names)

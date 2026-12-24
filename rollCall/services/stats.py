@@ -170,7 +170,13 @@ def group_stats(chat_id: int) -> dict:
     ghost_board = get_ghost_leaderboard(chat_id)[:5]
     late_board = get_late_drop_leaderboard(chat_id, limit=5)
     lb_names = _labels(chat_id, lb, lambda r: r.get("display_name") or r.get("proxy_name"))
-    ghost_names = _labels(chat_id, ghost_board, lambda r: r.get("user_name") or r.get("proxy_name"))
+    # The web card has no other guest marker: a guest sharing a member's
+    # name says so ("Amit (guest)"); the row's proxy_name stays exact.
+    from services.ghost import _is_guest_row
+    from utils.names import label_namesakes, member_username
+    ghost_names = label_namesakes(ghost_board, name=lambda r: r.get("user_name") or r.get("proxy_name"),
+                                  is_guest=_is_guest_row, username=lambda r: member_username(chat_id, r),
+                                  guest_mark=" (guest)")
     real_slots = int(totals.get("real_attendance_slots") or 0)
     proxy_slots = int(totals.get("proxy_attendance_slots") or 0)
     # People, not rows: a guest name merged into a member is that member, so
@@ -211,9 +217,10 @@ def group_stats(chat_id: int) -> dict:
             {
                 "name": ghost_names[i],
                 "ghost_count": int(row.get("ghost_count") or 0),
-                # Who the row is, so the web can open their stats.
-                "user_id": row.get("user_id"),
-                "proxy_name": None if row.get("user_id") else row.get("proxy_name"),
+                # Who the row is, so the web can open their stats. A guest's
+                # row has user_id -1 (ghost_records' sentinel): by name.
+                "user_id": None if _is_guest_row(row) else row.get("user_id"),
+                "proxy_name": row.get("proxy_name") if _is_guest_row(row) else None,
             }
             for i, row in enumerate(ghost_board)
         ],

@@ -210,3 +210,26 @@ class TestPublicOnlyResolver(unittest.TestCase):
         r = _PublicOnlyResolver(inner=SimpleNamespace(resolve=AsyncMock(return_value=fake[:1])))
         with self.assertRaises(OSError):
             asyncio.run(r.resolve("x.example"))
+
+
+class TestPublicAddressRule(unittest.TestCase):
+    """Python calls some IPv6 forms of private IPv4 addresses "global";
+    a webhook must never be sent to one (services/webhooks._is_public)."""
+
+    def test_ipv6_carrying_a_private_ipv4_is_not_public(self):
+        from services.webhooks import _is_public, _validate_url, WebhookRejected
+        for bad in ("::127.0.0.1", "64:ff9b::7f00:1", "64:ff9b::a00:1", "::ffff:10.0.0.1",
+                    "2002:7f00:1::", "64:ff9b:1::1", "10.0.0.5", "::1", "fe80::1"):
+            self.assertFalse(_is_public(bad), bad)
+            with self.assertRaises(WebhookRejected, msg=bad):
+                _validate_url(f"https://[{bad}]/h" if ":" in bad else f"https://{bad}/h")
+        for good in ("93.184.216.34", "2606:4700::1111", "64:ff9b::5db8:d822"):
+            self.assertTrue(_is_public(good), good)
+
+    def test_resolver_drops_them_too(self):
+        from types import SimpleNamespace
+        from services.webhooks import _PublicOnlyResolver
+        fake = [{"host": "::127.0.0.1", "port": 443}, {"host": "64:ff9b::7f00:1", "port": 443}]
+        r = _PublicOnlyResolver(inner=SimpleNamespace(resolve=AsyncMock(return_value=fake)))
+        with self.assertRaises(OSError):
+            asyncio.run(r.resolve("x.example"))

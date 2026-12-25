@@ -2573,7 +2573,12 @@ def update_chat_group_name(chat_id: int, name: str) -> None:
             f"UPDATE chats SET group_name = {ph} WHERE chat_id = {ph} AND (group_name IS NULL OR group_name != {ph})",
             (name, chat_id, name),
         )
-        conn.commit()
+        # Same name: nothing to commit. Postgres counts every commit as a
+        # write (write_seq), which would drop every group's cached state.
+        if cursor.rowcount:
+            conn.commit()
+        else:
+            conn.rollback()
     except Exception:
         logging.exception(f"update_chat_group_name({chat_id})")
         try:

@@ -125,6 +125,10 @@ if _db_module.db_type == "postgresql":
             try:
                 return self._cur.execute(_qmarks_to_pct(sql), params)
             except Exception:
+                # Inside db.transaction() leave it to db._cursor's savepoint,
+                # as in production; a full rollback would undo the block.
+                if getattr(_db_module._hook_state, "txn", None) is not None:
+                    raise
                 try:
                     self._conn.rollback()
                 except Exception:

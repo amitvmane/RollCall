@@ -7,7 +7,6 @@ All return a dict describing what changed.
 
 from __future__ import annotations
 
-import re
 from datetime import datetime, timedelta
 
 import pytz
@@ -130,7 +129,11 @@ def set_wait_limit(
 
     if limit < 0:
         raise incorrectParameter("Limit must be 0 (no cap) or a positive integer.")
+    with rc.all_or_nothing():
+        return _apply_limit(rc, chat_id, limit, admin_user_id, admin_name, rc_number)
 
+
+def _apply_limit(rc, chat_id, limit, admin_user_id, admin_name, rc_number) -> dict:
     old_limit = rc.inListLimit
     was_full = old_limit is not None and len(rc.inList) >= int(old_limit)
     demoted = []
@@ -389,8 +392,16 @@ def get_individual_fee(chat_id: int, rc_number: int = 0) -> dict:
     if rc.event_fee is None:
         raise parameterMissing("No event fee set. Use /event_fee to set one first.")
     in_count = len(rc.inList)
-    numeric = int(re.sub(r"[^0-9]", "", str(rc.event_fee)) or "0")
-    individual = round(numeric / in_count, 2) if in_count > 0 else 0.0
+    # Read like /settle_dues and the end summary read it: the first amount.
+    # Joining every digit made "600 + 200" 600200 and "120.50" 12050.
+    from services.dues import parse_fee_amount
+    import money as _money
+    dec = _money.decimals(chat_id)
+    units = parse_fee_amount(rc.event_fee, dec)
+    if units is None:
+        raise incorrectParameter(
+            f"Couldn't read an amount from the fee '{rc.event_fee}'. Set it with /event_fee, e.g. /event_fee 1200.")
+    individual = round(units / 10 ** dec / in_count, 2) if in_count > 0 else 0.0
     return {
         "event_fee": str(rc.event_fee),
         "in_count": in_count,

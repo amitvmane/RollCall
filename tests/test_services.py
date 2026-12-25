@@ -913,17 +913,12 @@ class TestGhostService(unittest.TestCase):
 
     def test_clear_absent_all(self):
         mgr = _make_manager()
-        leaderboard = [
-            {"user_id": 1, "proxy_name": None, "ghost_count": 2},
-            {"user_id": None, "proxy_name": "ProxyX", "ghost_count": 1},
-        ]
         with patch("services.ghost.manager", mgr), \
-             patch("services.ghost.reset_ghost_count") as mock_reset, \
-             patch("services.ghost.get_ghost_leaderboard", return_value=leaderboard), \
+             patch("services.ghost.reset_all_ghost_counts") as mock_reset, \
              patch("services.ghost.log_admin_action"):
             from services.ghost import clear_absent
-            result = clear_absent(100, 1, "Admin")
-        self.assertEqual(mock_reset.call_count, 2)
+            clear_absent(100, 1, "Admin")
+        mock_reset.assert_called_once_with(100)
 
     def test_ghost_leaderboard(self):
         board = [{"user_name": "Alice", "proxy_name": None, "user_id": 1, "ghost_count": 3}]

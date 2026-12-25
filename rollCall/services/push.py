@@ -185,6 +185,10 @@ def unsubscribe(endpoint: str, group_token: str) -> bool:
     return removed
 
 
+PUSH_TTL_SECONDS = 12 * 3600   # keep it for a phone that is off or offline
+PUSH_TIMEOUT_SECONDS = 10
+
+
 def _send_one(sub: dict, payload: str, priv_pem: str):
     """Blocking send — runs in the thread pool.
 
@@ -206,6 +210,11 @@ def _send_one(sub: dict, payload: str, priv_pem: str):
             data=payload,
             vapid_private_key=priv_pem,
             vapid_claims={"sub": "mailto:rollcall-push@rollcall.bot"},
+            # Without a TTL the push service drops the message when the phone
+            # isn't connected at that second; without a timeout one hung
+            # request holds a worker for good.
+            ttl=PUSH_TTL_SECONDS,
+            timeout=PUSH_TIMEOUT_SECONDS,
         )
         return "ok"
     except WebPushException as exc:

@@ -46,6 +46,7 @@ from functions import admin_rights
 from rollcall_manager import manager
 from services import dues as dues_svc
 from services import rollcalls as rollcalls_svc
+from services.common import find_rollcall_index
 from utils.text import parse_rc_suffix as _parse_rc_suffix
 from handlers.lifecycle import _post_end_cleanup
 import money as _money
@@ -81,7 +82,7 @@ def _cmd(text: str) -> str:
 
 def _parse_args(text: str) -> list[str]:
     """Split message into args, stripping the command prefix."""
-    return text.split(" ")[1:]
+    return text.split()[1:]
 
 
 # _parse_rc_suffix moved to utils.text.parse_rc_suffix (shared with
@@ -411,12 +412,14 @@ async def show_settle_confirm(cid: int, rollcall_id: int, title: str, mid: int |
         f"{_money.fmt(cid, ground_cost)} ÷ {in_count} player{'s' if in_count != 1 else ''} → {_money.fmt(cid, per_head)}/head (no subsidy)\n"
         f"Fund balance: {_money.fmt(cid, fund_balance)}{collector_line}"
     )
+    max_subsidy = max(0, min(ground_cost, fund_balance))
     markup = InlineKeyboardMarkup(row_width=3)
     markup.row(
         InlineKeyboardButton("No subsidy", callback_data=f"settle_confirm:{rollcall_id}:0"),
-        # Presets sized for the currency (₹50/₹100, $5/$10 — money.typical).
+        # Presets sized for the currency (₹50/₹100, $5/$10 — money.typical),
+        # only those the fund covers: the others could only be refused.
         *[InlineKeyboardButton(f"−{_money.fmt(cid, a)}", callback_data=f"settle_confirm:{rollcall_id}:{a}")
-          for a in (_money.typical(cid, 50), _money.typical(cid, 100))],
+          for a in (_money.typical(cid, 50), _money.typical(cid, 100)) if a <= max_subsidy],
     )
     markup.row(
         InlineKeyboardButton("✏️ Custom amount", callback_data=f"settle_custom:{rollcall_id}"),
@@ -592,7 +595,9 @@ async def settle_collector_callback(call):
                 return
             # Their UPI from the last game they collected for (the same memory
             # /pick_collector offers), so the close post names where to pay.
-            remembered = _db.get_last_collector_upi(cid, uid) if _money.upi_ok(cid) else None
+            # Only for a new pick: tapping the current one keeps this game's address.
+            remembered = (_db.get_last_collector_upi(cid, uid)
+                          if uid != row.get("collector_uid") and _money.upi_ok(cid) else None)
             async with manager.get_chat_write_lock(cid):
                 result = dues_svc.set_collector(
                     cid, "", None, call.from_user.id, actor,
@@ -686,8 +691,11 @@ async def settle_dues(message):
                 title = rc.title or "<Empty>"
                 ended_by = message.from_user.first_name or message.from_user.username or "someone"
                 async with manager.get_chat_write_lock(cid):
+                    idx = find_rollcall_index(cid, rc.id, manager)
+                    if idx is None:
+                        raise duesNothingToClose("That rollcall has just ended — run /settle_dues again.")
                     end_result = await rollcalls_svc.end_rollcall(
-                        cid, 0,
+                        cid, idx,
                         message.from_user.id, message.from_user.first_name,
                         message.from_user.username,
                     )
@@ -896,18 +904,18 @@ async def pick_collector(message):
         if not real_in:
             # Nobody real IN yet — jump straight to the all-members panel so a
             # non-playing collector (e.g. venue owner) can still be picked.
-            await _show_member_collector_panel(cid, rc_idx, rc.title)
+            await _show_member_collector_panel(cid, rc.id, rc.title)
             return
 
         from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
         markup = InlineKeyboardMarkup(row_width=2)
         buttons = [
-            InlineKeyboardButton(u.name, callback_data=f"pickcol_{rc_idx}_{u.user_id}")
+            InlineKeyboardButton(u.name, callback_data=f"pickcol_{rc.id}_{u.user_id}")
             for u in real_in
         ]
         markup.add(*buttons)
         markup.row(InlineKeyboardButton(
-            "👥 Someone not playing…", callback_data=f"pickcol_more_{rc_idx}"))
+            "👥 Someone not playing…", callback_data=f"pickcol_more_{rc.id}"))
         await bot.send_message(
             cid,
             f"📦 Who is collecting for *{_esc_md(rc.title or 'this game')}*?",
@@ -923,12 +931,18 @@ async def pick_collector(message):
 _MEMBER_PANEL_LIMIT = 30
 
 
-async def _show_member_collector_panel(cid: int, rc_idx: int, rc_title: str = "",
+def _open_rollcall(cid: int, rc_id):
+    """The open rollcall with this database id, or None. The picker's buttons
+    carry the id, never the number: a number moves to another game when an
+    earlier rollcall ends."""
+    return next((rc for rc in manager.get_rollcalls(cid) if rc.id == rc_id), None)
+
+
+async def _show_member_collector_panel(cid: int, rc_id: int, rc_title: str = "",
                                        mid: int | None = None) -> None:
     """Collector picker over ALL active tracked members (not just IN voters) —
     covers the non-playing collector, e.g. a venue owner who never votes."""
-    rollcalls = manager.get_rollcalls(cid)
-    rc = rollcalls[rc_idx] if rc_idx < len(rollcalls) else None
+    rc = _open_rollcall(cid, rc_id)
     in_ids = {u.user_id for u in rc.inList} if rc else set()
     members = [m for m in _db.get_active_members(cid) if m["user_id"] not in in_ids]
     if not members:
@@ -941,7 +955,7 @@ async def _show_member_collector_panel(cid: int, rc_idx: int, rc_title: str = ""
     markup.add(*[
         InlineKeyboardButton(
             m.get("first_name") or m.get("username") or str(m["user_id"]),
-            callback_data=f"pickcol_{rc_idx}_{m['user_id']}",
+            callback_data=f"pickcol_{rc_id}_{m['user_id']}",
         )
         for m in members[:_MEMBER_PANEL_LIMIT]
     ])
@@ -967,11 +981,12 @@ async def pick_collector_more_callback(call):
                 call.id, "⛔ Only admins can set the collector", show_alert=True
             )
             return
-        rc_idx = int(call.data.rsplit("_", 1)[1])
+        rc = _open_rollcall(cid, int(call.data.rsplit("_", 1)[1]))
+        if rc is None:
+            await bot.answer_callback_query(call.id, "That rollcall has ended.", show_alert=True)
+            return
         await bot.answer_callback_query(call.id)
-        rollcalls = manager.get_rollcalls(cid)
-        title = rollcalls[rc_idx].title if rc_idx < len(rollcalls) else ""
-        await _show_member_collector_panel(cid, rc_idx, title, mid=call.message.message_id)
+        await _show_member_collector_panel(cid, rc.id, rc.title, mid=call.message.message_id)
     except Exception as exc:
         logging.exception("pick_collector_more_callback failed")
         await reply_error(call.message, exc)
@@ -989,15 +1004,14 @@ async def pick_collector_callback(call):
             )
             return
 
-        _, rc_idx_s, uid_s = call.data.split("_")
-        rc_idx, uid = int(rc_idx_s), int(uid_s)
+        _, rc_id_s, uid_s = call.data.split("_")
+        rc_id, uid = int(rc_id_s), int(uid_s)
 
         async with manager.get_chat_write_lock(cid):
-            rollcalls = manager.get_rollcalls(cid)
-            if rc_idx >= len(rollcalls):
+            rc = _open_rollcall(cid, rc_id)
+            if rc is None:
                 await bot.answer_callback_query(call.id, "That rollcall has ended.", show_alert=True)
                 return
-            rc = rollcalls[rc_idx]
             target = next(
                 (u for u in rc.inList if isinstance(u.user_id, int) and u.user_id == uid),
                 None,
@@ -1007,7 +1021,7 @@ async def pick_collector_callback(call):
             else:
                 # All-members panel pick: the collector doesn't have to be IN
                 # (non-playing venue owner etc.) — as long as they're a known
-                # active member. set_collector resolves them by name below.
+                # active member.
                 member = next(
                     (m for m in _db.get_active_members(cid) if m["user_id"] == uid),
                     None,
@@ -1020,26 +1034,23 @@ async def pick_collector_callback(call):
                     return
                 target_name = (member.get("username")
                                or member.get("first_name") or str(uid))
+            # By id, not by the button's text: two members with one name (or
+            # the "Amit (amit_k)" that tells them apart) can't be looked up.
             result = dues_svc.set_collector(
                 cid, target_name, False,
                 call.from_user.id,
                 call.from_user.first_name or "Admin",
-                rc_number=rc_idx,
+                rollcall_id=rc_id, known_identity=uid,
             )
 
         await bot.answer_callback_query(call.id, f"📦 {target_name} is collecting")
-        try:
-            await bot.edit_message_text(
-                result["announcement"], cid, call.message.message_id,
-            )
-        except Exception:
-            pass  # collector was already set and confirmed above; the panel text is cosmetic
+        await safe_edit_text(cid, call.message.message_id, result["announcement"], parse_mode="Markdown")
 
         # UPI memory: if this member collected before with a personal UPI,
         # offer it back — one tap instead of retyping it every game. The
         # collector is already set either way; this card only decides where
         # the money routes.
-        await _offer_collector_upi(cid, rc_idx, uid, target_name)
+        await _offer_collector_upi(cid, rc_id, uid, target_name)
     except Exception:
         logging.exception("pick_collector_callback failed")
         try:
@@ -1053,9 +1064,9 @@ async def pick_collector_callback(call):
 # returning collector's last UPI can be suggested instead of retyped
 # (most recent closure wins → correcting it once self-heals future games).
 
-# (cid, card_message_id) → {"rc_idx", "uid", "name", "upi", "_ts"}
+# (cid, card_message_id) → {"rc_id", "uid", "name", "upi", "_ts"}
 _pending_colupi: dict[tuple[int, int], dict] = {}
-# (cid, admin_uid) → {"rc_idx", "name", "_ts"} — armed by the ✏️ New UPI button
+# (cid, admin_uid) → {"rc_id", "uid", "name", "_ts"} — armed by the ✏️ New UPI button
 _pending_colupi_input: dict[tuple[int, int], dict] = {}
 
 
@@ -1067,7 +1078,7 @@ def _looks_like_vpa_reply(text: str) -> bool:
     return "@" in t and not any(c.isspace() for c in t)
 
 
-async def _offer_collector_upi(cid: int, rc_idx: int, uid: int, target_name: str) -> None:
+async def _offer_collector_upi(cid: int, rc_id: int, uid: int, target_name: str) -> None:
     if not _money.upi_ok(cid):
         return  # UPI is INR-only; other groups pay to the group's payment details
     last_upi = _db.get_last_collector_upi(cid, uid)
@@ -1087,7 +1098,7 @@ async def _offer_collector_upi(cid: int, rc_idx: int, uid: int, target_name: str
     )
     _prune_pending(_pending_colupi)
     _pending_colupi[(cid, sent.message_id)] = {
-        "rc_idx": rc_idx, "uid": uid, "name": target_name, "upi": last_upi,
+        "rc_id": rc_id, "uid": uid, "name": target_name, "upi": last_upi,
         "_ts": datetime.now().timestamp(),
     }
 
@@ -1109,6 +1120,11 @@ async def collector_upi_callback(call):
 
         from telebot.types import InlineKeyboardMarkup
         if call.data == "colupi_grp":
+            async with manager.get_chat_write_lock(cid):
+                dues_svc.set_collector(      # "" = no personal address for this game
+                    cid, pending["name"], None, call.from_user.id,
+                    call.from_user.first_name or "Admin",
+                    rollcall_id=pending["rc_id"], known_identity=pending["uid"], collector_upi="")
             await bot.answer_callback_query(call.id, "Using the group UPI")
             await safe_edit_text(cid, call.message.message_id,
                                  "🏦 Group UPI will be used for this game.")
@@ -1118,7 +1134,7 @@ async def collector_upi_callback(call):
         if call.data == "colupi_new":
             _prune_pending(_pending_colupi_input)
             _pending_colupi_input[(cid, call.from_user.id)] = {
-                "rc_idx": pending["rc_idx"], "name": pending["name"],
+                "rc_id": pending["rc_id"], "uid": pending["uid"], "name": pending["name"],
                 "_ts": datetime.now().timestamp(),
             }
             await bot.answer_callback_query(call.id)
@@ -1136,7 +1152,7 @@ async def collector_upi_callback(call):
                 cid, pending["name"], None,  # UPI only — keep the paid flag
                 call.from_user.id,
                 call.from_user.first_name or "Admin",
-                rc_number=pending["rc_idx"],
+                rollcall_id=pending["rc_id"], known_identity=pending["uid"],
                 collector_upi=pending["upi"],
             )
         await safe_edit_text(cid, call.message.message_id, result["announcement"],
@@ -1172,7 +1188,7 @@ async def collector_upi_reply(message):
             result = dues_svc.set_collector(
                 cid, pending["name"], None,  # UPI only — keep the paid flag
                 uid, message.from_user.first_name or "Admin",
-                rc_number=pending["rc_idx"],
+                rollcall_id=pending["rc_id"], known_identity=pending["uid"],
                 collector_upi=vpa,
             )
         await send_md_fallback(cid, result["announcement"])
@@ -1780,13 +1796,6 @@ async def add_penalty(message):
             else:
                 desc_parts.append(part)
 
-        # Preserve existing threshold/ditch flag when admin only updates the amount
-        existing = _db.get_penalty_tier(cid, name)
-        if mins_threshold is None and existing:
-            mins_threshold = existing.get("late_minutes_threshold")
-        if not is_ditch_flag and existing:
-            is_ditch_flag = bool(existing.get("is_ditch", 0))
-
         result = dues_svc.add_penalty_tier(
             cid, name, amount, " ".join(desc_parts),
             message.from_user.id,
@@ -1981,17 +1990,7 @@ async def enable_dues(message):
         if await admin_rights(message, manager) is False:
             raise insufficientPermissions("Admin only: /enable_dues")
         cid = message.chat.id
-        was_enabled = bool(_db.get_or_create_chat(cid).get("dues_enabled"))
-        _db.update_chat_settings(cid, dues_enabled=1)
-        if not was_enabled:
-            # Disabled → enabled transition: dues history starts NOW. Games
-            # ended before this moment (pre-dues history, or games played
-            # while dues was off) must not surface as "unsettled" — settling
-            # one would retroactively charge members for a game the group
-            # handled outside the system. Re-running /enable_dues while
-            # already enabled deliberately does NOT restamp.
-            dues_svc.stamp_dues_epoch(cid)
-        dues_svc.seed_default_penalty_tiers(cid)
+        dues_svc.enable(cid)
         await bot.send_message(
             cid,
             "✅ *Dues & Treasury enabled* for this group.\n\n"
@@ -2294,7 +2293,7 @@ async def matchday_card(message):
         cid = message.chat.id
         if not roll_call_not_started(message, manager):
             from exceptions import rollCallNotStarted
-            raise rollCallNotStarted("No active rollcall. Start one with /rc first.")
+            raise rollCallNotStarted("No active rollcall. Start one with /src first.")
 
         args     = _parse_args(message.text)
         rc_idx, _ = _parse_rc_suffix(args)
@@ -2324,8 +2323,8 @@ async def matchday_card(message):
 async def dues_report(message):
     """Toggle or query the weekly auto-posted dues snapshot (Sunday >= 20:00)."""
     try:
-        if not await admin_rights(message, manager):
-            return
+        if await admin_rights(message, manager) is False:
+            raise insufficientPermissions("Admin only: /dues_report")
         cid  = message.chat.id
         args = _parse_args(message.text)
         if not args:

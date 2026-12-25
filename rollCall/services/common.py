@@ -327,13 +327,14 @@ def fill_waitlist_slots(rc) -> list:
         return []
 
     moving = rc.waitList[:slots]
-    rc.inList.extend(moving)
-    rc.waitList = rc.waitList[slots:]
-
     rc_db_id = getattr(rc, "db_id", None) or getattr(rc, "id", None)
     chat_id = getattr(rc, "chat_id", None)
+    with rc.all_or_nothing():
+        rc.inList.extend(moving)
+        rc.waitList = rc.waitList[slots:]
+        for u in moving:
+            rc._save_user_to_db(u, "in")
     for u in moving:
-        rc._save_user_to_db(u, "in")
         record_promotion_stats(chat_id, rc_db_id, u.user_id)
 
     return [serialize_user(u) for u in moving]

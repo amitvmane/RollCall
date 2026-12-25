@@ -142,6 +142,12 @@ never remove or rename).
 
 Anything that mutates a chat's rollcall state (votes, proxy adds, set_limit, end_rollcall) should run inside `async with manager.get_chat_write_lock(cid):` to serialize with concurrent operations like /erc and template auto-close. Re-fetch the rollcall *inside* the lock since /erc may have removed it while you were waiting.
 
+Change lists inside `with rc.all_or_nothing():` (models.py): if the write
+fails, memory goes back to what the database holds. A posted panel is recorded
+with `lifecycle.record_panel(cid, n, rc, msg_id, drawn=(text, markup))` only —
+it files the message under the number the rollcall has *now*. A rollcall's
+number is looked up again after every await (`find_rollcall_index`).
+
 ## Smoke test (real-import boot check)
 
 `scripts/smoke_test.py` runs the production import chain against the **real** pinned dependencies — no test mocks. It compiles every module under `rollCall/`, constructs `AsyncTeleBot`, verifies the member-tracking middleware installs, imports the full handlers package, and confirms `runner.py` loads. Run it locally before pushing any dep bump or any change to `bot_state.py` / `runner.py`:
@@ -185,6 +191,10 @@ top-level `function` or `window.x =` (a `const` is not on `window`), and
 built-ins are refused. `scripts/web_ui_check.py` and `web_layout_check.js`
 (which serves the real CSP) fail on violations.
 
+In app.js a reply carrying one rollcall goes through `_rollcallChanged(updated)`
+and fresh group data through `_adoptGroupData(d)` — both match by
+`rollcall_id`; never write to `rollcalls[activeTabIdx]`.
+
 ## Release notes (version.json → every surface)
 
 `services/release_notes.py` is the one reader of `version.json`'s live
@@ -227,6 +237,9 @@ ledger rows unchanged since last night) and run in three places:
   sees, running commit vs checkout, on the newest backup) → ask → build.
 A new invariant goes in `data_audit.py` with a "break it, it bites" test.
 
+The leaderboard is cached until the next commit (`db.write_seq`, which only
+moves when rows really changed); readers get copies.
+
 ## Web and Telegram show the same data (ALL of it)
 
 Both read the same data (one process); what drifts is what is already on
@@ -267,6 +280,16 @@ matches any capitals. Members are matched by id or @username, never by a
 typed first name. Announce a proxy vote with the result's `display_name` (the
 recorded name), never the typed text ("@bob" pings Bob). Taking a guest off a list keeps their no-show record. The
 audit compares each person's no-shows on /stats with the 👻 board.
+
+No-shows sit under every name a person has: clear and forgive go through
+`services/ghost` (`_person_resolver`), never straight to `db.*_ghost_count`.
+
+## When a schedule opens next
+
+`services/templates.next_open(t, tz)` is the only answer (the scheduler's own
+rule, group timezone; every recurrence). Surfaces show its `next_open_at`; the
+page never works out a date from a weekday. Times stored in
+`scheduled_rollcalls` go through `templates.utc_iso` — they are compared as text.
 
 ## Yearly and monthly reviews
 
@@ -318,6 +341,17 @@ Consequences:
 - New dues/fund services must use `db.add_dues_entry` / `db.add_fund_transaction` only — never raw UPDATE.
 - Reversals write `cancel_credit` / `adjustment` entry types, not deletes.
 - `game_closures` is NOT append-only (it stores metadata, not money rows) — its `collector_uid` fields may be updated via `update_game_closure_collector`.
+
+Several writes that belong together (a penalty is a dues row AND a fund row)
+go in `with db.transaction():` or `@db.atomic` — one commit, all rolled back
+on an error, webhooks dropped with them. Synchronous code only: never `await`
+inside. A game's collector address belongs to that collector: changing the
+collector drops it, `collector_upi=""` clears it, `None` keeps the same
+person's (`dues.set_collector`). Dues is switched on through `dues.enable`
+only (it stamps the epoch).
+
+A fee is free text. `models.per_head_fee()` is the one per-head answer (web:
+`fee_per_head`); never parse a fee in the page.
 
 ## Money and currencies
 

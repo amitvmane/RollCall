@@ -99,9 +99,10 @@
     if(typeof url==="string"&&url.charAt(0)==="/"&&url.charAt(1)!=="/")window.location.href=url;
   };
   window.copyText=function(text,msg){
-    navigator.clipboard.writeText(String(text)).then(function(){
-      if(typeof window.toast==="function"&&msg)window.toast(msg);
-    });
+    var say=function(m){if(typeof window.toast==="function"&&m)window.toast(m);};
+    // Some in-app browsers have no clipboard, or refuse it: show the text.
+    if(!navigator.clipboard){say(String(text));return;}
+    navigator.clipboard.writeText(String(text)).then(function(){say(msg);},function(){say(String(text));});
   };
   window.uiHide=function(id){var e=document.getElementById(id);if(e)e.classList.add("hidden");};
   window.uiHideParent=function(el){if(el&&el.parentElement)el.parentElement.classList.add("hidden");};

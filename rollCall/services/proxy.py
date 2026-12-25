@@ -127,7 +127,7 @@ def _as_member(vote_fn, chat_id, admin_user_id, admin_name, member, comment,
                 comment, rc_number, rollcall_id)
     log_admin_action(chat_id, admin_user_id, admin_name, action_type,
                      target_name=member["first_name"],
-                     rollcall_id=(result.get("rollcall") or {}).get("rollcall_id"),
+                     rollcall_id=(result.get("rollcall") or {}).get("id"),
                      details=f"as member {member['user_id']}")
     result["display_name"] = result.get("user", {}).get("name") or member["first_name"]
     result["as_member"] = member["user_id"]
@@ -216,7 +216,6 @@ def set_in_for_locked(chat_id, admin_user_id, admin_name, proxy_name, comment=No
     rc.set_proxy_owner(user.user_id, admin_user_id)
 
     result = rc.addIn(user)
-    rc.save()
 
     log_admin_action(
         chat_id, admin_user_id, admin_name,
@@ -291,12 +290,10 @@ def set_out_for_locked(chat_id, admin_user_id, admin_name, proxy_name, comment=N
     user = User(proxy_name, None, proxy_name, rc.allNames)
     user.comment = clean_comment(comment)
 
-    was_in = any(
-        (u.user_id == user.user_id or u.name == user.name) for u in rc.inList
-    )
+    # By id (a guest's is the name): a member called the same is someone else.
+    was_in = any(u.user_id == user.user_id for u in rc.inList)
 
     result = rc.addOut(user)
-    rc.save()
 
     log_admin_action(
         chat_id, admin_user_id, admin_name,
@@ -375,12 +372,10 @@ def set_maybe_for_locked(chat_id, admin_user_id, admin_name, proxy_name, comment
     user = User(proxy_name, None, proxy_name, rc.allNames)
     user.comment = clean_comment(comment)
 
-    was_in = any(
-        (u.user_id == user.user_id or u.name == user.name) for u in rc.inList
-    )
+    # By id (a guest's is the name): a member called the same is someone else.
+    was_in = any(u.user_id == user.user_id for u in rc.inList)
 
     result = rc.addMaybe(user)
-    rc.save()
 
     log_admin_action(
         chat_id, admin_user_id, admin_name,

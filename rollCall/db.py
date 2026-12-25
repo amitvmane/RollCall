@@ -4,11 +4,13 @@ Supports both PostgreSQL and SQLite
 """
 from __future__ import annotations
 
+import functools
 import os
 import re
 import json
 import logging
 import threading
+import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Any
@@ -59,9 +61,16 @@ def write_seq() -> int:
 
 
 class _CountingSqlite(sqlite3.Connection):
+    _changes_seen = 0
+
     def commit(self):
         super().commit()
-        _write_seq[0] += 1
+        # A commit that changed no row ("the group's name is still the same")
+        # is not a write: counting it threw away every group's cached
+        # fingerprint on every message in any group.
+        if self.total_changes != self._changes_seen:
+            self._changes_seen = self.total_changes
+            _write_seq[0] += 1
 
 
 def _counting_pg_connection():
@@ -342,24 +351,35 @@ def _cursor(commit: bool = False):
     though the commit now happens after the body instead of before the id
     fetch.
     """
-    conn = get_connection()
+    txn = getattr(_hook_state, "txn", None)     # inside transaction(): its connection, its commit
+    conn = txn if txn is not None else get_connection()
     cur = None
     _hook_state.depth = getattr(_hook_state, "depth", 0) + 1
     ok = False
+    # Postgres refuses everything after one failed statement until a rollback,
+    # and then COMMITS NOTHING without an error. Inside transaction() a step
+    # whose failure is caught (the audit log) must undo only itself.
+    savepoint = txn is not None and db_type == 'postgresql'
     try:
         cur = conn.cursor()
+        if savepoint:
+            cur.execute("SAVEPOINT step")
         yield cur
-        if commit:
+        if savepoint:
+            cur.execute("RELEASE SAVEPOINT step")
+        if commit and txn is None:
             conn.commit()
         ok = True
     except Exception:
-        if commit:
+        if commit and txn is None:
             conn.rollback()
+        elif savepoint and cur is not None:
+            cur.execute("ROLLBACK TO SAVEPOINT step")
         raise
     finally:
         if cur is not None:
             cur.close()
-        if db_type == 'postgresql':
+        if db_type == 'postgresql' and txn is None:
             release_connection(conn)
         _hook_state.depth -= 1
         if _hook_state.depth == 0 and getattr(_hook_state, "pending", None):
@@ -367,6 +387,48 @@ def _cursor(commit: bool = False):
                 _flush_webhooks()        # committed: report it
             else:
                 _hook_state.pending = []  # rolled back: it never happened
+
+
+@contextmanager
+def transaction():
+    """Several writes that must all happen or none — a penalty is a dues row
+    AND a fund row. Every _cursor() opened inside joins it; one commit at the
+    end, everything rolled back if the block raises. Nested blocks join the
+    outer one. Synchronous code only: never await inside (the connection is
+    shared, another task's commit would commit half of this)."""
+    if getattr(_hook_state, "txn", None) is not None:
+        yield
+        return
+    conn = get_connection()
+    _hook_state.txn = conn
+    _hook_state.depth = getattr(_hook_state, "depth", 0) + 1
+    ok = False
+    try:
+        yield
+        conn.commit()
+        ok = True
+    except BaseException:
+        conn.rollback()
+        raise
+    finally:
+        _hook_state.txn = None
+        _hook_state.depth -= 1
+        if db_type == 'postgresql':
+            release_connection(conn)
+        if _hook_state.depth == 0 and getattr(_hook_state, "pending", None):
+            if ok:
+                _flush_webhooks()
+            else:
+                _hook_state.pending = []
+
+
+def atomic(fn):
+    """Run a (synchronous) function inside transaction()."""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with transaction():
+            return fn(*args, **kwargs)
+    return wrapper
 
 
 def _migrate_push_subscriptions_per_group(conn, cursor) -> None:
@@ -2415,6 +2477,11 @@ def _run_migrations(conn, cursor):
     for _idx_sql in (
         "CREATE INDEX IF NOT EXISTS idx_ghost_events_rollcall ON ghost_events(rollcall_id)",
         "CREATE INDEX IF NOT EXISTS idx_late_drops_chat ON late_drops(chat_id)",
+        # "Which groups has this person played in" (the portal, their upcoming
+        # games, membership checks) — by person, across every group: both
+        # tables were read end to end each time.
+        "CREATE INDEX IF NOT EXISTS idx_users_user ON users(user_id)",
+        "CREATE INDEX IF NOT EXISTS idx_chat_members_user ON chat_members(user_id)",
         "CREATE INDEX IF NOT EXISTS idx_admin_actions_chat_created ON admin_actions(chat_id, created_at)",
     ):
         try:
@@ -2795,14 +2862,14 @@ def get_active_rollcalls(chat_id: int) -> List[Dict]:
                 cursor.execute(
                     """SELECT * FROM rollcalls 
                        WHERE chat_id = %s AND is_active = TRUE
-                       ORDER BY created_at ASC""",
+                       ORDER BY created_at ASC, id ASC""",
                     (chat_id,)
                 )
             else:
                 cursor.execute(
                     """SELECT * FROM rollcalls 
                        WHERE chat_id = ? AND is_active = 1
-                       ORDER BY created_at ASC""",
+                       ORDER BY created_at ASC, id ASC""",
                     (chat_id,)
                 )
         
@@ -2813,8 +2880,11 @@ def get_active_rollcalls(chat_id: int) -> List[Dict]:
         
             return result
     except Exception as e:
+        # Raise, never []: the manager keeps what this returns for as long as
+        # the bot runs, so one failed read said "no rollcall is open" until
+        # the next restart.
         logging.exception(f"Error getting active rollcalls: {e}")
-        return []
+        raise
 
 def create_or_update_template(
     chatid: int,
@@ -3325,8 +3395,9 @@ def get_all_users(rollcall_id: int):
             rows = cursor.fetchall()
             return [dict(r) for r in rows]
     except Exception as e:
+        # Raise, never [] — as in get_proxy_users_by_status.
         logging.exception(f"Error getting all users: {e}")
-        return []
+        raise
 
 
 def get_proxy_users_by_status(rollcall_id: int, status: str) -> List[Dict]:
@@ -3368,8 +3439,10 @@ def get_proxy_users_by_status(rollcall_id: int, status: str) -> List[Dict]:
             rows = cursor.fetchall()
             return [dict(row) for row in rows]
     except Exception as e:
+        # Raise, never []: the caller is loading a rollcall's lists, and an
+        # empty answer would show (and keep) a list without its guests.
         logging.exception(f"Error getting proxy users: {e}")
-        return []
+        raise
 
 
 def delete_template(chatid: int, name: str) -> bool:
@@ -3954,6 +4027,20 @@ def reset_ghost_count(chat_id: int, user_id: int, proxy_name: str = None) -> boo
             return True
     except Exception as e:
         logging.exception(f"Error resetting ghost count: {e}")
+        return False
+
+
+def reset_all_ghost_counts(chat_id: int) -> bool:
+    """Reset every no-show count in a chat (admin "clear all") — members,
+    guests and names merged into either."""
+    try:
+        with _cursor(commit=True) as cursor:
+            ph = '%s' if db_type == 'postgresql' else '?'
+            cursor.execute("UPDATE ghost_records SET ghost_count = 0, last_ghosted_at = NULL "
+                           f"WHERE chat_id = {ph} AND ghost_count > 0", (chat_id,))
+            return True
+    except Exception:
+        logging.exception("Error resetting ghost counts for chat %s", chat_id)
         return False
 
 
@@ -5118,8 +5205,30 @@ def get_user_attendance_count(chat_id: int, user_id: int) -> int:
         return 0
 
 
+# chat_id → (write_seq, monotonic, rows). One stats page reads the board several
+# times (ranks, player counts, the board itself) and nothing in between can
+# have changed it: a write anywhere moves write_seq. The age limit covers a
+# write made by another process (a restore, a merge script).
+_board_cache: Dict[int, tuple] = {}
+_BOARD_CACHE_SECONDS = 20
+
+
 def get_leaderboard_by_attendance(chat_id: int, limit: int = 10) -> List[Dict]:
-    """Return top-N PARTICIPANTS (real users + proxies) ordered by actual
+    """The first `limit` rows of _attendance_board."""
+    seq, now = write_seq(), time.monotonic()
+    hit = _board_cache.get(chat_id)
+    if not hit or hit[0] != seq or now - hit[1] >= _BOARD_CACHE_SECONDS:
+        rows = _attendance_board(chat_id)
+        if rows is None:
+            return []                    # failed (logged): never remembered
+        if len(_board_cache) >= 200:
+            _board_cache.clear()
+        hit = _board_cache[chat_id] = (seq, now, rows)
+    return [dict(r) for r in hit[2][:limit]]
+
+
+def _attendance_board(chat_id: int) -> Optional[List[Dict]]:
+    """Return ALL PARTICIPANTS (real users + proxies) ordered by actual
     attendance count (final-IN in ended rollcalls), tiebreak by
     participation count ASC (rewards consistency — fewer sessions to attend
     the same number of times means higher attendance %).
@@ -5292,10 +5401,10 @@ def get_leaderboard_by_attendance(chat_id: int, limit: int = 10) -> List[Dict]:
             # Sort by attended DESC, total_rollcalls ASC (rewards consistency),
             # then deterministic tiebreak by display_name ASC.
             unified.sort(key=lambda x: (-x['attended'], x['total_rollcalls'], x['display_name'] or ''))
-            return unified[:limit]
+            return unified
     except Exception as e:
         logging.exception(f"Error fetching attendance leaderboard: {e}")
-        return []
+        return None
 
 
 def get_proxy_attendance_count(chat_id: int, proxy_name: str) -> int:
@@ -5642,55 +5751,53 @@ def _merged_alias_names(chat_id: int, user_id: int) -> List[str]:
 
 
 def get_user_session_history(chat_id: int, user_id: int, limit: int = 15) -> List[Dict]:
-    """Return recent ended rollcalls with the user's status for each ('miss' = did not vote).
+    """The latest ended rollcalls, one row per GAME, with the member's status
+    in each ('miss' = did not vote, 'ghost' = IN but marked a no-show,
+    'cancelled').
 
-    Sessions the member played under a guest name that has since been merged
-    into them count as theirs — otherwise the portal shows "miss" against a
-    game they actually turned up to, which is the opposite of what merging
-    the identity was meant to fix.
+    Games played under a guest name merged into them are theirs. When several
+    of their names were on one game it is read as get_person_game_breakdown
+    reads it — played if any of them played, else the strongest answer — so
+    this list and the "games played" number beside it always agree.
     """
     try:
         aliases = _merged_alias_names(chat_id, user_id)
         with _cursor() as cursor:
-            ph = '%s' if db_type == 'postgresql' else '?'
-            active_false = 'FALSE' if db_type == 'postgresql' else '0'
-            cancel_false = 'FALSE' if db_type == 'postgresql' else '0'
-
-            # The real-user row wins where both exist: a member who voted
-            # themselves AND had a guest entry in the same session is one
-            # person, and their own vote is the authoritative one.
-            # IN but marked a no-show reads 'ghost' — that game isn't counted
-            # as played (see _user_played_sql), so showing it as IN here
-            # would contradict the attendance number on the same page.
-            user_ghost = (f"(u.user_id IS NOT NULL AND u.status = 'in' AND NOT ({_user_played_sql('u', 'r')}))")
-            if aliases:
-                proxy_join = (f"LEFT JOIN proxy_users p ON p.rollcall_id = r.id "
-                              f"AND LOWER(p.name) IN ({','.join(['LOWER(' + ph + ')'] * len(aliases))})")
-                status_expr = "COALESCE(u.status, p.status, 'miss')"
-                ghost_expr = (f"{user_ghost} OR (u.user_id IS NULL AND p.name IS NOT NULL "
-                              f"AND p.status = 'in' AND NOT ({_proxy_played_sql('p', 'r')}))")
-                params = (user_id, *aliases, chat_id, limit)
-            else:
-                proxy_join = ""
-                status_expr = "COALESCE(u.status, 'miss')"
-                ghost_expr = user_ghost
-                params = (user_id, chat_id, limit)
-
+            p = ph()
+            false = 'FALSE' if db_type == 'postgresql' else '0'
             cursor.execute(f"""
-                SELECT r.id, r.title, r.ended_at, r.finalize_date, r.created_at,
-                       CASE WHEN COALESCE(r.is_cancelled, {cancel_false}) != {cancel_false}
-                            THEN 'cancelled'
-                            WHEN {ghost_expr} THEN 'ghost'
-                            ELSE {status_expr}
-                       END AS status
+                SELECT r.id, r.title, r.ended_at, r.finalize_date, r.created_at, r.is_cancelled
                 FROM rollcalls r
-                LEFT JOIN users u ON u.rollcall_id = r.id AND u.user_id = {ph}
-                {proxy_join}
-                WHERE r.chat_id = {ph} AND r.is_active = {active_false}
+                WHERE r.chat_id = {p} AND r.is_active = {false}
                 ORDER BY r.ended_at DESC, r.id DESC
-                LIMIT {ph}
-            """, params)
-            return [dict(row) for row in cursor.fetchall()]
+                LIMIT {p}
+            """, (chat_id, limit))
+            games = [dict(row) for row in cursor.fetchall()]
+            if not games:
+                return []
+            ids = [g['id'] for g in games]
+            marks = ','.join([p] * len(ids))
+            sql = (f"SELECT r.id, u.status, CASE WHEN {_user_played_sql('u', 'r')} THEN 1 ELSE 0 END "
+                   f"FROM users u JOIN rollcalls r ON r.id = u.rollcall_id "
+                   f"WHERE u.user_id = {p} AND r.id IN ({marks})")
+            params = [user_id, *ids]
+            if aliases:
+                sql += (f" UNION ALL SELECT r.id, pu.status, CASE WHEN {_proxy_played_sql('pu', 'r')} THEN 1 ELSE 0 END "
+                        f"FROM proxy_users pu JOIN rollcalls r ON r.id = pu.rollcall_id "
+                        f"WHERE LOWER(pu.name) IN ({','.join([f'LOWER({p})'] * len(aliases))}) AND r.id IN ({marks})")
+                params += [*aliases, *ids]
+            cursor.execute(sql, params)
+            answers: Dict = {}
+            for gid, status, played in (tuple(row) for row in cursor.fetchall()):
+                if status == 'in' and not played:
+                    status, rank = 'ghost', 4
+                else:
+                    rank = 5 if status == 'in' else _ANSWER_RANK.get(status, 0)
+                if rank > answers.get(gid, (None, 0))[1]:
+                    answers[gid] = (status, rank)
+        for g in games:
+            g['status'] = 'cancelled' if g.pop('is_cancelled') else answers.get(g['id'], ('miss',))[0]
+        return games
     except Exception as e:
         logging.exception("Error getting user session history: %s", e)
         return []
@@ -5896,32 +6003,18 @@ def log_admin_action(
     rollcall_id: int = None,
     details: str = None,
 ) -> None:
-    """Record an admin action in the audit log."""
-    conn = get_connection()
-    # Guard against UnboundLocalError when conn.cursor() raises — if cursor
-    # was never assigned, finally would otherwise leak the NameError out and
-    # surface as "Something went wrong" to callers like /buzz.
-    cursor = None
+    """Record an admin action in the audit log. Best effort: a failure here
+    is logged and never costs the action itself."""
     try:
-        cursor = conn.cursor()
-        ph = '%s' if db_type == 'postgresql' else '?'
-        cursor.execute(
-            f"INSERT INTO admin_actions (chat_id, admin_id, admin_name, action_type, target_name, rollcall_id, details) "
-            f"VALUES ({ph}, {ph}, {ph}, {ph}, {ph}, {ph}, {ph})",
-            (chat_id, admin_id, admin_name, action_type, target_name, rollcall_id, details),
-        )
-        conn.commit()
+        with _cursor(commit=True) as cursor:
+            ph = '%s' if db_type == 'postgresql' else '?'
+            cursor.execute(
+                f"INSERT INTO admin_actions (chat_id, admin_id, admin_name, action_type, target_name, rollcall_id, details) "
+                f"VALUES ({ph}, {ph}, {ph}, {ph}, {ph}, {ph}, {ph})",
+                (chat_id, admin_id, admin_name, action_type, target_name, rollcall_id, details),
+            )
     except Exception as e:
         logging.exception(f"Error logging admin action: {e}")
-        try:
-            conn.rollback()
-        except Exception:
-            pass
-    finally:
-        if cursor is not None:
-            cursor.close()
-        if db_type == 'postgresql':
-            release_connection(conn)
 
 
 def get_admin_audit_log(chat_id: int, limit: int = 15, offset: int = 0) -> List[Dict]:
@@ -5957,6 +6050,10 @@ def count_admin_audit_log(chat_id: int) -> int:
         return 0
 
 
+# How fresh chat_members.last_seen is kept for someone who keeps writing.
+_MEMBER_SEEN_EVERY = timedelta(minutes=10)
+
+
 def upsert_chat_member(chat_id: int, user_id: int, first_name: str, username: str = None) -> None:
     """Insert or update a chat member record.
 
@@ -5964,9 +6061,26 @@ def upsert_chat_member(chat_id: int, user_id: int, first_name: str, username: st
     fresh and the member is (re-)marked active.
     """
     try:
+        ph = '%s' if db_type == 'postgresql' else '?'
+        now = _utcnow_naive()
+        # Runs on every message and tap in every group: when nothing about
+        # them changed and they were seen minutes ago, reading is enough (a
+        # write is a disk flush, and it resets every group's cached state).
+        with _cursor() as cursor:
+            cursor.execute(
+                f"SELECT first_name, username, is_active, last_seen FROM chat_members "
+                f"WHERE chat_id = {ph} AND user_id = {ph}", (chat_id, user_id))
+            row = cursor.fetchone()
+        if row and bool(row[2]) and (row[0], row[1]) == (first_name, username):
+            seen = row[3]
+            if isinstance(seen, str):
+                try:
+                    seen = datetime.fromisoformat(seen)
+                except ValueError:
+                    seen = None
+            if seen is not None and timedelta(0) <= now - seen < _MEMBER_SEEN_EVERY:
+                return
         with _cursor(commit=True) as cursor:
-            ph = '%s' if db_type == 'postgresql' else '?'
-            now = _utcnow_naive()
             if db_type == 'postgresql':
                 cursor.execute(f"""
                     INSERT INTO chat_members (chat_id, user_id, first_name, username, is_active, last_seen)
@@ -7244,7 +7358,7 @@ def update_game_closure_collector(
                 params.append(collector_paid_ground)
             if collector_upi is not None:
                 sets.append(f"collector_upi = {ph}")
-                params.append(collector_upi)
+                params.append(collector_upi or None)      # "" clears it
             params.append(rollcall_id)
             cursor.execute(
                 f"UPDATE game_closures SET {', '.join(sets)} WHERE rollcall_id = {ph}",

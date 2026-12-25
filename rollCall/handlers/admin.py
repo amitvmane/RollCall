@@ -9,9 +9,9 @@ from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 from bot_state import (
     bot, _pending_deletes, _pending_overrides, _esc_md, _prune_pending, reply_error,
-    is_chat_admin, send_long,
+    guarded, is_chat_admin, send_long,
 )
-from db import generate_api_token, insert_api_token, _hash_token
+from db import generate_api_token, insert_api_token, revoke_api_token, _hash_token
 from exceptions import (
     rollCallNotStarted, insufficientPermissions, parameterMissing, incorrectParameter,
 )
@@ -51,17 +51,30 @@ def _ts() -> str:
     return datetime.now().strftime('%Y-%m-%d %H:%M:%S')
 
 
-def _fmt_audit_entry(r: dict) -> str:
-    ts = html.escape(str(r.get("created_at", ""))[:16].replace("T", " "))
-    admin = html.escape(r.get("admin_name") or "—")
-    label = html.escape(_AUDIT_LABELS.get(r.get("action_type", ""), r.get("action_type", "")))
-    target = html.escape(str(r["target_name"])) if r.get("target_name") else ""
-    details = html.escape(str(r["details"])) if r.get("details") else ""
-    suffix = (f"  {target}  ·  {details}" if target and details
-              else f"  {target}" if target
-              else f"  {details}" if details
-              else "")
-    return f"• <code>{ts}</code>  <b>{admin}</b>  {label}{suffix}"
+def _fmt_audit_entry(r: dict, max_len: int = 0) -> str:
+    """One line; with max_len, what was done to whom is cut to fit it."""
+    ts = str(r.get("created_at", ""))[:16].replace("T", " ")
+    admin = r.get("admin_name") or "—"
+    label = _AUDIT_LABELS.get(r.get("action_type", ""), r.get("action_type", ""))
+    suffix = "  ·  ".join(str(v) for v in (r.get("target_name"), r.get("details")) if v)
+    if max_len:
+        admin = admin if len(admin) <= 20 else admin[:19] + "…"
+        room = max(0, max_len - len(f"• {ts}  {admin}  {label}  "))
+        if len(suffix) > room:
+            suffix = suffix[:room - 1] + "…" if room > 1 else ""
+    return (f"• <code>{html.escape(ts)}</code>  <b>{html.escape(admin)}</b>  {html.escape(label)}"
+            + (f"  {html.escape(suffix)}" if suffix else ""))
+
+
+def _audit_lines(records: list) -> list:
+    """The page's entries, shortened only when they'd outgrow Telegram's
+    4096-character message (/audit_log 50 used to be refused outright)."""
+    from utils.text import TG_TEXT_LIMIT
+    lines = [_fmt_audit_entry(r) for r in records]
+    room = TG_TEXT_LIMIT - 200              # header, page numbers
+    if sum(len(ln) + 1 for ln in lines) > room:
+        lines = [_fmt_audit_entry(r, max_len=room // len(records) - 30) for r in records]  # 30: tags
+    return lines
 
 
 def _build_audit_keyboard(page: int, total_pages: int, per_page: int) -> InlineKeyboardMarkup:
@@ -91,7 +104,7 @@ async def _send_audit_page(cid: int, page: int, per_page: int, edit_msg_id: int 
     records = data["records"]
 
     lines = [f"<b>🔍 Audit Log — Page {page}/{total_pages}  ({total} total)</b>", ""]
-    lines += [_fmt_audit_entry(r) for r in records]
+    lines += _audit_lines(records)
     text = "\n".join(lines)
     markup = _build_audit_keyboard(page, total_pages, per_page) if total_pages > 1 else None
 
@@ -291,6 +304,7 @@ async def set_status_override(message):
 
 
 @bot.message_handler(commands=["gentoken"])
+@guarded
 async def gentoken_command(message):
     cid = message.chat.id
     uid = message.from_user.id
@@ -345,14 +359,20 @@ async def gentoken_command(message):
         f"When it expires, run /gentoken in the group again."
     )
 
+    delivered = False
     try:
         await bot.send_message(uid, dm_text, parse_mode="HTML")
+        delivered = True
         await bot.send_message(
             cid,
             f"✅ Token sent to you via DM, {requester_name}.\n"
             f"Expires: {expires_at.strftime('%d %b %Y')}.",
         )
     except Exception as e:
+        if delivered:
+            raise                   # only the group's "sent" note failed
+        # Nobody received it: don't leave a year-long key behind.
+        revoke_api_token(_hash_token(token))
         err = str(e).lower()
         if "forbidden" in err or "initiate conversation" in err or "bot was blocked" in err:
             try:
@@ -367,7 +387,7 @@ async def gentoken_command(message):
             )
         else:
             logging.exception("gentoken: failed to send DM")
-            await bot.send_message(cid, "⚠️ Token was generated but I couldn't send it via DM. Please try again.")
+            await bot.send_message(cid, "⚠️ I couldn't send the token via DM, so I cancelled it. Please try again.")
 
 
 @bot.callback_query_handler(func=lambda call: call.data and (

@@ -79,10 +79,10 @@ async def sync_chat(cid: int) -> None:
     rev = sync_svc.chat_rev(cid)
     if _last_rev.get(cid) == rev:
         return
-    first = cid not in _last_rev
+    # The first look compares too (each view knows what it last drew): a
+    # change made between posting a message and this pass was otherwise taken
+    # as the starting point and never drawn.
     _last_rev[cid] = rev
-    if first:
-        return                           # nothing to compare with yet
     for (c, rc_id) in [k for k in list(_live) if k[0] == cid]:
         await refresh_sheets(c, rc_id)
     await payment_panel.sync_panels(cid)

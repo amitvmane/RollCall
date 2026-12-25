@@ -100,8 +100,11 @@ async def list_templates(message):
         event_time = t.get("event_time")
         last_run = t.get("last_scheduled_date")
 
-        if sched_enabled and sched_day and sched_time:
-            sched_info = f"  🗓 Opens {sched_day.capitalize()} {sched_time}"
+        recurrence = t.get("recurrence_type") or "weekly"
+        if sched_enabled and sched_time and (sched_day or recurrence == "daily"):
+            opens = {"daily": "every day", "monthly": f"day {sched_day} of the month"}.get(
+                recurrence, (sched_day or "").capitalize())
+            sched_info = f"  🗓 Opens {opens} {sched_time}"
             if event_day and event_time:
                 sched_info += f" → closes {event_day.capitalize()} {event_time}"
             if last_run:
@@ -221,10 +224,14 @@ def _add_once_cancel_buttons(markup: InlineKeyboardMarkup, pending_once: list) -
     return markup
 
 
+def _scheduled_templates(cid: int) -> list:
+    """Templates with a schedule set, on or paused (a daily one has no day)."""
+    return [t for t in templates_svc.list_templates(cid)
+            if t.get("schedule_time") and (t.get("schedule_day") or t.get("recurrence_type") == "daily")]
+
+
 async def _send_schedules(cid: int, edit_msg_id: int = None):
-    templates = templates_svc.list_templates(cid)
-    scheduled = [t for t in templates
-                 if t.get("schedule_time") and (t.get("schedule_day") or t.get("recurrence_type") == "daily")]
+    scheduled = _scheduled_templates(cid)
     pending_once = templates_svc.list_pending_once(cid)
 
     if not scheduled and not pending_once:
@@ -428,7 +435,10 @@ async def schedule_template_cmd(message):
             try:
                 templates_svc.disable_schedule(cid, name, message.from_user.id, message.from_user.first_name)
                 await bot.send_message(cid, f"🔴 Schedule disabled for template '{name}'.")
+            except (incorrectParameter, parameterMissing):
+                raise                       # says what to change
             except Exception:
+                logging.exception("[schedule_template] disable failed (chat %s)", cid)
                 await bot.send_message(cid, f"Failed to update template '{name}'.")
             return
 
@@ -524,7 +534,10 @@ async def schedule_template_cmd(message):
                 f"Opens: {opens_str}{closes_str}{expires_str}",
                 parse_mode="Markdown"
             )
+        except (incorrectParameter, parameterMissing):
+            raise                           # says what to change
         except Exception:
+            logging.exception("[schedule_template] save failed (chat %s)", cid)
             await bot.send_message(cid, f"Failed to save schedule for '{name}'.")
 
     except Exception as e:
@@ -537,7 +550,7 @@ async def start_template(message):
     if not await admin_rights(message, manager):
         await bot.send_message(cid, "You don't have permission to use this command.")
         return
-    parts = message.text.split(" ", 2)
+    parts = message.text.split(None, 2)   # any spacing: a double space isn't a name
 
     if len(parts) < 2:
         await bot.send_message(
@@ -552,11 +565,12 @@ async def start_template(message):
     extra = parts[2].strip() if len(parts) > 2 else ""
 
     try:
-        result = await templates_svc.start_template(
-            cid, template_name,
-            message.from_user.id, message.from_user.first_name,
-            extra_title=extra or None,
-        )
+        async with manager.get_chat_write_lock(cid):
+            result = await templates_svc.start_template(
+                cid, template_name,
+                message.from_user.id, message.from_user.first_name,
+                extra_title=extra or None,
+            )
     except Exception as e:
         await reply_error(message, e)
         return
@@ -579,7 +593,7 @@ async def set_template(message):
         msg = message.text.strip()
         msg = msg.replace("“", '"').replace("”", '"').replace("‘", "'").replace("’", "'")
 
-        parts = msg.split(" ", 2)
+        parts = msg.split(None, 2)
         if len(parts) < 2:
             await bot.send_message(
                 cid,
@@ -695,7 +709,10 @@ async def set_template(message):
                     f"Offsets: days={offsetdays}, hours={offsethours}, minutes={offsetminutes}\n"
                     f"Event_Day={event_day}, Event_Time={event_time}"
                 )
+        except (incorrectParameter, parameterMissing):
+            raise                           # says what to change
         except Exception:
+            logging.exception("[set_template] save failed (chat %s)", cid)
             await bot.send_message(cid, "Failed to save template. Please try again.")
 
     except Exception as e:
@@ -732,7 +749,7 @@ async def schedule_once_command(message):
 
         msg = message.text.strip()
         msg = msg.replace("\u201c", '"').replace("\u201d", '"').replace("\u2018", "'").replace("\u2019", "'")
-        parts = msg.split(" ", 3)
+        parts = msg.split(None, 3)
 
         usage = (
             "Usage:\n"
@@ -898,9 +915,7 @@ async def schedules_toggle_callback(call):
             return
 
         if data == "sched_selall":
-            templates = templates_svc.list_templates(cid)
-            scheduled = [t for t in templates if t.get("schedule_day") and t.get("schedule_time")]
-            _sched_selection[cid] = {t.get("name", "") for t in scheduled}
+            _sched_selection[cid] = {t.get("name", "") for t in _scheduled_templates(cid)}
             await bot.answer_callback_query(call.id, "✅ All selected")
             await _send_schedules(cid, edit_msg_id=call.message.message_id)
             return
@@ -1155,6 +1170,6 @@ async def idle_start_callback(call):
     except Exception:
         logging.exception("idle_start_callback failed")
         try:
-            await bot.answer_callback_query(call.id, "Could not start — try /use_template in the group.", show_alert=True)
+            await bot.answer_callback_query(call.id, "Could not start — try /start_template in the group.", show_alert=True)
         except Exception:
             pass  # already logged above; nothing more useful to do if even the alert fails

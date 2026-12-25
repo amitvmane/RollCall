@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 
 import pytz
 
-from bot_state import bot, _esc_md
+from bot_state import bot, _esc_md, send_long
 from db import (
     get_all_scheduled_templates,
     update_template_last_scheduled_date, get_all_chat_ids,
@@ -33,7 +33,8 @@ async def _refresh_all_group_names():
     """Once-a-day sweep: fetch each chat's current Telegram title and persist it
     if it changed. Best-effort — a failure on one chat never aborts the sweep,
     and the whole thing is skipped silently if Telegram is unreachable."""
-    chat_ids = get_all_chat_ids()
+    from identity_space import is_local_chat
+    chat_ids = [c for c in get_all_chat_ids() if not is_local_chat(c)]   # web-only: no title to ask for
     updated = 0
     for chat_id in chat_ids:
         try:
@@ -192,6 +193,15 @@ async def _dm_non_responders(chat_id: int, rc_number: int, title: str, when_phra
     )
 
 
+def _number_now(chat_id: int, rollcall):
+    """This rollcall's display number right now, or None if it has closed."""
+    from rollcall_manager import manager
+    for i, rc in enumerate(manager.get_rollcalls(chat_id)):
+        if rc is rollcall:
+            return i + 1
+    return None
+
+
 async def check(rollcalls, timezone, chat_id):
     from rollcall_manager import manager
     while True:
@@ -200,13 +210,16 @@ async def check(rollcalls, timezone, chat_id):
         if len(rollcalls) == 0:
             break
 
-        # Snapshot the current list and build rc_id_map from it for this pass
-        current_rollcalls = list(rollcalls)
-        rc_id_map = {id(rc): i + 1 for i, rc in enumerate(current_rollcalls)}
+        # /timezone may have changed since the last pass.
+        timezone = manager.get_chat(chat_id).get("timezone") or timezone
 
-        for rollcall in current_rollcalls:
+        for rollcall in list(rollcalls):
             try:
-                rc_number = rc_id_map.get(id(rollcall))
+                # Looked up now, and again after anything awaited below: a
+                # rollcall closing meanwhile (this pass auto-closing an
+                # earlier one, or /erc) renumbers the rest — a number worked
+                # out at the start of the pass then named another rollcall.
+                rc_number = _number_now(chat_id, rollcall)
                 if rc_number is None:
                     continue
 
@@ -252,7 +265,8 @@ async def check(rollcalls, timezone, chat_id):
                 except Exception:
                     logging.exception("Error in after-open reminder DM")
 
-                if rollcall.finalizeDate is None:
+                rc_number = _number_now(chat_id, rollcall)
+                if rc_number is None or rollcall.finalizeDate is None:
                     continue
 
                 # BUG12: ensure finalizeDate is tz-aware before any comparison
@@ -304,6 +318,10 @@ async def check(rollcalls, timezone, chat_id):
                 except Exception:
                     logging.exception("Error in auto-buzz escalation")
 
+                rc_number = _number_now(chat_id, rollcall)
+                if rc_number is None:
+                    continue
+
                 # ── Before-close DM reminder ────────────────────────────────
                 # Same window/one-shot shape as auto-buzz above, but DMs each
                 # non-voter individually (admin opt-in via
@@ -331,6 +349,12 @@ async def check(rollcalls, timezone, chat_id):
                             )
                 except Exception:
                     logging.exception("Error in before-close reminder DM")
+
+                rc_number = _number_now(chat_id, rollcall)
+                if rc_number is None or rollcall.finalizeDate is None:
+                    continue
+                # A close time changed while the pings above were going out.
+                finalize_dt = _ensure_aware(rollcall.finalizeDate, tz)
 
                 if rollcall.reminder is not None:
                     reminder_time = finalize_dt - timedelta(hours=int(rollcall.reminder))
@@ -433,7 +457,7 @@ async def check(rollcalls, timezone, chat_id):
 
                         if finish_text:
                             try:
-                                await bot.send_message(chat_id, finish_text)
+                                await send_long(chat_id, finish_text)
                             except Exception:
                                 logging.exception(
                                     f"[auto-close] Failed to send close message for rollcall #{rc_number} "
@@ -709,13 +733,11 @@ async def _auto_start_from_template(chat_id: int, tmpl: dict, stamp_date: str = 
     # Both attempts are best-effort: a network outage must not prevent
     # last_scheduled_date from being stamped (which would cause duplicates).
     try:
-        from handlers.lifecycle import get_status_keyboard, _persist_panel_msg_id, _build_panel_text
-        from bot_state import _panel_msg_ids
+        from handlers.lifecycle import get_status_keyboard, record_panel, _build_panel_text
         markup = await get_status_keyboard(rc_number, chat_id)
         text = _build_panel_text(rc, rc_number)
         sent = await bot.send_message(chat_id, text, reply_markup=markup, parse_mode=None)
-        _panel_msg_ids[(chat_id, rc_number)] = sent.message_id
-        _persist_panel_msg_id(rc, sent.message_id)
+        record_panel(chat_id, rc_number, rc, sent.message_id, drawn=(text, markup))
     except Exception:
         # Fallback: plain text announcement if panel send fails.
         # Wrapped in its own try/except so a second network error doesn't
@@ -957,8 +979,7 @@ def stale_occurrence_date(now, schedule_time, schedule_day, recurrence_type):
 async def _fire_scheduled_rollcalls():
     """Fire any one-shot scheduled rollcalls whose scheduled_at time has passed."""
     from rollcall_manager import manager
-    from handlers.lifecycle import get_status_keyboard, _persist_panel_msg_id, _build_panel_text
-    from bot_state import _panel_msg_ids
+    from handlers.lifecycle import get_status_keyboard, record_panel, _build_panel_text
 
     pending = get_pending_scheduled_rollcalls()
     for row in pending:
@@ -972,6 +993,10 @@ async def _fire_scheduled_rollcalls():
                     "[scheduler] Cannot fire scheduled rollcall '%s' for chat %s: 3 active rollcalls",
                     title, chat_id,
                 )
+                # Read before the template goes: the row's own title is the
+                # template's NAME, internal for a one-off ("__once_…").
+                from db import get_template as _get_template
+                shown = (_get_template(chat_id, title) or {}).get("title") or title
                 # Mark as fired anyway so it doesn't loop forever — and drop
                 # the hidden __once_ template that existed only to carry this
                 # one firing's fields. It was only deleted on the success
@@ -991,7 +1016,7 @@ async def _fire_scheduled_rollcalls():
                 try:
                     await bot.send_message(
                         chat_id,
-                        f"⚠️ Could not auto-start '{title}': maximum 3 active rollcalls already open.",
+                        f"⚠️ Could not auto-start '{shown}': maximum 3 active rollcalls already open.",
                     )
                 except Exception:
                     pass
@@ -1055,8 +1080,7 @@ async def _fire_scheduled_rollcalls():
                 markup = await get_status_keyboard(rc_number, chat_id)
                 text = _build_panel_text(rc, rc_number)
                 sent = await bot.send_message(chat_id, text, reply_markup=markup)
-                _panel_msg_ids[(chat_id, rc_number)] = sent.message_id
-                _persist_panel_msg_id(rc, sent.message_id)
+                record_panel(chat_id, rc_number, rc, sent.message_id, drawn=(text, markup))
             except Exception:
                 logging.exception("[scheduler] Panel send failed for '%s' chat %s", title, chat_id)
                 try:
@@ -1128,7 +1152,9 @@ async def check_template_schedules():
             today_utc = datetime.utcnow().strftime("%Y-%m-%d")
             if _last_group_name_refresh != today_utc:
                 _last_group_name_refresh = today_utc
-                await _refresh_all_group_names()
+                # In the background: it paces itself (0.2 s a chat), and
+                # scheduled rollcalls in this same loop must not wait for it.
+                _spawn(_refresh_all_group_names())
         except Exception:
             logging.exception("Error in daily group-name refresh")
 

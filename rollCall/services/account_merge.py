@@ -15,10 +15,10 @@ both — keep the Telegram row):
   user_stats           counters summed into the Telegram row, best streak = max
   ghost_records        ghost counts summed
   ghost_events, late_drops, push_subscriptions, identity_links,
-  proxy_users, collector fields, scheduled_rollcalls      re-keyed
+  proxy_users, collector fields, scheduled_rollcalls, api_tokens (issuer)      re-keyed
   rollcall_teams       re-keyed (who_key u<id>), and inside saved team versions' sheets
   late_arrivals        re-keyed (who_key u<id>, user_id); the Telegram mark wins
-  chat_members         re-keyed; the Telegram row wins where both exist
+  chat_members         re-keyed; the Telegram row wins where both exist, active if either was
   web_admins           re-keyed; the higher role wins, so no group loses an owner
   dues_entries         NEVER updated (append-only ledger): each group's balance
                        moves by a pair of compensating 'adjustment' entries
@@ -110,6 +110,13 @@ def _merge_rows(cursor, L: int, T: int) -> None:
         else:
             ex(f"UPDATE ghost_records SET user_id = {ph} WHERE chat_id = {ph} AND user_id = {ph}", (T, cid, L))
 
+    # Still a member if either account is: the Telegram row that is kept may
+    # be one that left the group.
+    t = "TRUE" if db.db_type == "postgresql" else "1"
+    ex(f"UPDATE chat_members SET is_active = {t} WHERE user_id = {ph} AND chat_id IN "
+       f"(SELECT chat_id FROM (SELECT chat_id FROM chat_members WHERE user_id = {ph} AND is_active = {t}) t)",
+       (T, L))
+
     # One row per (rollcall, person) / (chat, person): the Telegram row wins.
     for table, scope in (("late_drops", "rollcall_id"), ("chat_members", "chat_id")):
         ex(f"DELETE FROM {table} WHERE user_id = {ph} AND {scope} IN "
@@ -146,7 +153,10 @@ def _merge_rows(cursor, L: int, T: int) -> None:
     for table, col in (("ghost_events", "user_id"), ("push_subscriptions", "tg_user_id"),
                        ("identity_links", "canonical_user_id"), ("proxy_users", "proxy_owner_id"),
                        ("rollcalls", "collector_uid"), ("game_closures", "collector_uid"),
-                       ("chats", "last_collector_uid"), ("scheduled_rollcalls", "created_by_uid")):
+                       ("chats", "last_collector_uid"), ("scheduled_rollcalls", "created_by_uid"),
+                       # App keys answer to their issuer's admin standing,
+                       # which has just moved to the Telegram id.
+                       ("api_tokens", "issued_by_user_id")):
         ex(f"UPDATE {table} SET {col} = {ph} WHERE {col} = {ph}", (T, L))
     ex(f"DELETE FROM member_login_tokens WHERE user_id = {ph}", (L,))
     ex(f"DELETE FROM web_direct_login_tokens WHERE tg_user_id = {ph}", (L,))
@@ -232,11 +242,14 @@ async def merge(local_uid: int, tg_uid: int, actor_name: str) -> dict:
             if set(again) <= locked:
                 break
             chats = sorted(set(chats) | set(again))
-        with db._cursor(commit=True) as cursor:
-            _merge_rows(cursor, local_uid, tg_uid)
-            cursor.execute(f"UPDATE principals SET merged_into_user_id = {_ph()} WHERE id = {_ph()}",
-                           (tg_uid, principal_of_local_user(local_uid)))
-        dues_groups = _move_dues(local_uid, tg_uid, actor_name)
+        # All or nothing: once merged_into is set a merge can't be run again,
+        # so dues left behind by a failure here would be stuck for good.
+        with db.transaction():
+            with db._cursor(commit=True) as cursor:
+                _merge_rows(cursor, local_uid, tg_uid)
+                cursor.execute(f"UPDATE principals SET merged_into_user_id = {_ph()} WHERE id = {_ph()}",
+                               (tg_uid, principal_of_local_user(local_uid)))
+            dues_groups = _move_dues(local_uid, tg_uid, actor_name)
         # Open rollcalls hold their voters in memory: reload from the rows
         # just re-keyed, inside the same locks.
         for cid in chats:

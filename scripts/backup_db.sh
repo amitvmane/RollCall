@@ -31,7 +31,9 @@ ts="$(date -u +%Y%m%d-%H%M%S)"
 out="$BACKUP_DIR/rollcall-$ts.db"
 
 # Online backup → consistent snapshot even while the bot holds the DB open.
-sqlite3 "$DB_PATH" ".backup '$out'"
+# A failed one is removed: rotation only looks at finished .gz files, so
+# half-written snapshots would pile up for good.
+sqlite3 -cmd ".timeout 30000" "$DB_PATH" ".backup '$out'" || { rm -f "$out"; exit 1; }
 gzip -f "$out"
 echo "[backup] wrote ${out}.gz"
 

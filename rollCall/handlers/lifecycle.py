@@ -19,7 +19,7 @@ from bot_state import (
     _is_rate_limited, _get_display_name, format_mention_with_name,
     format_mention_with_name_md, voter_name_md, _esc_md,
     warn_no_username, _dm_promoted_real_user, get_rc_db_id, reply_error,
-    safe_edit_text, safe_edit_markup, is_chat_admin,
+    safe_edit_text, safe_edit_markup, is_chat_admin, send_long,
 )
 from config import ADMINS
 from exceptions import (
@@ -45,7 +45,39 @@ def _ts() -> str:
 def _build_panel_text(rc, rc_number: int) -> str:
     """Build the panel text. The web link is exposed via the inline keyboard
     button (_group_web_url), so we don't duplicate it in the message body."""
-    return rc.allList().replace("__RCID__", str(rc_number))
+    from utils.text import TG_TEXT_LIMIT, _u16
+    text = ""
+    # One message, always: past Telegram's limit it refuses the post AND
+    # every later edit, so the group's panel would just stop. Long notes give
+    # way first; names only if hundreds of them don't fit on their own.
+    for notes in (None, 20, 0):
+        text = (rc.allList(notes) if notes is not None else rc.allList()).replace("__RCID__", str(rc_number))
+        if _u16(text) <= TG_TEXT_LIMIT:
+            return text
+    tail = "\n… more on the web page and /lists"
+    lines = text.split("\n")
+    while lines and _u16("\n".join(lines) + tail) > TG_TEXT_LIMIT:
+        lines.pop()
+    return "\n".join(lines) + tail
+
+
+def record_panel(cid: int, rc_number: int, rc, msg_id: int, persist: bool = True, drawn=None) -> None:
+    """Message `msg_id` is this rollcall's panel now. Filed under the number
+    the rollcall has NOW: posting can wait out a rate limit, and if another
+    one closed meanwhile `rc_number` names a different rollcall — its next
+    vote then redrew the wrong message. drawn: the (text, markup) it shows,
+    so live_sync redraws it if something changed while it was going out."""
+    rc_id = _rc_db_id(rc)
+    if rc_id:
+        idx = find_rollcall_index(cid, rc_id, manager)
+        if idx is None:
+            return   # closed while the panel was going out
+        rc_number = idx + 1
+        if drawn:
+            _panel_drawn[(cid, rc_id)] = (drawn[0], markup_sig(drawn[1]))
+    _panel_msg_ids[(cid, rc_number)] = msg_id
+    if persist:
+        _persist_panel_msg_id(rc, msg_id)
 
 
 def setup_note_text(rc, rc_number: int, dues_enabled: bool = False):
@@ -507,8 +539,7 @@ async def _render_panel(cid: int, rc_number: int, rc, force_new: bool = False) -
                 logging.debug(f"Panel edit failed for ({cid}, {rc_number}): {e}")
 
     sent = await bot.send_message(cid, text, reply_markup=markup)
-    _panel_msg_ids[key] = sent.message_id
-    _persist_panel_msg_id(rc, sent.message_id)
+    record_panel(cid, rc_number, rc, sent.message_id)
     _panel_drawn[drawn_key] = (text, markup_sig(markup))
 
 
@@ -678,8 +709,7 @@ async def start_roll_call(message):
         markup = await get_status_keyboard(rc_number_1based, cid)
         text = _build_panel_text(rc, rc_number_1based)
         sent = await bot.send_message(message.chat.id, text, reply_markup=markup)
-        _panel_msg_ids[(cid, rc_number_1based)] = sent.message_id
-        _persist_panel_msg_id(rc, sent.message_id)
+        record_panel(cid, rc_number_1based, rc, sent.message_id, drawn=(text, markup))
 
         if repeat_type:
             repeat_msg = await _apply_repeat_flag(
@@ -717,7 +747,7 @@ async def repeat_roll_call(message):
         last = db.get_latest_ended_rollcall(cid)
         if not last:
             raise incorrectParameter(
-                "No previous rollcall found to repeat. Start one with /rc <title>."
+                "No previous rollcall found to repeat. Start one with /src <title>."
             )
 
         # Creating a rollcall shifts the numbering every other command
@@ -748,8 +778,7 @@ async def repeat_roll_call(message):
         markup = await get_status_keyboard(rc_number_1based, cid)
         text = _build_panel_text(rc, rc_number_1based)
         sent = await bot.send_message(cid, text, reply_markup=markup)
-        _panel_msg_ids[(cid, rc_number_1based)] = sent.message_id
-        _persist_panel_msg_id(rc, sent.message_id)
+        record_panel(cid, rc_number_1based, rc, sent.message_id, drawn=(text, markup))
 
         if cloned and not manager.get_shh_mode(cid):
             await bot.send_message(
@@ -841,7 +870,7 @@ async def end_roll_call(message):
         # Announce after releasing the lock — see _close_panel_bookkeeping.
         # Best-effort: the rollcall is closed; a summary Telegram won't take
         # must not also cost the ghost prompt and button removal below.
-        await best_effort(bot.send_message(cid, finish_text), "end summary", cid)
+        await best_effort(send_long(cid, finish_text), "end summary", cid)
         await _post_end_cleanup(cid, ended_number, result, rc_title=rc.title, retired=retired)
     except Exception as e:
         await reply_error(message, e)
@@ -974,8 +1003,7 @@ async def show_panel(message):
         markup = await get_status_keyboard(rc_number + 1, cid)
 
         sent = await bot.send_message(cid, text, reply_markup=markup)
-        _panel_msg_ids[(cid, rc_number + 1)] = sent.message_id
-        _persist_panel_msg_id(rc, sent.message_id)
+        record_panel(cid, rc_number + 1, rc, sent.message_id, drawn=(text, markup))
 
     except Exception as e:
         await reply_error(message, e)
@@ -1058,10 +1086,11 @@ async def _cb_vote(call, cid: int, rc_number: int, rc, action: str) -> None:
             reconf = voting_svc.check_ghost_reconfirmation_needed(
                 cid, call.from_user.id, rc_number - 1, rollcall_id=rc_id)
             if reconf["needed"]:
-                if (cid, call.from_user.id) in _pending_reconf:
+                key = (cid, call.from_user.id, rc_id)
+                if _pending_live(_pending_reconf, key):
                     await bot.answer_callback_query(call.id, "You already have a pending confirmation — please use the earlier buttons.")
                     return
-                _pending_reconf[(cid, call.from_user.id)] = {
+                _pending_reconf[key] = {
                     'rc_number': rc_number - 1,
                     'rc_db_id': rc_id,
                     'comment': '',
@@ -1073,14 +1102,18 @@ async def _cb_vote(call, cid: int, rc_number: int, rc, action: str) -> None:
                     InlineKeyboardButton("❌ I'm out", callback_data=reconf_callback("out", rc_number - 1, call.from_user.id, rc_id)),
                 )
                 _user_obj = User(_first_name, _username, call.from_user.id, [])
-                await bot.send_message(
+                await best_effort(bot.answer_callback_query(call.id, "Please confirm below"), "tap answer", cid)
+                sent = await best_effort(bot.send_message(
                     cid,
                     f"👻 *Warning:* {format_mention_with_name_md(_user_obj)}, you've ghosted *{reconf['ghost_count']}* session(s) before.\n"
                     f"⚠️ Absent Limit: *{reconf['absent_limit']}*\n\n"
                     f"Are you committing to be at *{_esc_md(reconf['rollcall_title'])}*?",
                     parse_mode="Markdown",
                     reply_markup=ghost_markup
-                )
+                ), "ghost confirmation", cid)
+                if not sent:
+                    # No question on screen: let the next tap ask again.
+                    _pending_reconf.pop(key, None)
                 return
 
         if action == "in":
@@ -1214,7 +1247,7 @@ async def _cb_refresh(call, cid: int, rc_number: int, rc) -> None:
     markup = await get_status_keyboard(rc_number, cid)
     try:
         await bot.edit_message_text(text, cid, call.message.message_id, reply_markup=markup)
-        _panel_msg_ids[(cid, rc_number)] = call.message.message_id
+        record_panel(cid, rc_number, rc, call.message.message_id, persist=False, drawn=(text, markup))
     except Exception as e:
         if "message is not modified" not in str(e).lower():
             logging.warning("Refresh edit failed (chat=%s msg=%s): %s", cid, call.message.message_id, e)
@@ -1222,9 +1255,7 @@ async def _cb_refresh(call, cid: int, rc_number: int, rc) -> None:
 
 async def _cb_end_prompt(call, cid: int, rc_number: int, rc) -> None:
     """btn_end_{rc_number} — show the "are you sure?" end-rollcall confirmation."""
-    member = await bot.get_chat_member(cid, call.from_user.id)
-    admin_mode = manager.get_admin_rights(cid)
-    if admin_mode and member.status not in ["administrator", "creator"]:
+    if not await is_chat_admin(cid, call.from_user.id):
         await bot.answer_callback_query(call.id, "⛔ Only admins can end rollcalls", show_alert=True)
         return
     await bot.answer_callback_query(call.id)
@@ -1259,12 +1290,9 @@ async def _cb_end_prompt(call, cid: int, rc_number: int, rc) -> None:
 async def _cb_end_confirm(call, cid: int, rc_number: int, rc) -> None:
     """btn_endconfirm_{rc_number} — actually end the rollcall: finish list,
     stats/renumbering, ghost-check prompt, panel re-posting."""
-    admin_mode = manager.get_admin_rights(cid)
-    if admin_mode:
-        member = await bot.get_chat_member(cid, call.from_user.id)
-        if member.status not in ["administrator", "creator"]:
-            await bot.answer_callback_query(call.id, "⛔ Only admins can end rollcalls", show_alert=True)
-            return
+    if not await is_chat_admin(cid, call.from_user.id):
+        await bot.answer_callback_query(call.id, "⛔ Only admins can end rollcalls", show_alert=True)
+        return
 
     # Re-find THIS rollcall by db id inside the lock. Re-fetching by
     # position instead (as this did) ended whichever rollcall had slid into
@@ -1306,10 +1334,14 @@ async def _cb_end_confirm(call, cid: int, rc_number: int, rc) -> None:
     await best_effort(bot.answer_callback_query(call.id, "Rollcall ended"), "tap answer", cid)
 
     # Replace the "Are you sure?" prompt in-place with the finish list.
+    from utils.text import split_for_telegram
+    first, *more = split_for_telegram(final_text)
     try:
         await bot.edit_message_text(
-            final_text, cid, call.message.message_id, reply_markup=None,
+            first, cid, call.message.message_id, reply_markup=None,
         )
+        for piece in more:
+            await best_effort(bot.send_message(cid, piece), "end summary", cid)
     except Exception:
         logging.exception(f"Failed to edit end-confirm message for chat {cid}")
         try:
@@ -1317,7 +1349,7 @@ async def _cb_end_confirm(call, cid: int, rc_number: int, rc) -> None:
         except Exception:
             pass  # cosmetic (clear stale buttons); already logged above, and the real finish-list content is sent unconditionally next
         try:
-            await bot.send_message(cid, final_text)
+            await send_long(cid, final_text)
         except Exception:
             logging.exception(f"Failed to send finish list for chat {cid}")
 
@@ -1363,9 +1395,7 @@ async def _cb_cancelrc_prompt(call, cid: int, rc_number: int, rc) -> None:
     stats at all — it's for a session that didn't happen, not one ending
     normally.
     """
-    member = await bot.get_chat_member(cid, call.from_user.id)
-    admin_mode = manager.get_admin_rights(cid)
-    if admin_mode and member.status not in ["administrator", "creator"]:
+    if not await is_chat_admin(cid, call.from_user.id):
         await bot.answer_callback_query(call.id, "⛔ Only admins can cancel rollcalls", show_alert=True)
         return
     await bot.answer_callback_query(call.id)
@@ -1398,12 +1428,9 @@ async def _cb_cancelrc_yes(call, cid: int, rc_number: int, rc) -> None:
     """btn_cancelyes_{rc_number} — confirmed; ask for an optional reason
     before actually cancelling. The next free-text reply from this admin, or
     the Skip button, finishes the job via _execute_cancel."""
-    admin_mode = manager.get_admin_rights(cid)
-    if admin_mode:
-        member = await bot.get_chat_member(cid, call.from_user.id)
-        if member.status not in ["administrator", "creator"]:
-            await bot.answer_callback_query(call.id, "⛔ Only admins can cancel rollcalls", show_alert=True)
-            return
+    if not await is_chat_admin(cid, call.from_user.id):
+        await bot.answer_callback_query(call.id, "⛔ Only admins can cancel rollcalls", show_alert=True)
+        return
     rc_db_id = getattr(rc, "db_id", None) or getattr(rc, "id", None)
     _prune_pending(_pending_cancel_reason)
     _pending_cancel_reason[(cid, call.from_user.id)] = {

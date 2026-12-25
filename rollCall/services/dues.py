@@ -677,14 +677,14 @@ async def close_game(
         upi_line += f"\n🏦 Penalties/fund → `{treasury_upi}`"
     subsidy_line = f"\n💰 Fund subsidy: {_money.fmt(chat_id, subsidy)}" if subsidy > 0 else ""
     remainder_line = f"\n🏦 Rounding → fund: +{_money.fmt(chat_id, remainder)}" if remainder > 0 else ""
-    collector_line = f"\n📦 Collector: {collector_name}{rotation_note}" if collector_name else ""
+    collector_line = f"\n📦 Collector: {_esc_md(collector_name)}{rotation_note}" if collector_name else ""
 
     announcement = (
-        f"📊 Game closed: *{title}*\n"
+        f"📊 Game closed: *{_esc_md(title)}*\n"
         f"🏟 Ground: {_money.fmt(chat_id, ground_cost)}{subsidy_line}\n"
         f"👥 Players: {in_count}  |  Per head: {_money.fmt(chat_id, per_head)}"
         f"{remainder_line}{collector_line}{upi_line}\n"
-        f"👤 Closed by {admin_name}"
+        f"👤 Closed by {_esc_md(admin_name)}"
     )
 
     fund_balance_after = db.get_fund_balance(chat_id)
@@ -926,6 +926,14 @@ def add_penalty_tier(
         raise incorrectParameter("Penalty amount must be more than zero.")
     if late_minutes_threshold is not None and late_minutes_threshold < 1:
         raise incorrectParameter("mins threshold must be at least 1.")
+    # Changing the amount keeps what isn't mentioned: the no-show tier stays
+    # the no-show tier (the web sends only amount and description).
+    existing = db.get_penalty_tier(chat_id, name)
+    if existing:
+        description = description or existing.get("description") or ""
+        if late_minutes_threshold is None:
+            late_minutes_threshold = existing.get("late_minutes_threshold")
+        is_ditch = is_ditch or bool(existing.get("is_ditch"))
     db.upsert_penalty_tier(chat_id, name, amount, description or None,
                            late_minutes_threshold, is_ditch)
     db.log_admin_action(chat_id, admin_uid, admin_name, "add_penalty_tier",
@@ -993,6 +1001,21 @@ def stamp_dues_epoch(chat_id: int) -> str:
     return epoch
 
 
+def enable(chat_id: int) -> bool:
+    """Turn dues on — /enable_dues and the web switch. Off → on starts dues
+    history NOW: games that ended before (never tracked, or played while dues
+    was off) must not surface as "unsettled", or settling one would charge
+    people for a game the group handled outside the system. Turning on what is
+    already on doesn't restamp. Returns whether it was off."""
+    was_off = not db.get_or_create_chat(chat_id).get("dues_enabled")
+    with db.transaction():
+        db.update_chat_settings(chat_id, dues_enabled=1)
+        if was_off:
+            stamp_dues_epoch(chat_id)
+    seed_default_penalty_tiers(chat_id)
+    return was_off
+
+
 def new_season_preview(chat_id: int) -> dict:
     """What /new_season would do, without writing anything — feeds the
     confirm card. Raises if unsettled games block the reset."""
@@ -1015,6 +1038,7 @@ def new_season_preview(chat_id: int) -> dict:
     }
 
 
+@db.atomic
 def new_season(chat_id: int, zero_fund: bool, admin_uid: int, admin_name: str) -> dict:
     """Close the season: zero every member balance with compensating
     'adjustment' entries and optionally zero the fund. NEVER deletes — the
@@ -1066,6 +1090,7 @@ def new_season(chat_id: int, zero_fund: bool, admin_uid: int, admin_name: str) -
     }
 
 
+@db.atomic
 def mark_penalty(
     chat_id: int,
     tier_name: str,
@@ -1197,6 +1222,7 @@ def mark_ditch(
     return mark_penalty(chat_id, tier["name"], token, admin_uid, admin_name, rollcall_id)
 
 
+@db.atomic
 def waive(
     chat_id: int,
     token: str,
@@ -1284,6 +1310,9 @@ def set_collector(
     close announcement so game fees are routed to this collector directly.
     paid_ground=None keeps the current paid flag when re-setting the same
     collector (e.g. only attaching a UPI), and means "not paid" for a new one.
+    collector_upi=None likewise keeps the same collector's address and drops
+    it for a new one — the game's fees must never go to the previous
+    collector's UPI. "" removes it (pay the group's address).
     """
     member = _member_for(chat_id, token, int(known_identity) if known_identity is not None else None)
     uid = member["user_id"]
@@ -1295,6 +1324,11 @@ def set_collector(
         if paid_ground is None:
             return 1 if (current_uid == uid and current_flag) else 0
         return 1 if paid_ground else 0
+
+    def _upi_after(current_uid, current_upi):
+        if collector_upi is not None:
+            return collector_upi or None
+        return current_upi if current_uid == uid else None
 
     credit_note = ""
     target_row = None
@@ -1310,37 +1344,37 @@ def set_collector(
         # reads it from there (and from memory for an open one).
         paid_flag = _paid_flag(target_row.get("collector_uid"),
                                target_row.get("collector_paid_ground"))
+        upi = _upi_after(target_row.get("collector_uid"), target_row.get("collector_upi"))
         db.update_rollcall(rollcall_id,
                            collector_uid=uid, collector_name=name,
-                           collector_paid_ground=paid_flag,
-                           **({'collector_upi': collector_upi} if collector_upi else {}))
+                           collector_paid_ground=paid_flag, collector_upi=upi)
         for rc in manager.get_rollcalls(chat_id) or []:
             if (getattr(rc, "id", None) or getattr(rc, "db_id", None)) == rollcall_id:
                 try:
                     rc.collector_uid, rc.collector_name = uid, name
                     rc.collector_paid_ground = paid_flag
-                    if collector_upi:
-                        rc.collector_upi = collector_upi
+                    rc.collector_upi = upi
                 except Exception:
                     pass
         source = "game"
     elif active:
-        idx = rc_number if rc_number < len(active) else 0
-        rc = manager.get_rollcalls(chat_id)[idx]
+        if rc_number >= len(active):
+            raise incorrectParameter(f"Rollcall ::{rc_number + 1} does not exist.")
+        rc = active[rc_number]
         paid_flag = _paid_flag(getattr(rc, "collector_uid", None),
                                getattr(rc, "collector_paid_ground", 0))
+        upi = _upi_after(getattr(rc, "collector_uid", None), getattr(rc, "collector_upi", None))
         rc_db_id = getattr(rc, "id", None) or getattr(rc, "db_id", None)
         if rc_db_id:
             db.update_rollcall(rc_db_id,
                                collector_uid=uid, collector_name=name,
-                               collector_paid_ground=paid_flag,
-                               **({'collector_upi': collector_upi} if collector_upi else {}))
+                               collector_paid_ground=paid_flag, collector_upi=upi)
         # Update in-memory object too so close_game picks it up without DB re-fetch
         try:
             rc.collector_uid = uid
             rc.collector_name = name
             rc.collector_paid_ground = paid_flag
-            rc.collector_upi = collector_upi
+            rc.collector_upi = upi
         except Exception:
             pass
         source = "active rollcall"
@@ -1356,16 +1390,17 @@ def set_collector(
             f"collector changed — ground-cost credit withdrawn ({closure.get('title') or 'last game'})",
             admin_uid, admin_name,
         )
-        _write_entries(deltas)
-        db.update_game_closure_collector(
-            rc_id, uid, name,
-            collector_paid_ground=paid_flag,
-            collector_upi=collector_upi,
-        )
-        db.update_rollcall(rc_id,
-                           collector_uid=uid, collector_name=name,
-                           collector_paid_ground=paid_flag,
-                           **({'collector_upi': collector_upi} if collector_upi else {}))
+        upi = _upi_after(closure.get("collector_uid"), closure.get("collector_upi"))
+        with db.transaction():
+            _write_entries(deltas)
+            db.update_game_closure_collector(
+                rc_id, uid, name,
+                collector_paid_ground=paid_flag,
+                collector_upi=upi or "",
+            )
+            db.update_rollcall(rc_id,
+                               collector_uid=uid, collector_name=name,
+                               collector_paid_ground=paid_flag, collector_upi=upi)
         source = "last game closure"
         for d in deltas:
             if d["amount"] < 0:
@@ -1375,14 +1410,14 @@ def set_collector(
                                 "ground-cost credit withdrawn")
 
     paid_note = " (fronted ground cost)" if paid_flag else ""
-    upi_note = f" · `{collector_upi}`" if collector_upi else ""
+    upi_note = f" · `{upi}`" if upi else ""
     db.log_admin_action(chat_id, admin_uid, admin_name, "set_collector", target_name=name)
 
     return {
         "collector_uid": uid,
         "collector_name": name,
         "collector_paid_ground": paid_flag,
-        "collector_upi": collector_upi,
+        "collector_upi": upi,
         "source": source,
         "announcement": f"📦 Collector: {_esc_md(name)}{paid_note}{upi_note}{credit_note}",
     }
@@ -1540,6 +1575,7 @@ def reimburse(
 
 # ── Ad-hoc joiner ─────────────────────────────────────────────────────────────
 
+@db.atomic
 def add_adhoc(
     chat_id: int,
     token: str,
@@ -1686,6 +1722,7 @@ def require_cancellable(chat_id: int, rollcall_id: int) -> dict:
     return closure
 
 
+@db.atomic
 def cancel_game_credit(
     chat_id: int,
     rollcall_id: int,
@@ -1868,9 +1905,9 @@ def remind_dues(chat_id: int) -> dict:
     lines = []
     for b in owed:
         upi_line = f"  💳 Pay {_money.fmt(chat_id, b['balance'])} to: `{upi}`" if upi else ""
-        lines.append(f"• {b['member_name']}: {_money.fmt(chat_id, b['balance'])}{upi_line}")
+        lines.append(f"• {_esc_md(b.get('label') or b['member_name'])}: {_money.fmt(chat_id, b['balance'])}{upi_line}")
     if no_dm:
-        lines.append(f"\n_Cannot DM (no linked Telegram account): {', '.join(no_dm)}_")
+        lines.append("\nCannot DM (no linked Telegram account): " + ", ".join(_esc_md(n) for n in no_dm))
 
     announcement = (
         "📢 Outstanding dues:\n" + "\n".join(lines)
@@ -1960,7 +1997,7 @@ def adjust_dues(
     )
     db.log_admin_action(chat_id, admin_uid, admin_name, "adjust_dues",
                         target_name=member["member_name"],
-                        details=f"{'+' if amount > 0 else ''}{amount} — {memo}")
+                        details=f"{'+' if amount > 0 else ''}{_money.fmt(chat_id, amount)} — {memo}")
 
     balance = db.get_dues_balance(chat_id, user_id=member["user_id"],
                                   member_name=member["member_name"])
@@ -2015,6 +2052,7 @@ def parse_import_lines(raw: str, chat_id=None) -> list[dict]:
     return entries
 
 
+@db.atomic
 def import_dues(
     chat_id: int,
     raw: str,
@@ -2025,8 +2063,10 @@ def import_dues(
     """Bulk backfill: one '<name> <amount> [reason]' per line.
 
     All-or-nothing on PARSING (a malformed line aborts before anything is
-    written, so a typo halfway down can't leave a half-applied import), but
-    each valid line is then its own append-only entry via adjust_dues.
+    written, so a typo halfway down can't leave a half-applied import) and
+    on writing: each line is its own append-only entry via adjust_dues, in
+    one transaction — a name two members share, on line 5, leaves lines 1-4
+    unwritten too, so fixing it and sending the list again charges nobody twice.
 
     preview=True parses and reports without writing.
     """

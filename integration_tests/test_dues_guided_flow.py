@@ -59,6 +59,7 @@ class GuidedFlowBase(IntegrationBase):
     async def _play_game(self, title="Sunday Game", fee="300", n_in=3):
         rc = await self.start_rc(title)
         rc.event_fee = fee
+        rc.save()
         for u in USERS[:n_in]:
             await self.vote_in(u)
         return rc

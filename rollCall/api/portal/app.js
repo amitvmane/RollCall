@@ -48,6 +48,7 @@ function _confirmAction(msg){
 }
 
 
+window.toast=toast;            // shared/actions.js copyText() says "copied" with it
 function toast(msg,dur=2800){
   const el=$id("toast");el.textContent=msg;el.classList.add("show");
   setTimeout(()=>el.classList.remove("show"),dur);
@@ -57,7 +58,9 @@ async function apiFetch(path,opts={}){
   const res=await fetch(API+path,{...opts,headers:{"Content-Type":"application/json",...(opts.headers||{})}});
   if(!res.ok){
     const err=await res.json().catch(()=>({}));
-    throw new Error(err.detail||res.statusText);
+    const e=new Error(err.detail||res.statusText);
+    e.status=res.status;
+    throw e;
   }
   return res.json();
 }
@@ -72,15 +75,23 @@ async function startVerify(){
   const statusEl=$id("verify-status");
   btn.disabled=true;btn.textContent="Starting…";
   statusEl.style.display="block";statusEl.textContent="";
+  // Claim the tab while the tap still counts: after the await browsers block
+  // window.open without a word (same as the group page).
+  let win=null;
+  try{win=window.open("","_blank");}catch(_){}
   try{
     const res=await apiFetch("/auth/tg-verify/start",{method:"POST",body:"{}"});
     const code=res.code;
     localStorage.setItem(LS_VERIFY_CODE,code);
-    window.open(res.deep_link,"_blank");
-    statusEl.textContent="Telegram opened — tap Start, then “Yes, sign me in”, and return here.";
+    if(win){try{win.location.href=res.deep_link;}catch(_){win=null;}}
+    // The link stays on screen either way — the tab can open behind.
+    statusEl.innerHTML=(win?"Telegram opened — tap Start, then “Yes, sign me in”, and return here. ":"")
+      +`<a href="${esc(res.deep_link)}" target="_blank" rel="noopener">Open Telegram →</a>`;
     btn.textContent="Waiting for verification…";
+    if(_pollTimer)clearInterval(_pollTimer);
     _pollTimer=setInterval(()=>_checkVerify(code),2000);
   }catch(e){
+    if(win){try{win.close();}catch(_){}}
     btn.disabled=false;btn.textContent="Verify with Telegram →";
     statusEl.textContent="Error: "+e.message;
   }
@@ -99,7 +110,16 @@ async function _checkVerify(code){
       showApp();
     }
   }catch(e){
-    // 404 = not yet verified, keep polling
+    // 404/410: the code expired or was used — stop, or the page would ask
+    // every 2 seconds for ever. Anything else is a hiccup: keep polling.
+    if(e.status!==404&&e.status!==410)return;
+    if(_pollTimer){clearInterval(_pollTimer);_pollTimer=null;}
+    localStorage.removeItem(LS_VERIFY_CODE);
+    const btn=$id("verify-btn"),st=$id("verify-status");
+    if(btn&&btn.disabled){
+      btn.disabled=false;btn.textContent="Verify with Telegram →";
+      if(st)st.textContent="That link expired — tap to try again.";
+    }
   }
 }
 
@@ -116,7 +136,9 @@ function showVerifyScreen(){
   renderAcctControl();
   $id("verify-screen").style.display="";
   $id("app").style.display="none";
-  $id("verify-btn").addEventListener("click",startVerify,{once:true});
+  // Not {once}: after a failed start the button has to work again. (The same
+  // function added twice is still one listener.)
+  $id("verify-btn").addEventListener("click",startVerify);
   _loadLoginWidget();
 }
 
@@ -255,7 +277,7 @@ function renderAcctMenu(){
   menu.innerHTML=
     (_userName?`<div class="acct-menu-hdr">
        <div class="acct-menu-name">${esc(_userName)}</div>
-       <div class="acct-menu-sub">✅ Telegram verified</div>
+       <div class="acct-menu-sub">✅ ${_userId>=2**52?"Signed in by email":"Telegram verified"}</div>
      </div>`:"")+
     `<button class="acct-menu-item" role="menuitem" id="acct-groups-item">🗓 My groups</button>`+
     `<button class="acct-menu-item danger" role="menuitem" id="acct-signout-item">⏻ Sign out</button>`+

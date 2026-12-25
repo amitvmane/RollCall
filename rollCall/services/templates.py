@@ -5,6 +5,7 @@ get_schedule, set_schedule, disable_schedule, enable_schedule.
 Framework-agnostic: primitives in, dicts out, curated exceptions only.
 """
 import logging
+import secrets
 import time
 from datetime import datetime, timedelta
 from typing import Optional
@@ -41,8 +42,42 @@ def _ts() -> str:
 
 # ─── Serialization ────────────────────────────────────────────────────────────
 
-def _serialize_template(t: dict) -> dict:
-    """Normalize a DB template row into a consistent dict."""
+def _chat_tz(chat_id: int):
+    try:
+        return pytz.timezone(manager.get_chat(chat_id).get("timezone") or "Asia/Kolkata")
+    except Exception:
+        return pytz.timezone("Asia/Kolkata")
+
+
+def next_open(t: dict, tz) -> Optional[datetime]:
+    """When this template's schedule opens a rollcall next (tz-aware), or None:
+    schedule off, unreadable, or ending before then. The scheduler's own rule
+    (check_reminders.next_occurrence_datetime), for every surface that shows
+    it — the web page used to work it out in the visitor's timezone, and had
+    no answer at all for daily and monthly schedules."""
+    if not _schedule_on(t) or not t.get("schedule_time"):
+        return None
+    # Local import: check_reminders imports services.templates.
+    from check_reminders import next_occurrence_datetime
+    when = next_occurrence_datetime(
+        tz, t.get("schedule_time"), t.get("schedule_day"),
+        t.get("recurrence_type") or "weekly", t.get("last_scheduled_date"),
+    )
+    if when is None:
+        return None
+    try:
+        if t.get("schedule_expires_at") and when.date() > datetime.strptime(
+                str(t["schedule_expires_at"]), "%Y-%m-%d").date():
+            return None         # the schedule turns itself off first
+    except ValueError:
+        pass                    # unreadable end date: the scheduler ignores it too
+    return when
+
+
+def _serialize_template(t: dict, tz=None) -> dict:
+    """Normalize a DB template row into a consistent dict. tz: the group's
+    timezone, for next_open_at."""
+    when = next_open(t, tz) if tz is not None else None
     return {
         "name": t.get("name"),
         "title": t.get("title"),
@@ -56,9 +91,8 @@ def _serialize_template(t: dict) -> dict:
         "event_time": t.get("event_time"),
         "schedule_day": t.get("schedule_day"),
         "schedule_time": t.get("schedule_time"),
-        # schedule_enabled is stored as 1/"1"/True or 0/"0"/False/None
-        # depending on DB type and migration path; normalize explicitly.
-        "schedule_enabled": str(t.get("schedule_enabled", "0")) not in ("0", "False", "None", ""),
+        "schedule_enabled": _schedule_on(t),
+        "next_open_at": utc_iso(when.isoformat()) if when else None,
         "recurrence_type": t.get("recurrence_type") or "weekly",
         "last_scheduled_date": t.get("last_scheduled_date"),
         "schedule_expires_at": t.get("schedule_expires_at"),
@@ -83,7 +117,8 @@ def list_templates(chat_id: int) -> list[dict]:
     NOT filtered: that is exactly how a one-off's fields get found again at
     fire time.
     """
-    return [_serialize_template(t) for t in get_templates(chat_id)
+    tz = _chat_tz(chat_id)
+    return [_serialize_template(t, tz) for t in get_templates(chat_id)
             if not is_reserved_once_template_name(t.get("name"))]
 
 
@@ -214,12 +249,22 @@ def check_new_template_name(chat_id: int, name: str) -> None:
 
 
 def _generate_once_template_name(chat_id: int) -> str:
-    """chat_id + current second is enough uniqueness in practice — a
-    collision needs two /schedule_once calls in the same chat in the same
-    second, and even then upsert_template's merge-on-existing semantics
-    make it harmless: the second call just overwrites the still-pending
-    first one rather than corrupting anything."""
-    return f"{ONCE_TEMPLATE_PREFIX}{chat_id}_{int(time.time())}"
+    """chat_id + second + a random tail. Two one-offs scheduled in the same
+    second used to share one hidden template: the second overwrote the
+    first's title and place, and the first to fire deleted it for both."""
+    return f"{ONCE_TEMPLATE_PREFIX}{chat_id}_{int(time.time())}_{secrets.token_hex(3)}"
+
+
+def utc_iso(text: str) -> Optional[str]:
+    """Any ISO 8601 instant (no offset = UTC) in the exact form
+    scheduled_rollcalls compares as text, or None if it isn't one."""
+    try:
+        dt = datetime.fromisoformat((text or "").strip().replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = pytz.UTC.localize(dt)
+        return dt.astimezone(pytz.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (ValueError, OverflowError):
+        return None
 
 
 def resolve_next_weekday_utc_iso(chat_id: int, weekday: str, time_str: str) -> str:
@@ -338,12 +383,7 @@ def upcoming_events(chat_id: int, limit: int = 10) -> list[dict]:
     Each entry: {"kind": "closes"|"starts"|"recurs", "when": tz-aware
     datetime, "label": str}, sorted ascending, capped to `limit`.
     """
-    chat = manager.get_chat(chat_id)
-    tzname = chat.get("timezone", "Asia/Kolkata")
-    try:
-        tz = pytz.timezone(tzname)
-    except Exception:
-        tz = pytz.timezone("Asia/Kolkata")
+    tz = _chat_tz(chat_id)
     now = datetime.now(tz)
 
     events = []
@@ -370,24 +410,11 @@ def upcoming_events(chat_id: int, limit: int = 10) -> list[dict]:
         label = row.get("display_title") or row.get("title") or "Rollcall"
         events.append({"kind": "starts", "when": when, "label": label})
 
-    # Local import: avoids a module-level import cycle with check_reminders
-    # (which itself imports services.templates locally for the same reason
-    # — see _fire_scheduled_rollcalls).
-    from check_reminders import next_occurrence_datetime
-
     for t in get_templates(chat_id):
-        if str(t.get("schedule_enabled", "0")) in ("0", "False", "None", ""):
-            continue
-        sched_time = t.get("schedule_time")
-        if not sched_time:
-            continue
-        recurrence = t.get("recurrence_type") or "weekly"
-        nxt = next_occurrence_datetime(
-            tz, sched_time, t.get("schedule_day"), recurrence, t.get("last_scheduled_date"),
-        )
+        nxt = next_open(t, tz)
         if nxt is None:
             continue
-        label = f"{t.get('title') or t.get('name')} ({recurrence})"
+        label = f"{t.get('title') or t.get('name')} ({t.get('recurrence_type') or 'weekly'})"
         events.append({"kind": "recurs", "when": nxt, "label": label})
 
     events.sort(key=lambda e: e["when"])
@@ -405,7 +432,7 @@ def get_one_template(chat_id: int, name: str) -> dict:
     t = get_template(chat_id, name)
     if not t:
         raise incorrectParameter(f"Template '{name}' not found. Use /templates to list.")
-    return _serialize_template(t)
+    return _serialize_template(t, _chat_tz(chat_id))
 
 
 # ─── Upsert ───────────────────────────────────────────────────────────────────
@@ -552,7 +579,8 @@ def upsert_template(
                                 "schedule_enabled": existing.get("schedule_enabled"),
                                 "recurrence_type": existing.get("recurrence_type"),
                                 "last_scheduled_date": existing.get("last_scheduled_date"),
-                                "schedule_expires_at": existing.get("schedule_expires_at")})
+                                "schedule_expires_at": existing.get("schedule_expires_at")},
+                               _chat_tz(chat_id))
 
 
 # ─── Start (spawn rollcall from template) ─────────────────────────────────────

@@ -31,11 +31,12 @@ Usage:
     python scripts/merge_db.py --current live.db --history old.db --dry-run
 
 Then, with the bot STOPPED:
-    cp merged.db data/rollcall.db && restart the bot
+    ./scripts/restore_db.sh merged.db && make up
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import shutil
 import sqlite3
@@ -93,13 +94,18 @@ def merge(current_path, history_path, output_path, dry_run=False):
     # Work on a copy of current so the live file is never mutated.
     work_fd, work_path = tempfile.mkstemp(suffix=".db")
     os.close(work_fd)
-    shutil.copyfile(current_path, work_path)
+    # SQLite's own backup, not a file copy: the latest commits can still be
+    # only in current.db-wal, and a copy of the .db file alone leaves them out.
+    with contextlib.closing(sqlite3.connect(f"file:{os.path.abspath(current_path)}?mode=ro", uri=True)) as src, \
+            contextlib.closing(sqlite3.connect(work_path)) as dst:
+        src.backup(dst)
 
     conn = sqlite3.connect(work_path)
     conn.execute("PRAGMA foreign_keys=OFF")  # we manage FK remapping ourselves
     conn.execute("ATTACH DATABASE ? AS src", (history_path,))
 
     stats = {}
+    left_behind = _not_merged(conn)
     try:
         conn.execute("BEGIN")
 
@@ -244,6 +250,11 @@ def merge(current_path, history_path, output_path, dry_run=False):
         print(f"  {k:<22} {stats[k]:>8}")
     print("  ('+' = rows added, '~' = rows summed/updated)")
 
+    if left_behind:
+        print("\n⚠️  NOT carried over — the history DB has rows this script doesn't merge:")
+        for table, n in left_behind:
+            print(f"  {table:<22} {n:>8}")
+
     if dry_run:
         os.unlink(work_path)
         print("\nDRY RUN — no output written. Re-run with --output to produce the merged DB.")
@@ -251,7 +262,23 @@ def merge(current_path, history_path, output_path, dry_run=False):
         shutil.move(work_path, output_path)
         print(f"\n✅ Wrote merged DB → {output_path}")
         print("   Inputs were not modified. With the bot stopped:")
-        print(f"     cp {output_path} data/rollcall.db   # then restart the bot")
+        print(f"     ./scripts/restore_db.sh {output_path}   # then: make up")
+
+
+# Everything merge() copies or folds in, and what it leaves out on purpose
+# (see the docstring). Any other table with rows is reported, not dropped
+# without a word: dues, fund, late drops and identity links came later.
+_MERGED = {"chats", "rollcalls", *RC_CHILDREN, *SUM_COLS, "ghost_records", "templates",
+           "chat_members", "admin_actions", "web_view_stats"}
+_SKIPPED_ON_PURPOSE = {"system_config", "push_subscriptions", "web_verify_tokens",
+                       "scheduled_rollcalls", "api_tokens"}
+
+
+def _not_merged(conn):
+    names = [r[0] for r in conn.execute(
+        "SELECT name FROM src.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")]
+    return [(t, n) for t in names if t not in _MERGED | _SKIPPED_ON_PURPOSE
+            for n in [_count(conn, "src", t)] if n]
 
 
 def _merge_stats(conn, table, key_cols, sum_cols):

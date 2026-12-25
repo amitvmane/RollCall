@@ -252,7 +252,7 @@ class TestPendingReconfTTL(IntegrationBase):
 
         import asyncio
         asyncio.run(run())
-        entry = self.bs._pending_reconf.get((CHAT_ID, u["id"]))
+        entry = self.bs._pending_reconf.get((CHAT_ID, u["id"], self.rc(0).id))
         self.assertIsNotNone(entry, "reconf entry should exist after triggered /in")
         self.assertIn("_ts", entry, "entry must have _ts field for TTL pruning")
         self.assertGreater(entry["_ts"], time.time() - 5,

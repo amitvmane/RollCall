@@ -211,10 +211,11 @@ def list_identity_groups(chat_id: int) -> list[dict]:
     group's alias list. Re-deriving per name keeps this complete."""
     discarded_lower = {n.lower() for n in list_discarded(chat_id)}
     groups: dict[tuple, dict] = {}
+    links = get_canonical_map(chat_id)
     for name in db.get_all_proxy_names(chat_id):
         if name.lower() in discarded_lower:
             continue
-        canonical = resolve_canonical(chat_id, proxy_name=name)
+        canonical = links.get(name.lower()) or {"kind": "proxy", "user_id": None, "proxy_name": name}
         # Deliberately an EXACT (case-sensitive) comparison, not .lower():
         # the alias lookup itself is case-insensitive, so once "amit" is
         # linked to canonical "Amit", resolving EITHER "Amit" or "amit"
@@ -416,10 +417,11 @@ def list_all_identities(chat_id: int) -> list[dict]:
             "proxy_count": None, "proxy_last_seen": None,  # only meaningful for proxy names
             "standalone": False,  # only meaningful for proxy names
         })
+    links = get_canonical_map(chat_id)
     for name in db.get_all_proxy_names(chat_id):
         if name.lower() in discarded_lower:
             continue
-        canonical = resolve_canonical(chat_id, proxy_name=name)
+        canonical = links.get(name.lower()) or {"kind": "proxy", "user_id": None, "proxy_name": name}
         # Deliberately an EXACT (case-sensitive) comparison, not .lower():
         # the alias lookup itself is case-insensitive, so once "amit" is
         # linked to canonical "Amit", resolving EITHER "Amit" or "amit"
@@ -610,20 +612,25 @@ def list_suggestions(chat_id: int, limit: int = 200) -> list[dict]:
     alias_pool = [p for p in candidates_pool if p.lower() not in standalone_lower]
     alias_pool_lower = {p.lower() for p in alias_pool}
     all_candidates = []
+    # Every name is compared with every other: normalise each one once.
+    norm = {n: _normalize_for_match(n) for n in candidates_pool}
+    low = {n: n.lower() for n in candidates_pool}
+    members_norm = [(m, [(f, _normalize_for_match(m.get(f))) for f in ("username", "first_name") if m.get(f)])
+                    for m in real_members]
 
     for alias in alias_pool:
         # proxy <-> proxy (each unordered pair emitted once)
         for other in candidates_pool:
-            if alias.lower() == other.lower():
+            if low[alias] == low[other]:
                 continue
             # The alphabetical guard is what emits an unordered pair once —
             # but it's only valid when BOTH names are iterated as aliases.
             # A standalone `other` never gets its own alias pass, so
             # applying the guard to it would silently drop the pair whenever
             # the standalone name sorts earlier (e.g. "Rohit" vs "Rohit K").
-            if other.lower() in alias_pool_lower and alias.lower() >= other.lower():
+            if low[other] in alias_pool_lower and low[alias] >= low[other]:
                 continue
-            score = lev_distance(_normalize_for_match(alias), _normalize_for_match(other))
+            score = lev_distance(norm[alias], norm[other])
             if score > _SUGGEST_THRESHOLD:
                 continue
             # A proxy<->proxy dismissal may have been recorded in either
@@ -644,13 +651,10 @@ def list_suggestions(chat_id: int, limit: int = 200) -> list[dict]:
         # username field wins the argmin below — a username match is a
         # stronger identity signal than a first-name match, which commonly
         # collides across different people.
-        for m in real_members:
-            field_values = [(f, v) for f, v in (("username", m.get("username")),
-                                                  ("first_name", m.get("first_name"))) if v]
+        for m, field_values in members_norm:
             if not field_values:
                 continue
-            scored = [(lev_distance(_normalize_for_match(alias), _normalize_for_match(v)), field)
-                      for field, v in field_values]
+            scored = [(lev_distance(norm[alias], v), field) for field, v in field_values]
             best_score, best_field = min(scored, key=lambda t: t[0])
             if best_score > _SUGGEST_THRESHOLD:
                 continue

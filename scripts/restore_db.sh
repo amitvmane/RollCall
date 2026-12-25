@@ -46,7 +46,20 @@ if [ -f "$DB_PATH" ]; then
     safety="${DB_PATH}.pre-restore-$(date -u +%Y%m%d-%H%M%S)"
     echo "[restore] existing $DB_PATH found — copying it to $safety before overwriting"
     cp "$DB_PATH" "$safety"
+    # The latest commits may still be only in the write-ahead log (always so
+    # after a crash); without it the safety copy is missing them. SQLite reads
+    # a -wal beside its database by name.
+    if [ -e "${DB_PATH}-wal" ]; then cp "${DB_PATH}-wal" "${safety}-wal"; fi
 fi
+
+# Unpack beside the database first: a truncated snapshot must fail here, with
+# the current database still in place, not half-way through replacing it.
+new="${DB_PATH}.restoring"
+trap 'rm -f "$new"' EXIT
+case "$SRC" in
+    *.gz) gunzip -c "$SRC" > "$new" ;;
+    *)    cp "$SRC" "$new" ;;   # plain .db snapshots restore too
+esac
 
 # Clear any leftover write-ahead log FIRST. A -wal/-shm pair belongs to the
 # database file it was created beside; if the bot crashed rather than shut
@@ -64,10 +77,7 @@ for stale in "${DB_PATH}-wal" "${DB_PATH}-shm"; do
 done
 
 echo "[restore] restoring $SRC -> $DB_PATH"
-case "$SRC" in
-    *.gz) gunzip -c "$SRC" > "$DB_PATH" ;;
-    *)    cp "$SRC" "$DB_PATH" ;;   # plain .db snapshots restore too
-esac
+mv -f "$new" "$DB_PATH"
 
 # The fix: match the data directory's own chmod 777 (dockerfile) so the
 # container's root-without-capabilities process can write to this file

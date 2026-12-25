@@ -735,6 +735,7 @@ class TestPickCollectorNonIn(unittest.IsolatedAsyncioTestCase):
     def _rc(self, in_ids=()):
         rc = MagicMock()
         rc.title = "Sunday"
+        rc.id = 71
         users = []
         for uid in in_ids:
             u = MagicMock()
@@ -763,7 +764,7 @@ class TestPickCollectorNonIn(unittest.IsolatedAsyncioTestCase):
              patch("handlers.dues._db.get_active_members", return_value=members), \
              patch("handlers.dues.safe_edit_text", new=AsyncMock()) as edit_text, \
              patch("handlers.dues.safe_edit_markup", new=AsyncMock()):
-            await pick_collector_more_callback(self._call("pickcol_more_0"))
+            await pick_collector_more_callback(self._call("pickcol_more_71"))
         text = edit_text.call_args[0][2]
         self.assertIn("all known members", text)
 
@@ -779,10 +780,10 @@ class TestPickCollectorNonIn(unittest.IsolatedAsyncioTestCase):
         tt.InlineKeyboardButton.reset_mock()
         with patch("handlers.dues.manager", mgr), \
              patch("handlers.dues._db.get_active_members", return_value=members):
-            await _show_member_collector_panel(100, 0, "Sunday")
+            await _show_member_collector_panel(100, 71, "Sunday")
         datas = [c.kwargs.get("callback_data") for c in tt.InlineKeyboardButton.call_args_list]
-        self.assertIn("pickcol_0_9", datas)
-        self.assertNotIn("pickcol_0_1", datas)
+        self.assertIn("pickcol_71_9", datas)
+        self.assertNotIn("pickcol_71_1", datas)
 
     async def test_callback_accepts_non_in_member(self):
         from handlers.dues import pick_collector_callback
@@ -794,7 +795,7 @@ class TestPickCollectorNonIn(unittest.IsolatedAsyncioTestCase):
              patch("handlers.dues.manager", mgr), \
              patch("handlers.dues._db.get_active_members", return_value=members), \
              patch("handlers.dues.dues_svc.set_collector", return_value=svc_result) as svc:
-            await pick_collector_callback(self._call("pickcol_0_9"))
+            await pick_collector_callback(self._call("pickcol_71_9"))
         svc.assert_called_once()
         self.assertEqual(svc.call_args[0][1], "venue")
 
@@ -806,7 +807,7 @@ class TestPickCollectorNonIn(unittest.IsolatedAsyncioTestCase):
              patch("handlers.dues.manager", mgr), \
              patch("handlers.dues._db.get_active_members", return_value=[]), \
              patch("handlers.dues.dues_svc.set_collector") as svc:
-            await pick_collector_callback(self._call("pickcol_0_9"))
+            await pick_collector_callback(self._call("pickcol_71_9"))
         svc.assert_not_called()
         alert = self.bot_state.bot.answer_callback_query.call_args
         self.assertIn("unknown", alert[0][1])
@@ -1109,7 +1110,7 @@ class TestCollectorUpiMemory(unittest.IsolatedAsyncioTestCase):
 
     async def test_use_button_sets_collector_with_remembered_upi(self):
         from handlers.dues import collector_upi_callback, _pending_colupi
-        _pending_colupi[(100, 888)] = {"rc_idx": 0, "uid": 9, "name": "Ravi",
+        _pending_colupi[(100, 888)] = {"rc_id": 71, "uid": 9, "name": "Ravi",
                                        "upi": "ravi@upi", "_ts": 0}
         with patch("handlers.dues.is_chat_admin", new=AsyncMock(return_value=True)), \
              patch("handlers.dues.manager", _make_lock_manager()), \
@@ -1121,22 +1122,23 @@ class TestCollectorUpiMemory(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(svc.call_args.kwargs["collector_upi"], "ravi@upi")
         self.assertNotIn((100, 888), _pending_colupi)
 
-    async def test_group_button_keeps_group_fallback(self):
+    async def test_group_button_clears_any_personal_address(self):
         from handlers.dues import collector_upi_callback, _pending_colupi
-        _pending_colupi[(100, 888)] = {"rc_idx": 0, "uid": 9, "name": "Ravi",
+        _pending_colupi[(100, 888)] = {"rc_id": 71, "uid": 9, "name": "Ravi",
                                        "upi": "ravi@upi", "_ts": 0}
         with patch("handlers.dues.is_chat_admin", new=AsyncMock(return_value=True)), \
+             patch("handlers.dues.manager", _make_lock_manager()), \
              patch("handlers.dues.safe_edit_text", new=AsyncMock()) as edit, \
              patch("handlers.dues.safe_edit_markup", new=AsyncMock()), \
              patch("handlers.dues.dues_svc.set_collector") as svc:
             await collector_upi_callback(self._call("colupi_grp"))
-        svc.assert_not_called()   # collector already set; group fallback is the default
+        self.assertEqual(svc.call_args.kwargs["collector_upi"], "")
         self.assertIn("Group UPI", edit.call_args[0][2])
 
     async def test_new_button_arms_reply_and_valid_reply_sets_upi(self):
         from handlers.dues import (collector_upi_callback, collector_upi_reply,
                                    _pending_colupi, _pending_colupi_input)
-        _pending_colupi[(100, 888)] = {"rc_idx": 0, "uid": 9, "name": "Ravi",
+        _pending_colupi[(100, 888)] = {"rc_id": 71, "uid": 9, "name": "Ravi",
                                        "upi": "old@upi", "_ts": 0}
         with patch("handlers.dues.is_chat_admin", new=AsyncMock(return_value=True)), \
              patch("handlers.dues.safe_edit_text", new=AsyncMock()), \
@@ -1154,7 +1156,7 @@ class TestCollectorUpiMemory(unittest.IsolatedAsyncioTestCase):
 
     async def test_invalid_upi_reply_keeps_prompt_armed(self):
         from handlers.dues import collector_upi_reply, _pending_colupi_input
-        _pending_colupi_input[(100, 1)] = {"rc_idx": 0, "name": "Ravi", "_ts": 0}
+        _pending_colupi_input[(100, 1)] = {"rc_id": 71, "uid": 9, "name": "Ravi", "_ts": 0}
         with patch("handlers.dues.dues_svc.set_collector") as svc:
             await collector_upi_reply(_msg("bad @ vpa"))
         svc.assert_not_called()
@@ -1162,7 +1164,7 @@ class TestCollectorUpiMemory(unittest.IsolatedAsyncioTestCase):
 
     async def test_callbacks_admin_gated(self):
         from handlers.dues import collector_upi_callback, _pending_colupi
-        _pending_colupi[(100, 888)] = {"rc_idx": 0, "uid": 9, "name": "Ravi",
+        _pending_colupi[(100, 888)] = {"rc_id": 71, "uid": 9, "name": "Ravi",
                                        "upi": "ravi@upi", "_ts": 0}
         with patch("handlers.dues.is_chat_admin", new=AsyncMock(return_value=False)), \
              patch("handlers.dues.dues_svc.set_collector") as svc:

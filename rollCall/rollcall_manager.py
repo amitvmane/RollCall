@@ -8,12 +8,21 @@ from models import RollCall, db
 from db import create_rollcall
 import asyncio
 import logging
+import sqlite3
 from datetime import datetime
 
 logging.basicConfig(
     format='%(asctime)s - %(levelname)s - %(message)s',
     datefmt='%Y-%m-%d %H:%M:%S'
 )
+
+_DB_ERRORS = (sqlite3.Error,)
+try:
+    import psycopg2
+    _DB_ERRORS += (psycopg2.Error,)
+except ImportError:
+    pass
+
 
 def _ts():
     return datetime.now().strftime('%Y-%m-%d %H:%M:%S')
@@ -86,9 +95,15 @@ class RollCallManager:
             rollcalls = []
             for rc in rollcalls_data:
                 try:
-                    rollcalls.append(RollCall(title="", db_id=rc['id']))
-                except Exception as e:
-                    logging.warning(f"Skipping rollcall id={rc['id']} for chat {chat_id} — failed to load: {e}")
+                    rollcalls.append(RollCall(title="", db_id=rc['id'], row=rc))
+                except _DB_ERRORS:
+                    # The database couldn't be read (locked, connection lost):
+                    # not this rollcall's fault. Skipping it here would hide
+                    # an open rollcall until the next restart — fail this
+                    # request instead; the next one reads again.
+                    raise
+                except Exception:
+                    logging.exception(f"Skipping rollcall id={rc['id']} for chat {chat_id} — failed to load")
 
             self._cache[chat_id] = {
                 'rollCalls': rollcalls,

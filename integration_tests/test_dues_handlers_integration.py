@@ -56,6 +56,7 @@ class TestCloseGameActivePath(IntegrationBase):
         # Start RC and vote 3 members in
         rc = await self.start_rc("Friday Futsal")
         rc.event_fee = "300"
+        rc.save()
         for u in USERS[:3]:
             await self.vote_in(u)
 
@@ -70,6 +71,7 @@ class TestCloseGameActivePath(IntegrationBase):
         _enable_dues()
         rc = await self.start_rc("Saturday Game")
         rc.event_fee = "600"
+        rc.save()
         for u in USERS[:6]:
             await self.vote_in(u)
 
@@ -84,6 +86,7 @@ class TestCloseGameActivePath(IntegrationBase):
         _enable_dues()
         rc = await self.start_rc("Sunday Match")
         rc.event_fee = "500"
+        rc.save()
         for u in USERS[:5]:
             await self.vote_in(u)
 
@@ -99,6 +102,7 @@ class TestCloseGameActivePath(IntegrationBase):
         _enable_dues()
         rc = await self.start_rc("Closure Test")
         rc.event_fee = "400"
+        rc.save()
         for u in USERS[:4]:
             await self.vote_in(u)
 
@@ -115,6 +119,7 @@ class TestCloseGameActivePath(IntegrationBase):
         _enable_dues(upi="group@hdfc")
         rc = await self.start_rc("UPI Active Test")
         rc.event_fee = "300"
+        rc.save()
         for u in USERS[:3]:
             await self.vote_in(u)
 
@@ -134,6 +139,7 @@ class TestDoubleCloseGuard(IntegrationBase):
         _enable_dues()
         rc = await self.start_rc("Double Test")
         rc.event_fee = "300"
+        rc.save()
         for u in USERS[:3]:
             await self.vote_in(u)
 
@@ -157,6 +163,7 @@ class TestDoubleCloseGuard(IntegrationBase):
         _enable_dues()
         rc = await self.start_rc("Single Closure")
         rc.event_fee = "200"
+        rc.save()
         for u in USERS[:2]:
             await self.vote_in(u)
 
@@ -233,6 +240,7 @@ class TestSetCollectorWithUPIHandler(IntegrationBase):
         _enable_dues()
         rc = await self.start_rc("Collector UPI Test")
         rc.event_fee = "300"
+        rc.save()
         for u in USERS[:3]:
             await self.vote_in(u)
 
@@ -248,6 +256,7 @@ class TestSetCollectorWithUPIHandler(IntegrationBase):
         _enable_dues(upi="fallback@grp")
         rc = await self.start_rc("Collector UPI Close")
         rc.event_fee = "300"
+        rc.save()
         for u in USERS[:3]:
             await self.vote_in(u)
 
@@ -268,6 +277,7 @@ class TestSetCollectorWithUPIHandler(IntegrationBase):
         _enable_dues()
         rc = await self.start_rc("Closure UPI Test")
         rc.event_fee = "400"
+        rc.save()
         for u in USERS[:4]:
             await self.vote_in(u)
 
@@ -282,6 +292,7 @@ class TestSetCollectorWithUPIHandler(IntegrationBase):
         _enable_dues()
         rc = await self.start_rc("No UPI Test")
         rc.event_fee = "200"
+        rc.save()
         for u in USERS[:2]:
             await self.vote_in(u)
 
@@ -390,6 +401,7 @@ class TestMarkPaidByCollector(IntegrationBase):
         _enable_dues()
         rc = await self.start_rc("Collector Payment Test")
         rc.event_fee = "300"
+        rc.save()
         for u in USERS[:3]:
             await self.vote_in(u)
         await self.dues_settle_dues(self.msg("/settle_dues 0"))
@@ -478,6 +490,7 @@ class TestCancelAndReclose(IntegrationBase):
         _enable_dues()
         rc = await self.start_rc("Cancel Test")
         rc.event_fee = "300"
+        rc.save()
         for u in USERS[:3]:
             await self.vote_in(u)
         await self.dues_settle_dues(self.msg("/settle_dues 0"))
@@ -496,6 +509,7 @@ class TestCancelAndReclose(IntegrationBase):
         _enable_dues()
         rc = await self.start_rc("Compensating Entries")
         rc.event_fee = "300"
+        rc.save()
         for u in USERS[:3]:
             await self.vote_in(u)
         await self.dues_settle_dues(self.msg("/settle_dues 0"))
@@ -514,6 +528,7 @@ class TestCancelAndReclose(IntegrationBase):
         _enable_dues()
         rc = await self.start_rc("Append Only Cancel")
         rc.event_fee = "300"
+        rc.save()
         for u in USERS[:3]:
             await self.vote_in(u)
         await self.dues_settle_dues(self.msg("/settle_dues 0"))
@@ -541,6 +556,7 @@ class TestCancelAndReclose(IntegrationBase):
         _enable_dues()
         rc = await self.start_rc("Reclose Test")
         rc.event_fee = "300"
+        rc.save()
         for u in USERS[:3]:
             await self.vote_in(u)
         await self.dues_settle_dues(self.msg("/settle_dues 0"))
@@ -1006,6 +1022,7 @@ class TestAddAdhocFirstTimeProxy(IntegrationBase):
         _enable_dues()
         rc = await self.start_rc("Adhoc Test")
         rc.event_fee = "300"
+        rc.save()
         for u in USERS[:3]:
             await self.vote_in(u)
         await self.dues_settle_dues(self.msg("/settle_dues 0"))
@@ -1036,6 +1053,7 @@ class TestWaiveDepartedRealUser(IntegrationBase):
         _enable_dues()
         rc = await self.start_rc("Departure Test")
         rc.event_fee = "300"
+        rc.save()
         for u in USERS[:3]:
             await self.vote_in(u)
         await self.dues_settle_dues(self.msg("/settle_dues 0"))
@@ -1061,6 +1079,7 @@ class TestPenaltyPanelAlreadyClosedGuard(IntegrationBase):
         _enable_dues()
         rc = await self.start_rc("Race Test")
         rc.event_fee = "300"
+        rc.save()
         for u in USERS[:3]:
             await self.vote_in(u)
         await self.end_roll_call(self.msg("/erc played", ADMIN_USER))

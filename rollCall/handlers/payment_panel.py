@@ -57,6 +57,7 @@ _MAX_LISTED = 20   # no pagination in this round — same scope boundary as the 
 class _PaymentSession:
     chat_id: int
     balances: List[dict]  # [{"user_id":.., "member_name":.., "balance":..}, ...] index-stable
+    more: int = 0                   # how many owe beyond the ones listed
     drawn: Optional[tuple] = None   # (text, keyboard) of the list on screen; None = on a person
 
 # keyed by (chat_id, message_id)
@@ -93,7 +94,9 @@ def _list_view(session: "_PaymentSession") -> Tuple[str, InlineKeyboardMarkup]:
         kb.add(InlineKeyboardButton(_fmt_balance_label(session.chat_id, row), callback_data=f"pay_pick:{idx}:{_row_key(row)}"))
     if not session.balances:
         return "✅ No outstanding balances — everyone has paid.", kb
-    return "💰 *Who still owes* — tap a name to mark paid:", kb
+    more = (f"\n(+{session.more} more — /mark\\_paid <name>, or the full ledger in /dues)"
+            if session.more else "")
+    return f"💰 *Who still owes* — tap a name to mark paid:{more}", kb
 
 
 def _player_action_view(session: "_PaymentSession", idx: int) -> Tuple[str, InlineKeyboardMarkup]:
@@ -138,10 +141,8 @@ async def send_payment_panel(chat_id: int) -> None:
     """Send the payment-marking panel — bare /mark_paid, the /dues hub, and
     right after a game is settled ("who still owes"). Updates in place as
     people are marked paid."""
-    balances = dues_svc.all_dues(chat_id, nonzero_only=True)["balances"]
-    balances = [b for b in balances if b["balance"] > 0][:_MAX_LISTED]
-    session = _PaymentSession(chat_id=chat_id, balances=balances)
-    text, kb = _list_view(session)
+    session = _PaymentSession(chat_id=chat_id, balances=[])
+    text, kb = _list_now(session)
     session.drawn = (text, markup_sig(kb))
     sent = await bot.send_message(chat_id, text, parse_mode="Markdown", reply_markup=kb)
     _sessions[(chat_id, sent.message_id)] = session
@@ -164,8 +165,9 @@ async def _payment_role(call):
 
 
 def _list_now(session: "_PaymentSession") -> Tuple[str, InlineKeyboardMarkup]:
-    session.balances = [b for b in dues_svc.all_dues(session.chat_id, nonzero_only=True)["balances"]
-                        if b["balance"] > 0][:_MAX_LISTED]
+    owed = [b for b in dues_svc.all_dues(session.chat_id, nonzero_only=True)["balances"]
+            if b["balance"] > 0]
+    session.balances, session.more = owed[:_MAX_LISTED], max(0, len(owed) - _MAX_LISTED)
     return _list_view(session)
 
 

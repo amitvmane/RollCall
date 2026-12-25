@@ -642,7 +642,8 @@ async def broadcast(message):
         return
 
     broadcast_text = " ".join(message.text.split(" ")[1:])
-    chat_ids = get_all_chat_ids()
+    from identity_space import is_local_chat
+    chat_ids = [c for c in get_all_chat_ids() if not is_local_chat(c)]   # web-only groups have no chat
     if not chat_ids:
         await bot.send_message(message.chat.id, "No chats found to broadcast to.")
         return
@@ -752,4 +753,4 @@ async def show_reminders(message):
 
     for rollcall in rollcalls:
         id = rollcalls.index(rollcall) + 1
-        await bot.send_message(cid, f"Rollcall number {id}\n\n" + rollcall.allList().replace("__RCID__", str(id)))
+        await send_long(cid, f"Rollcall number {id}\n\n" + rollcall.allList().replace("__RCID__", str(id)))

@@ -44,6 +44,9 @@ import money as _money
 # Cap on concurrently tracked panels; oldest evicted first. A panel that was
 # never dismissed just expires — tapping it says "run /erc again".
 _MAX_SESSIONS = 64
+# Telegram refuses a keyboard of more than 100 buttons — the whole panel
+# would stop drawing. IN players come first, so late drop-outs are cut.
+_MAX_PLAYER_BUTTONS = 96
 
 
 # ── Session state ─────────────────────────────────────────────────────────────
@@ -175,6 +178,9 @@ def _player_view(
         )
     else:
         ghost_note = ""
+    hidden = len(session.members) - _MAX_PLAYER_BUTTONS
+    if hidden > 0:
+        ghost_note += f"\n(+{hidden} more — /mark\\_penalty <tier> <name>)"
     text = (
         f"⚠️ *{_esc_md(tier_name)}* ({_money.fmt(session.chat_id, tier['amount'])}) — tap to select players\n"
         f"_{_esc_md(tier.get('description') or 'Tap Apply when done.')}_"
@@ -183,7 +189,7 @@ def _player_view(
     kb = InlineKeyboardMarkup(row_width=3)
     buttons = []
     locked = _locked_indices(session, tier_name)
-    for idx, m in enumerate(session.members):
+    for idx, m in enumerate(session.members[:_MAX_PLAYER_BUTTONS]):
         if idx in locked:
             label = f"🔒 {m.get('label') or m['member_name']}"[:32]
             buttons.append(
@@ -320,6 +326,8 @@ async def penalty_panel_callback(call):
         tiers    = db.get_penalty_tiers(cid)
         tier_map = {t["name"]: t for t in tiers}
         rc       = session.rollcall_id
+        if session.active_tier not in tier_map:
+            session.active_tier = None        # removed while the panel was open
 
         # ── Select tier ──────────────────────────────────────────────────────
         if data.startswith(f"pen_t:{rc}:"):
@@ -407,6 +415,12 @@ async def penalty_panel_callback(call):
                         show_alert=True,
                     )
                     return
+                # Taken inside the lock, once: a second tap that waited for
+                # it finds nothing left to charge.
+                indices = session.selections.pop(tier_name, None) or set()
+                if not indices:
+                    await bot.answer_callback_query(call.id, "Already applied.")
+                    return
                 order = sorted(indices)
                 res = dues_svc.charge_tier(
                     cid, rc, tier_name, [session.members[i] for i in order],
@@ -437,7 +451,6 @@ async def penalty_panel_callback(call):
                         session.ghost_marked.update(ghost_identities)
 
             count = len(applied_names)
-            session.selections[tier_name] = set()
             session.active_tier = None
 
             if applied_names:

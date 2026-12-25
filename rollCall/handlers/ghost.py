@@ -821,8 +821,9 @@ async def ghost_callback_handler(call):
             if call.from_user.id != uid:
                 await bot.answer_callback_query(call.id, "This confirmation is not for you.")
                 return
-            state = _pending_reconf.pop((cid, uid), None) or {}
-            rc_id = data_rc_id or state.get('rc_db_id')
+            rc_id = data_rc_id
+            state = _pending_reconf.pop((cid, uid, rc_id), None) or {}
+            res = None
             _username = call.from_user.username or None
             _display = _get_display_name(call.from_user)
             try:
@@ -843,14 +844,24 @@ async def ghost_callback_handler(call):
                 return
             idx = find_rollcall_index(cid, rc_id, manager) if rc_id else rc_number
             rc = manager.get_rollcall(cid, idx) if idx is not None else None
-            if choice == "in":
+            if choice == "in" and res is not None and res.get("action") == "waitlisted":
+                await bot.answer_callback_query(call.id, "The list is full — you're on the waiting list.")
+                head = f"⏳ {_display} is WAITING — the list is full."
+            elif choice == "in":
                 await bot.answer_callback_query(call.id, "💪 You're IN!")
                 head = f"💪 {_display} committed to IN!"
             else:
                 await bot.answer_callback_query(call.id, "❌ Marked as Out")
                 head = f"❌ {_display} is out."
-            body = f"\n\n{rc.allList().replace('__RCID__', str(idx + 1))}" if rc is not None else ""
-            await safe_edit_text(cid, call.message.message_id, head + body)
+            from handlers.lifecycle import _build_panel_text
+            body = f"\n\n{_build_panel_text(rc, idx + 1)}" if rc is not None else ""
+            if not await safe_edit_text(cid, call.message.message_id, head + body):
+                await safe_edit_text(cid, call.message.message_id, head)
+            if res is not None and res.get("promoted"):
+                # They had been put IN since the question: leaving gave the
+                # spot to someone waiting, who has to hear about it.
+                from handlers.promotion import announce_one
+                await announce_one(cid, res["promoted"], res["rollcall"]["title"], rc_number + 1, rc)
             return
 
         # ── proxy_add ────────────────────────────────────────────────────────
@@ -870,11 +881,9 @@ async def ghost_callback_handler(call):
                     call.id, "Only the admin who asked can confirm this (or it expired — run /sif again).",
                     show_alert=True)
                 return
-            if manager.get_admin_rights(cid):
-                member = await bot.get_chat_member(cid, proxy_owner_id)
-                if member.status not in ("administrator", "creator"):
-                    await bot.answer_callback_query(call.id, "⛔ Only admins can add proxies", show_alert=True)
-                    return
+            if not await is_chat_admin(cid, proxy_owner_id):
+                await bot.answer_callback_query(call.id, "⛔ Only admins can add proxies", show_alert=True)
+                return
 
             from services import proxy as proxy_svc
             from exceptions import duplicateProxy, repeatlyName
@@ -1056,6 +1065,7 @@ async def ghost_callback_handler(call):
                 return
             _ghost_selections[(cid, rc_db_id)] = set()
             _ghost_show_out.discard((cid, rc_db_id))
+            _picker_open(cid, mid, "review")
             markup = _build_ghost_select_keyboard(rc_db_id, in_users, set(), out_users=out_users)
             await bot.answer_callback_query(call.id)
             await safe_edit_text(cid, call.message.message_id, _GHOST_PROMPT, reply_markup=markup)

@@ -1579,8 +1579,11 @@ async def create_scheduled_rollcall(
         raise HTTPException(status_code=403, detail="You are not a web admin for this group.")
 
     # Basic ISO datetime validation
-    import re as _re
-    if not _re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}", body.scheduled_at):
+    # Stored in the one format the scheduler compares as text — "…+05:30" or
+    # milliseconds compared wrong and opened the game hours off.
+    from services.templates import utc_iso
+    fire_at = utc_iso(body.scheduled_at)
+    if fire_at is None:
         raise HTTPException(status_code=422, detail="scheduled_at must be ISO 8601 datetime (e.g. 2026-07-01T09:00:00Z)")
 
     actor_name = "(web admin)"
@@ -1599,7 +1602,7 @@ async def create_scheduled_rollcall(
     from services import templates as _tmpl_svc
     result = _tmpl_svc.schedule_once(
         chat_id,
-        fire_at_iso=body.scheduled_at,
+        fire_at_iso=fire_at,
         title=body.title,
         admin_user_id=actor_user_id, admin_name=actor_name,
         limit=body.limit, location=body.location, fee=body.fee,
@@ -1615,14 +1618,14 @@ async def create_scheduled_rollcall(
     # unlike the historical/Telegram-created rows the GET route below still
     # resolves by repurposed name.
     from functions import format_iso_utc_local
-    _dt_label = format_iso_utc_local(body.scheduled_at, chat.get("timezone") or "Asia/Kolkata")
+    _dt_label = format_iso_utc_local(fire_at, chat.get("timezone") or "Asia/Kolkata")
     await _send_event_notification(
         chat_id,
         f"📅 Rollcall scheduled: \"{body.title}\" at {_dt_label} (by {actor_name}, via web)",
     )
 
     return ScheduledRollcallCreateResponse(
-        id=result["id"], title=body.title, scheduled_at=body.scheduled_at,
+        id=result["id"], title=body.title, scheduled_at=fire_at,
         template_name=result["template_name"], persistent=result["persistent"],
     )
 
@@ -1706,7 +1709,10 @@ async def list_members_for_weblogin(
 
 class _WebloginRequest(BaseModel):
     id_token: str
-    member_name: str
+    member_name: str = ""
+    # Exact: two members can share a first name, and a login link must never
+    # be a guess between them. The page always sends it.
+    user_id: Optional[int] = None
 
 
 class _WebloginResponse(BaseModel):
@@ -1749,18 +1755,21 @@ async def issue_weblogin(
 
     # Resolve member name against chat_members
     needle = body.member_name.strip().lstrip("@").lower()
-    if not needle:
+    if not needle and body.user_id is None:
         raise HTTPException(status_code=400, detail="member_name is required")
     members = _db.get_active_members(chat_id)
-    matched = [
-        m for m in members
-        if (m.get("first_name") or "").lower() == needle
-        or (m.get("username") or "").lower() == needle
-    ]
+    if body.user_id is not None:
+        matched = [m for m in members if m["user_id"] == body.user_id]
+    else:
+        matched = [
+            m for m in members
+            if (m.get("first_name") or "").lower() == needle
+            or (m.get("username") or "").lower() == needle
+        ]
     if not matched:
         raise HTTPException(
             status_code=404,
-            detail=f"No member '{body.member_name}' found in this group's history. They must have voted at least once.",
+            detail=f"No member '{body.member_name or body.user_id}' found in this group's history. They must have voted at least once.",
         )
     if len(matched) > 1:
         names = ", ".join(m.get("first_name") or m.get("username") or str(m["user_id"]) for m in matched)
@@ -1935,32 +1944,32 @@ async def web_ghost_review(
 ) -> WebGhostReviewResponse:
     chat_id, actor_user_id = await _require_web_admin(group_token, body.id_token)
 
-    # The rollcall must belong to THIS group and still be open for review —
-    # without this an admin of any group could post another group's rollcall
-    # id and rewrite its attendance.
-    pending = {int(r["id"]) for r in _db.get_unprocessed_rollcalls(chat_id, days=365)}
-    if body.rollcall_id not in pending:
-        raise HTTPException(
-            status_code=404,
-            detail="That session isn't waiting for review — it may already have been reviewed.",
-        )
-
     selected = set(body.ghost_user_ids) | {str(n) for n in body.ghost_proxy_names}
 
     from services import ghost as ghost_svc
     from services import late_arrivals as late_svc
     from rollcall_manager import manager as _mgr
-    # Late marks only for people on the IN list, never also a no-show — the
-    # same rules as the Telegram review (handlers/ghost.py).
-    in_users = _db.get_rollcall_in_users(body.rollcall_id)
-    in_ids = {u["user_id"] for u in in_users if u.get("user_id") is not None}
-    in_names = {u["proxy_name"] for u in in_users if u.get("proxy_name") is not None}
-    no_show = selected | ghost_svc.recorded(body.rollcall_id)
-    late_ids = [u for u in dict.fromkeys(body.late_user_ids) if u in in_ids and u not in no_show]
-    late_names = [n for n in dict.fromkeys(body.late_proxy_names) if n in in_names and n not in no_show]
     # Reviewing rewrites attendance counters and streaks; serialise it with
     # votes and /erc the same way every other mutating web route does.
     async with _mgr.get_chat_write_lock(chat_id):
+        # The rollcall must belong to THIS group and still be open for review —
+        # without this an admin of any group could post another group's rollcall
+        # id and rewrite its attendance. Checked inside the lock: two admins
+        # pressing Done together must not forgive everyone twice.
+        pending = {int(r["id"]) for r in _db.get_unprocessed_rollcalls(chat_id, days=365)}
+        if body.rollcall_id not in pending:
+            raise HTTPException(
+                status_code=404,
+                detail="That session isn't waiting for review — it may already have been reviewed.",
+            )
+        # Late marks only for people on the IN list, never also a no-show — the
+        # same rules as the Telegram review (handlers/ghost.py).
+        in_users = _db.get_rollcall_in_users(body.rollcall_id)
+        in_ids = {u["user_id"] for u in in_users if u.get("user_id") is not None}
+        in_names = {u["proxy_name"] for u in in_users if u.get("proxy_name") is not None}
+        no_show = selected | ghost_svc.recorded(body.rollcall_id)
+        late_ids = [u for u in dict.fromkeys(body.late_user_ids) if u in in_ids and u not in no_show]
+        late_names = [n for n in dict.fromkeys(body.late_proxy_names) if n in in_names and n not in no_show]
         result = ghost_svc.review_session(chat_id, body.rollcall_id, selected)
         for uid in late_ids:
             late_svc.set_late(chat_id, body.rollcall_id, user_id=uid, late=True, marked_by=actor_user_id)
@@ -2109,11 +2118,13 @@ async def web_member_stats(
             display = next((e["display_name"] for e in stats_svc.leaderboard(chat_id, limit=100)["entries"]
                             if e.get("user_id") == user_id), "") or "Member"
     elif name:
-        resolved = stats_svc.resolve_user(chat_id, name.strip())
-        if not resolved or resolved[0] != "proxy":
+        # Always a guest here (members come by id), so never resolved against
+        # members: a guest called "Amit" is still found in Amit's group.
+        guest = name.strip()
+        if not _db.find_proxy_in_chat(chat_id, guest):
             raise HTTPException(status_code=404, detail="No stats for that name in this group.")
-        p = stats_svc.member_stats(chat_id, proxy_name=resolved[1])
-        display, kind = resolved[2] or resolved[1], "proxy"
+        p = stats_svc.member_stats(chat_id, proxy_name=guest)
+        display, kind = guest, "proxy"
     else:
         raise HTTPException(status_code=422, detail="Pick a member.")
     if not p:

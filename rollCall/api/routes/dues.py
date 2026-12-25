@@ -338,8 +338,7 @@ async def enable_dues(
     actor_uid = await _require_admin(chat_id, body.id_token)
     actor_name = _actor_name(chat_id, actor_uid)
 
-    _db.update_chat_settings(chat_id, dues_enabled=1)
-    dues_svc.seed_default_penalty_tiers(chat_id)
+    dues_svc.enable(chat_id)
     _db.log_admin_action(chat_id, actor_uid, actor_name, "enable_dues")
     await _announce(chat_id, f"✅ Dues & Treasury enabled (by {actor_name}, via web)")
 
@@ -681,7 +680,11 @@ async def game_collector(
         dues_svc.game_preview(chat_id, rollcall_id)
         ident, name = _in_player_identity(rollcall_id, body.user_id, None)
         import money as _m
-        remembered = _db.get_last_collector_upi(chat_id, ident) if _m.upi_ok(chat_id) else None
+        # Only for a NEW collector: ticking "paid the ground" must not put an
+        # old address back over the one given for this game.
+        current = (_db.get_rollcall_in_chat(rollcall_id, chat_id) or {}).get("collector_uid")
+        remembered = (_db.get_last_collector_upi(chat_id, ident)
+                      if ident != current and _m.upi_ok(chat_id) else None)
         result = dues_svc.set_collector(
             chat_id, name, body.paid_ground, actor_uid, _actor_name(chat_id, actor_uid),
             rollcall_id=rollcall_id, known_identity=ident, collector_upi=remembered)
@@ -881,11 +884,11 @@ async def update_settings(
     actor_uid = await _require_admin(chat_id, body.id_token)
     actor_name = _actor_name(chat_id, actor_uid)
 
-    if body.upi_vpa is not None:
-        dues_svc.set_upi(chat_id, body.upi_vpa, actor_uid, actor_name)
     if body.currency is not None:
         # First, so a step/handle in the same request is read in the new currency.
         dues_svc.set_currency(chat_id, body.currency, actor_uid, actor_name)
+    if body.upi_vpa is not None:
+        dues_svc.set_upi(chat_id, body.upi_vpa, actor_uid, actor_name)
     if body.dues_round_step is not None:
         dues_svc.set_round_step(chat_id, body.dues_round_step, actor_uid, actor_name)
     if body.dues_self_paid_mode is not None:

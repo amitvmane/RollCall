@@ -792,10 +792,16 @@ def member_stats(chat_id: int, *, user_id: Optional[int] = None, proxy_name: Opt
     if total_participants is None:
         gs = group_stats(chat_id)
         total_participants = gs["real_participants"] + gs["proxy_participants"]
+    # The board lists a merged guest under the person they are, and a guest
+    # name in one spelling whatever capitals were asked for.
+    from services.identity import resolve_canonical
+    who = resolve_canonical(chat_id, user_id=user_id or None, proxy_name=proxy_name)
+    guest = (who["proxy_name"] or "").casefold()
     rank = None
     for entry in leaderboard(chat_id, limit=10_000)["entries"]:
-        if (user_id and entry.get("user_id") == user_id) or (
-                proxy_name and entry.get("kind") == "proxy" and entry.get("display_name") == proxy_name):
+        if (who["kind"] == "user" and entry.get("user_id") == who["user_id"]) or (
+                who["kind"] == "proxy" and entry.get("kind") == "proxy"
+                and (entry.get("display_name") or "").casefold() == guest):
             rank = entry["rank"]
             break
     p["rank"] = rank
@@ -849,10 +855,13 @@ def web_group_stats(
         # An unverified name only ever reaches proxy (guest) stats. Another
         # member's record is for signed-in members of this group, through
         # member_stats() behind its own route — ?name=@alice used to hand
-        # anyone holding the group link Alice's record.
-        resolved = resolve_user(chat_id, lookup_name.strip())
-        if resolved and resolved[0] == "proxy":
-            personal = member_stats(chat_id, proxy_name=resolved[1], total_participants=total_pax,
+        # anyone holding the group link Alice's record. A guest name merged
+        # into a member IS that member's record, so it isn't shown either.
+        from services.identity import resolve_canonical
+        guest = lookup_name.strip()
+        if (find_proxy_in_chat(chat_id, guest)
+                and resolve_canonical(chat_id, proxy_name=guest)["kind"] == "proxy"):
+            personal = member_stats(chat_id, proxy_name=guest, total_participants=total_pax,
                                     require_record=False)
 
     return {

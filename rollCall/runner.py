@@ -342,6 +342,9 @@ async def health_check(request):
         problems.append("template_scheduler_dead")
     if not prune_ok:
         problems.append("memory_prune_dead")
+    # Not started yet (None) is startup, not a fault.
+    if _health_state["live_sync_task"] is not None and not _task_alive(_health_state["live_sync_task"]):
+        problems.append("live_sync_dead")
 
     # Is the bot actually RECEIVING anything? Every signal above answers
     # "is this subsystem alive"; none answered the one thing the bot exists

@@ -116,17 +116,16 @@ class TestGetAliasGroup(unittest.TestCase):
 
 class TestListIdentityGroups(unittest.TestCase):
 
-    def _link_for(self, name):
-        links = {
-            "rex": {"canonical_user_id": 999, "canonical_proxy_name": None},
-            "aju": {"canonical_user_id": None, "canonical_proxy_name": "Ajay"},
-        }
-        return links.get(name.lower())
+    @staticmethod
+    def _linked(*rows):
+        """db.list_identity_links with only 'linked' rows."""
+        return lambda chat_id, status: list(rows) if status == "linked" else []
 
     def test_groups_sorted_alphabetically_by_display_name(self):
         with patch("services.identity.db.get_all_proxy_names", return_value=["Rex", "Aju", "Ajay"]), \
-             patch("services.identity.db.list_identity_links", return_value=[]), \
-             patch("services.identity.db.get_identity_link", side_effect=lambda chat_id, name: self._link_for(name)), \
+             patch("services.identity.db.list_identity_links", side_effect=self._linked(
+                 {"alias_proxy_name": "Rex", "canonical_user_id": 999, "canonical_proxy_name": None},
+                 {"alias_proxy_name": "Aju", "canonical_user_id": None, "canonical_proxy_name": "Ajay"})), \
              patch("services.identity.db.get_member_display_info",
                    return_value={"first_name": "Zara", "username": None}):
             result = identity.list_identity_groups(1)
@@ -139,16 +138,11 @@ class TestListIdentityGroups(unittest.TestCase):
         identity_links row (the alias-uniqueness index is case-insensitive,
         so a second case variant can't get a separate row) — both must
         still show up as aliases, not silently vanish."""
-        def link_for(chat_id, name):
-            # Only "Amit" (exact case) has a stored row; "amit" resolves to
-            # the same canonical purely via case-insensitive SQL matching,
-            # which this mock simulates by keying on the lowercased name.
-            if name.lower() == "amit":
-                return {"canonical_user_id": None, "canonical_proxy_name": "Zed"}
-            return None
+        # Only "Amit" (exact case) has a stored row.
+        linked = self._linked({"alias_proxy_name": "Amit", "canonical_user_id": None,
+                               "canonical_proxy_name": "Zed"})
         with patch("services.identity.db.get_all_proxy_names", return_value=["amit", "Amit", "Zed"]), \
-             patch("services.identity.db.list_identity_links", return_value=[]), \
-             patch("services.identity.db.get_identity_link", side_effect=link_for):
+             patch("services.identity.db.list_identity_links", side_effect=linked):
             result = identity.list_identity_groups(1)
         self.assertEqual(len(result), 1)
         self.assertEqual(set(result[0]["aliases"]), {"amit", "Amit"})
@@ -281,10 +275,11 @@ class TestListAllIdentities(unittest.TestCase):
         self.assertEqual(result[0]["merged_into"], None)
 
     def test_merged_proxy_shows_target(self):
-        link = {"canonical_user_id": 999, "canonical_proxy_name": None}
+        link = {"alias_proxy_name": "Rex", "canonical_user_id": 999, "canonical_proxy_name": None}
         with patch("services.identity.db.get_active_members", return_value=[]), \
              patch("services.identity.db.get_all_proxy_names", return_value=["Rex"]), \
-             patch("services.identity.db.get_identity_link", return_value=link):
+             patch("services.identity.db.list_identity_links",
+                   side_effect=lambda chat_id, status: [link] if status == "linked" else []):
             result = identity.list_all_identities(1)
         self.assertEqual(result[0]["merged_into"], {"kind": "user", "user_id": 999, "proxy_name": None})
 
@@ -396,7 +391,8 @@ class TestAutoMergeExactDuplicates(unittest.TestCase):
         with patch("services.identity.db.get_all_proxy_names", return_value=["amit", "Amit"]), \
              patch("services.identity.db.get_active_members", return_value=[]), \
              patch("services.identity.db.list_identity_links",
-                   side_effect=lambda chat_id, status: [{"alias_proxy_name": "amit"}]
+                   side_effect=lambda chat_id, status: [
+                       {"alias_proxy_name": "amit", "canonical_user_id": None, "canonical_proxy_name": "Amit"}]
                    if status == "linked" else []), \
              patch("services.identity.db.upsert_identity_link") as mock_upsert, \
              patch("services.identity.db.get_identity_link", return_value=None), \

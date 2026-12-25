@@ -202,8 +202,7 @@ def vote_in_locked(chat_id, user_id, first_name, username=None, comment=None,
     if isinstance(user.user_id, int):
         upsert_chat_member(chat_id, user.user_id, first_name, username)
 
-    result = rc.addIn(user)
-    rc.save()
+    result = rc.addIn(user)   # writes the vote itself; nothing else on the rollcall changed
 
     rc_db_id = _rc_db_id(rc)
     if result not in ("AB", "AC", "AU", "AW", "AUW") and rc_db_id is not None and isinstance(user.user_id, int):
@@ -278,8 +277,7 @@ def vote_out_locked(chat_id, user_id, first_name, username=None, comment=None,
         upsert_chat_member(chat_id, user.user_id, first_name, username)
 
     was_in = any(u.user_id == user.user_id for u in rc.inList)
-    result = rc.addOut(user)
-    rc.save()
+    result = rc.addOut(user)   # writes the vote itself; nothing else on the rollcall changed
 
     rc_db_id = _rc_db_id(rc)
     if result not in ("AB", "AU") and rc_db_id is not None and isinstance(user.user_id, int):
@@ -359,8 +357,7 @@ def vote_maybe_locked(chat_id, user_id, first_name, username=None, comment=None,
         upsert_chat_member(chat_id, user.user_id, first_name, username)
 
     was_in = any(u.user_id == user.user_id for u in rc.inList)
-    result = rc.addMaybe(user)
-    rc.save()
+    result = rc.addMaybe(user)   # writes the vote itself; nothing else on the rollcall changed
 
     rc_db_id = _rc_db_id(rc)
     if result not in ("AB", "AU") and rc_db_id is not None and isinstance(user.user_id, int):

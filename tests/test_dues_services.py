@@ -1213,7 +1213,8 @@ class TestSetCollector(unittest.TestCase):
             r = set_collector(1, "ravi", paid_ground=False, admin_uid=99, admin_name="Admin")
         self.assertEqual(r["collector_uid"], 55)
         update_rc.assert_called_once_with(
-            77, collector_uid=55, collector_name="Ravi", collector_paid_ground=0
+            77, collector_uid=55, collector_name="Ravi", collector_paid_ground=0,
+            collector_upi=None,
         )
 
     def test_post_close_updates_closure(self):
@@ -1226,7 +1227,7 @@ class TestSetCollector(unittest.TestCase):
             get_latest_game_closure=MagicMock(return_value=closure),
         ), patch("services.dues.manager", mgr):
             r = set_collector(1, "ravi", paid_ground=True, admin_uid=99, admin_name="Admin")
-        update_cl.assert_called_once_with(88, 55, "Ravi", collector_paid_ground=1, collector_upi=None)
+        update_cl.assert_called_once_with(88, 55, "Ravi", collector_paid_ground=1, collector_upi="")
         self.assertEqual(r["collector_paid_ground"], 1)
 
     def test_proxy_user_raises(self):
@@ -1700,8 +1701,8 @@ class TestSetCollectorUPI(unittest.TestCase):
             collector_paid_ground=0, collector_upi="ravi@ybl"
         )
 
-    def test_pre_close_no_upi_kwarg_when_not_provided(self):
-        """When collector_upi is None, update_rollcall is called without the kwarg."""
+    def test_pre_close_new_collector_never_keeps_the_last_ones_upi(self):
+        """No address given for a NEW collector clears the previous one's."""
         from services.dues import set_collector
         rc = _make_rc(rc_id=77)
         mgr = _make_manager([rc])
@@ -1710,7 +1711,7 @@ class TestSetCollectorUPI(unittest.TestCase):
              patch("services.dues.manager", mgr):
             set_collector(1, "ravi", paid_ground=False, admin_uid=99, admin_name="Admin")
         kwargs = update_rc.call_args.kwargs
-        self.assertNotIn("collector_upi", kwargs)
+        self.assertIsNone(kwargs["collector_upi"])
 
     def test_post_close_stores_collector_upi_in_closure(self):
         from services.dues import set_collector

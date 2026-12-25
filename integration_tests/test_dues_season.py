@@ -65,6 +65,7 @@ class SeasonBase(IntegrationBase):
     async def _play_and_end(self, title="Game", fee="300", n_in=3, bump=120):
         rc = await self.start_rc(title)
         rc.event_fee = fee
+        rc.save()
         rc_db_id = rc.db_id
         for u in USERS[:n_in]:
             await self.vote_in(u)
@@ -194,6 +195,7 @@ class TestCollectorUpiMemoryE2E(SeasonBase):
         # Game 1: User1 collects with a personal UPI, game settles → history
         rc1 = await self.start_rc("Game 1")
         rc1.event_fee = "300"
+        rc1.save()
         for u in USERS[:3]:
             await self.vote_in(u)
         await self.dues_set_collector(self.msg("/set_collector user1 user1@okbank", ADMIN_USER))
@@ -203,11 +205,12 @@ class TestCollectorUpiMemoryE2E(SeasonBase):
         # Game 2: pick the same collector from the panel → memory card appears
         rc2 = await self.start_rc("Game 2")
         rc2.event_fee = "300"
+        rc2.save()
         for u in USERS[:3]:
             await self.vote_in(u)
         get_mock_bot().send_message.reset_mock()
         await self.pick_collector_callback(
-            self.call(f"pickcol_0_{USERS[0]['id']}", ADMIN_USER))
+            self.call(f"pickcol_{self.rc(0).id}_{USERS[0]['id']}", ADMIN_USER))
         offer = next((t for t in self.sent_texts() if "user1@okbank" in t), None)
         self.assertIsNotNone(offer, f"UPI memory card not offered: {self.sent_texts()}")
         (card_key,) = [k for k in self.pending_colupi if k[0] == CHAT_ID]
@@ -221,11 +224,12 @@ class TestCollectorUpiMemoryE2E(SeasonBase):
         _enable()
         rc = await self.start_rc("Game 1")
         rc.event_fee = "300"
+        rc.save()
         for u in USERS[:3]:
             await self.vote_in(u)
         get_mock_bot().send_message.reset_mock()
         await self.pick_collector_callback(
-            self.call(f"pickcol_0_{USERS[1]['id']}", ADMIN_USER))
+            self.call(f"pickcol_{self.rc(0).id}_{USERS[1]['id']}", ADMIN_USER))
         self.assertEqual(self.pending_colupi, {})
         self.assertFalse(any("usual UPI" in t for t in self.sent_texts()))
 

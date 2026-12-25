@@ -1,6 +1,8 @@
+import functools
 import logging
 import asyncio
 import uuid
+from contextlib import contextmanager
 from exceptions import *
 from functions import *
 from datetime import datetime, timezone
@@ -53,14 +55,23 @@ def _parse_db_datetime(value):
     raise TypeError(f"Unsupported datetime value type: {type(value)}")
 
 
+def _all_or_nothing(vote):
+    @functools.wraps(vote)
+    def wrapper(self, user):
+        with self.all_or_nothing():
+            return vote(self, user)
+    return wrapper
+
+
 class RollCall:
-    def __init__(self, title, chat_id=None, db_id=None):
+    def __init__(self, title, chat_id=None, db_id=None, row=None):
         """
-        Initialize RollCall either from database (db_id) or create new (chat_id + title)
+        Initialize RollCall either from database (db_id) or create new (chat_id + title).
+        row: the rollcalls row, when the caller already has it.
         """
         if db_id:
             # Load existing rollcall from database
-            self._load_from_db(db_id)
+            self._load_from_db(db_id, row)
         else:
             # Create new rollcall
             self.title = title
@@ -95,9 +106,36 @@ class RollCall:
             self.reminder_before_close_sent = False
             self.reminder_after_open_sent = False
 
-    def _load_from_db(self, db_id):
+    @contextmanager
+    def all_or_nothing(self):
+        """For a change to the lists: they change in memory first, then the
+        rows are written. If a write fails the person is told it failed — so
+        the lists must not keep the change (they would show a vote the
+        database doesn't have, gone at the next restart). Re-reads the
+        rollcall, or, if the database can't be read either, puts the lists
+        back as they were."""
+        lists = {k: list(getattr(self, k)) for k in
+                 ("inList", "outList", "maybeList", "waitList", "allNames")}
+        limit = self.inListLimit
+        people = [(u, u.name, u.comment) for u in self.allNames]
+        try:
+            yield
+        except Exception:
+            try:
+                self._load_from_db(self.id)
+            except Exception:
+                logging.warning("rollcall %s: a change failed and the lists could not be re-read; "
+                                "put back as they were", self.id)
+                for k, v in lists.items():
+                    setattr(self, k, v)
+                self.inListLimit = limit
+                for u, name, comment in people:
+                    u.name, u.comment = name, comment
+            raise
+
+    def _load_from_db(self, db_id, row=None):
         """Load rollcall data from database"""
-        data = db.get_rollcall(db_id)
+        data = row or db.get_rollcall(db_id)
         if not data:
             raise Exception(f"RollCall with ID {db_id} not found")
         
@@ -130,86 +168,73 @@ class RollCall:
         self._load_users_from_db()
 
     def _load_users_from_db(self):
-        """Load all users from database preserving true join order across real and proxy users."""
-        self.inList   = []
-        self.outList  = []
-        self.maybeList = []
-        self.waitList  = []
-        self.allNames  = []
-        self.proxy_owners = {}
+        """Load all users from database preserving true join order across real and proxy users.
 
-        # Pre-fetch all proxy names to detect display name conflicts
-        all_proxy_names = set()
-        for status in ['in', 'out', 'maybe', 'waitlist']:
-            for proxy_data in db.get_proxy_users_by_status(self.id, status):
-                all_proxy_names.add(proxy_data['name'])
+        Everything is read first and assigned at the end: a read that fails
+        raises and leaves the lists in memory exactly as they were."""
+        guests = [(status, p) for status in ('in', 'out', 'maybe', 'waitlist')
+                  for p in db.get_proxy_users_by_status(self.id, status)]
+        members = db.get_all_users(self.id)
 
         STATUS_ORDER = {'in': 1, 'out': 2, 'maybe': 3, 'waitlist': 4}
-        combined = []  # list of (status_order, pos, created_at, user_object)
+        POS = {'in': 'in_pos', 'out': 'out_pos', 'waitlist': 'wait_pos'}
 
-        # --- Real users ---
-        for user_data in db.get_all_users(self.id):
+        def _key(status, row):
+            pos = (row.get(POS[status]) or 0) if status in POS else 0
+            return STATUS_ORDER.get(status, 5), pos, row.get('created_at') or ''
+
+        # Namesakes get the label the vote itself gave them (User.__init__ /
+        # _resolve_display_name_conflict): a member sharing a guest's name is
+        # always labelled; of several members with one name, the first to
+        # vote keeps it plain. Worked out in the order they first voted, so a
+        # restart shows the same list as before it.
+        guest_names = {p['name'] for _, p in guests}
+        taken = set()
+        labels = {}
+        for row in sorted(members, key=lambda r: r.get('id') or 0):
+            name, username = row['first_name'], row['username']
+            if name in guest_names:
+                name = f"{name} ({username or 'real'})"
+            elif name in taken:
+                name = f"{name} ({username or row['user_id']})"
+            taken.add(row['first_name'])
+            labels[row['user_id']] = name
+
+        combined = []  # (sort key, user, status)
+        for row in members:
             user = User.__new__(User)
-            user.user_id    = user_data['user_id']
-            user.first_name = user_data['first_name']
-            user.username   = user_data['username']
-            user.comment    = user_data['comment'] or ''
-            if user_data['first_name'] in all_proxy_names and user_data['username']:
-                user.name = f"{user_data['first_name']} ({user_data['username']})"
-            else:
-                user.name = user_data['first_name']
+            user.user_id    = row['user_id']
+            user.first_name = row['first_name']
+            user.username   = row['username']
+            user.comment    = row['comment'] or ''
+            user.name       = labels[row['user_id']]
+            combined.append((_key(row['status'], row), user, row['status']))
 
-            status = user_data['status']
-            if status == 'in':
-                pos = user_data.get('in_pos') or 0
-            elif status == 'out':
-                pos = user_data.get('out_pos') or 0
-            elif status == 'waitlist':
-                pos = user_data.get('wait_pos') or 0
-            else:
-                pos = 0
+        proxy_owners = {}
+        for status, row in guests:
+            user = User.__new__(User)
+            user.user_id    = row['name']
+            user.first_name = row['name']
+            user.name       = row['name']
+            user.username   = None
+            user.comment    = row['comment'] or ''
+            combined.append((_key(status, row), user, status))
+            if row.get('proxy_owner_id') is not None:
+                proxy_owners[user.user_id] = row['proxy_owner_id']
 
-            combined.append((STATUS_ORDER.get(status, 5), pos, user_data.get('created_at', ''), user, status))
+        # Status bucket → position → created_at (fallback).
+        combined.sort(key=lambda x: x[0])
+        lists = {'in': [], 'out': [], 'maybe': [], 'waitlist': []}
+        for _, user, status in combined:
+            if status in lists:
+                lists[status].append(user)
 
-        # --- Proxy users ---
-        for status in ['in', 'out', 'maybe', 'waitlist']:
-            for proxy_data in db.get_proxy_users_by_status(self.id, status):
-                user = User.__new__(User)
-                user.user_id    = proxy_data['name']
-                user.first_name = proxy_data['name']
-                user.name       = proxy_data['name']
-                user.username   = None
-                user.comment    = proxy_data['comment'] or ''
-
-                if status == 'in':
-                    pos = proxy_data.get('in_pos') or 0
-                elif status == 'out':
-                    pos = proxy_data.get('out_pos') or 0
-                elif status == 'waitlist':
-                    pos = proxy_data.get('wait_pos') or 0
-                else:
-                    pos = 0
-
-                combined.append((STATUS_ORDER.get(status, 5), pos, proxy_data.get('created_at', ''), user, status))
-
-                owner_id = proxy_data.get('proxy_owner_id')
-                if owner_id is not None:
-                    self.proxy_owners[user.user_id] = owner_id
-
-        # Sort by: status bucket → position → created_at (fallback)
-        combined.sort(key=lambda x: (x[0], x[1], x[2] or ''))
-
-        # Distribute into lists
-        for _, _, _, user, status in combined:
-            if status == 'in':
-                self.inList.append(user)
-            elif status == 'out':
-                self.outList.append(user)
-            elif status == 'maybe':
-                self.maybeList.append(user)
-            elif status == 'waitlist':
-                self.waitList.append(user)
-            self.allNames.append(user)
+        self.inList    = lists['in']
+        self.outList   = lists['out']
+        self.maybeList = lists['maybe']
+        self.waitList  = lists['waitlist']
+        self.allNames  = [user for _, user, _ in combined]
+        self.proxy_owners = proxy_owners
 
     def _get_user_current_status(self, user):
         """Return current status string for a user object."""
@@ -276,42 +301,37 @@ class RollCall:
                     web_token=self.web_token,
                 )
         
+    @staticmethod
+    def _names(users, notes=None) -> str:
+        """The numbered names of one list. notes: longest note to print
+        (None = whole, 0 = no notes) — see allList."""
+        lines = []
+        for i, u in enumerate(users, 1):
+            note = getattr(u, "comment", "") or ""
+            if notes is None or len(note) <= notes:
+                lines.append(f"{i}. {u}\n")
+            else:
+                lines.append(f"{i}. {u.name}" + (f" ({note[:notes].rstrip()}…)" if notes else "") + "\n")
+        return "".join(lines)
+
     # RETURN INLIST
-    def inListText(self):
-        txt = f'In:\n'
-        i = 0
-        for user in self.inList:
-            i += 1
-            txt += f"{i}. {user}\n"
-        return txt + '\n' if len(self.inList) > 0 else "In:\nNobody\n\n"
-    
+    def inListText(self, notes=None):
+        return f"In:\n{self._names(self.inList, notes)}\n" if self.inList else "In:\nNobody\n\n"
+
     # RETURN OUTLIST
-    def outListText(self):
-        txt = f'Out:\n'
-        i = 0
-        for user in self.outList:
-            i += 1
-            txt += f"{i}. {user}\n"
-        return txt + '\n' if len(self.outList) > 0 else "Out:\nNobody\n\n"
-    
+    def outListText(self, notes=None):
+        return f"Out:\n{self._names(self.outList, notes)}\n" if self.outList else "Out:\nNobody\n\n"
+
     # RETURN MAYBELIST
-    def maybeListText(self):
-        txt = f'Maybe:\n'
-        i = 0
-        for user in self.maybeList:
-            i += 1
-            txt += f"{i}. {user}\n"
-        return txt + '\n' if len(self.maybeList) > 0 else "Maybe:\nNobody\n\n"
-    
+    def maybeListText(self, notes=None):
+        return f"Maybe:\n{self._names(self.maybeList, notes)}\n" if self.maybeList else "Maybe:\nNobody\n\n"
+
     # RETURN WAITLIST
-    def waitListText(self):
-        txt = f'Waiting:\n'
-        i = 0
-        for user in self.waitList:
-            i += 1
-            txt += f"{i}. {user}\n"
-        return (txt + '\n' if len(self.waitList) > 0 else "Waiting:\nNobody") if self.inListLimit != None else ""
-    
+    def waitListText(self, notes=None):
+        if self.inListLimit is None:
+            return ""
+        return f"Waiting:\n{self._names(self.waitList, notes)}\n" if self.waitList else "Waiting:\nNobody"
+
     # RETURN ALL THE STATES
     def _heading(self) -> str:
         """Title, ID and the details block (services.common.rollcall_details)
@@ -319,31 +339,42 @@ class RollCall:
         from services.common import rollcall_details_text
         return "Title: " + self.title + "\nID: __RCID__\n" + rollcall_details_text(self) + "\n\n"
 
-    def allList(self):
-        """The panel: heading, then IN / OUT / MAYBE / WAITING (non-empty ones)."""
+    def allList(self, notes=None):
+        """The panel: heading, then IN / OUT / MAYBE / WAITING (non-empty ones).
+        notes cuts every note to that many characters (0 = none): the panel is
+        ONE Telegram message, and names must not be lost to long notes."""
         return (self._heading()
-                + (self.inListText() if self.inListText() != 'In:\nNobody\n\n' else '')
-                + (self.outListText() if self.outListText() != 'Out:\nNobody\n\n' else '')
-                + (self.maybeListText() if self.maybeListText() != 'Maybe:\nNobody\n\n' else '')
-                + (self.waitListText() if self.waitListText() != 'Waiting:\nNobody' else '')).rstrip("\n")
+                + (self.inListText(notes) if self.inList else '')
+                + (self.outListText(notes) if self.outList else '')
+                + (self.maybeListText(notes) if self.maybeList else '')
+                + (self.waitListText(notes) if self.waitList else '')).rstrip("\n")
+
+    def per_head_fee(self):
+        """The fee split over the IN list, as text ("120.5"), or None.
+
+        Same reading of the fee text as dues (first amount), not every digit
+        joined — "600 + 200" was split as 600200. An amount it can't read
+        (or nobody IN) gives no per-head figure rather than a wrong one.
+        The web page shows this value too, never its own reading."""
+        if not self.event_fee or not self.inList:
+            return None
+        from services.dues import parse_fee_amount
+        import money as _money
+        _cid = getattr(self, "chat_id", None)
+        _dec = _money.decimals(_cid) if _cid is not None else 0
+        _fee_num = parse_fee_amount(self.event_fee, _dec)
+        if _fee_num is None:
+            return None
+        # The fee is read in the group's stored units (cents for USD); the
+        # per-head figure is shown in whole units, 2 places at most.
+        return f"{_fee_num / (10 ** _dec) / len(self.inList):.2f}".rstrip("0").rstrip(".")
 
     # RETURN THE FINISH LIST (ONLY IN ERC COMMAND)
     def finishList(self):
         """The end-of-game summary: the panel's heading, then the per-head
         fee, then the lists. When the game had teams they replace the IN
         list (services.teams.summary_section)."""
-        # Same reading of the fee text as dues (first amount), not every digit
-        # joined — "600 + 200" was split as 600200. An amount it can't read
-        # (or nobody IN) shows no per-head figure rather than a wrong one.
-        from services.dues import parse_fee_amount
-        import money as _money
-        _cid = getattr(self, "chat_id", None)
-        _dec = _money.decimals(_cid) if _cid is not None else 0
-        _fee_num = parse_fee_amount(self.event_fee, _dec)
-        # The fee is read in the group's stored units (cents for USD); the
-        # per-head figure is shown in whole units, 2 places at most, as before.
-        _ind_fee = (f"{_fee_num / (10 ** _dec) / len(self.inList):.2f}".rstrip("0").rstrip(".")
-                    if _fee_num is not None and len(self.inList) > 0 else None)
+        _ind_fee = self.per_head_fee()
         from services.teams import summary_section
         _in_section = summary_section(self) or self.inListText()
         if self.event_fee is not None:
@@ -383,6 +414,7 @@ class RollCall:
             logging.exception("delete_user: unexpected error")
             return False
 
+    @_all_or_nothing
     def addIn(self, user):
         logging.debug(f"allNames: {[repr(u) for u in self.allNames]}")
         if type(user.user_id) == str:
@@ -462,6 +494,7 @@ class RollCall:
 
 
     # ADD A NEW USER TO OUT LIST
+    @_all_or_nothing
     def addOut(self, user):
         logging.debug(f"allNames: {[repr(u) for u in self.allNames]}")
         if type(user.user_id) == str:
@@ -521,6 +554,7 @@ class RollCall:
         logging.info(f"[{_ts()}] [RC #{self.id} '{self.title}'] {repr(user)} → OUT")
 
     # ADD A NEW USER TO MAYBE LIST
+    @_all_or_nothing
     def addMaybe(self, user):
         logging.debug(f"allNames: {[repr(u) for u in self.allNames]}")
         if type(user.user_id) == str:

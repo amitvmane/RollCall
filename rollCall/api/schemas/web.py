@@ -106,6 +106,7 @@ class WebRollcallResponse(BaseModel):
     limit: Optional[int] = None
     location: Optional[str] = None
     fee: Optional[str] = None
+    fee_per_head: Optional[str] = Field(None, description="The fee split over the IN list; null when it can't be read or nobody is IN")
     weather: Optional[str] = None
     teams: Optional[WebTeams] = None
     in_list: list[WebUser] = Field(default_factory=list, alias="in")
@@ -131,6 +132,9 @@ class UpcomingRollcall(BaseModel):
     # the exact fire time, as opposed to schedule_day/schedule_time's
     # "next occurrence of this weekday" for a recurring template.
     scheduled_at: Optional[str] = None
+    # When it opens next (UTC ISO), whatever the recurrence — worked out in
+    # the group's timezone by the scheduler's own rule. The page shows this.
+    next_open_at: Optional[str] = None
 
 
 class WebGroupResponse(BaseModel):
@@ -556,6 +560,7 @@ class WebTemplateResponse(BaseModel):
     event_time: Optional[str] = None
     last_scheduled_date: Optional[str] = None
     schedule_expires_at: Optional[str] = None
+    next_open_at: Optional[str] = Field(None, description="When the schedule opens it next, UTC ISO")
 
 
 class WebCanonicalRef(BaseModel):

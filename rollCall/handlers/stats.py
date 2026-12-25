@@ -14,6 +14,7 @@ from rollcall_manager import manager
 from services import ghost as ghost_svc
 from services import stats as stats_svc
 from services.voting import LATE_DROP_HOURS
+from utils.text import split_for_telegram
 
 
 def _esc(text: str) -> str:
@@ -125,7 +126,8 @@ async def stats_command(message):
         else:
             out = _fmt_personal_stats(stats_svc.personal_stats(cid, target_user_id), display_name)
 
-        await bot.send_message(cid, out, parse_mode="Markdown")
+        for piece in split_for_telegram(out):       # a long 👻 board
+            await bot.send_message(cid, piece, parse_mode="Markdown")
     except Exception:
         logging.exception("Error in /stats")
         await bot.send_message(cid, "Error while fetching stats, please try again later.")
@@ -418,7 +420,7 @@ async def summary_command(message):
         if not data["session_count"]:
             await bot.send_message(
                 cid,
-                f"No sessions in the last {days} days. Start one with /rc!"
+                f"No sessions in the last {days} days. Start one with /src!"
             )
             return
 

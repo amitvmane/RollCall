@@ -7,8 +7,13 @@ against faithful structures. The merge script uses only stdlib sqlite3, so it
 is independent of the (mocked) bot `db` module.
 """
 
+import contextlib
+import gzip
+import io
 import os
+import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -201,6 +206,84 @@ class TestMergeDb(unittest.TestCase):
     def test_dry_run_writes_nothing(self):
         merge_db.merge(self.current, self.history, self.output, dry_run=True)
         self.assertFalse(os.path.exists(self.output))
+
+    def test_commits_still_in_the_write_ahead_log_are_merged(self):
+        """A live database keeps its latest commits in current.db-wal."""
+        live = sqlite3.connect(self.current)
+        live.execute("PRAGMA journal_mode=WAL")
+        live.execute("PRAGMA wal_autocheckpoint=0")
+        live.execute("INSERT INTO rollcalls (id, chat_id, title) VALUES (9, 100, 'Just now')")
+        live.commit()
+        try:
+            merge_db.merge(self.current, self.history, self.output, dry_run=False)
+        finally:
+            live.close()
+        self.assertEqual(self._q("SELECT COUNT(*) FROM rollcalls WHERE title = 'Just now'")[0][0], 1)
+
+    def test_says_which_tables_it_leaves_behind(self):
+        _exec(self.history, "CREATE TABLE dues_entries (id INTEGER PRIMARY KEY, amount INTEGER)")
+        _exec(self.history, "INSERT INTO dues_entries (amount) VALUES (100)")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            merge_db.merge(self.current, self.history, self.output, dry_run=True)
+        self.assertRegex(out.getvalue(), r"NOT carried over[^$]*dues_entries +1")
+
+
+@unittest.skipUnless(shutil.which("gunzip"), "needs gunzip")
+class TestRestoreScript(unittest.TestCase):
+    """scripts/restore_db.sh, run for real on throwaway files."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        self.db = os.path.join(self.dir, "rollcall.db")
+
+    def _restore(self, src):
+        script = os.path.join(os.path.dirname(__file__), "..", "scripts", "restore_db.sh")
+        return subprocess.run(["sh", script, src], env={**os.environ, "BACKUP_DB_PATH": self.db},
+                              capture_output=True, text=True)
+
+    def _titles(self, path):
+        conn = sqlite3.connect(path)
+        try:
+            return [r[0] for r in conn.execute("SELECT t FROM x ORDER BY t")]
+        finally:
+            conn.close()
+
+    def _crashed_db(self):
+        """A database whose last commit is only in its -wal, as after a crash."""
+        src = os.path.join(self.dir, "live.db")
+        conn = sqlite3.connect(src)
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA wal_autocheckpoint=0")
+        conn.execute("CREATE TABLE x (t TEXT)")
+        conn.execute("INSERT INTO x VALUES ('latest')")
+        conn.commit()
+        shutil.copy(src, self.db), shutil.copy(src + "-wal", self.db + "-wal")
+        conn.close()
+
+    def test_restores_and_the_safety_copy_has_the_latest_commits(self):
+        self._crashed_db()
+        snap = os.path.join(self.dir, "snap.db")
+        conn = sqlite3.connect(snap)
+        conn.execute("CREATE TABLE x (t TEXT)")
+        conn.execute("INSERT INTO x VALUES ('snapshot')")
+        conn.commit(), conn.close()
+        with open(snap, "rb") as f, gzip.open(snap + ".gz", "wb") as g:
+            g.write(f.read())
+        r = self._restore(snap + ".gz")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self._titles(self.db), ["snapshot"])
+        safety = next(f for f in os.listdir(self.dir) if ".pre-restore-" in f and not f.endswith("-wal"))
+        self.assertEqual(self._titles(os.path.join(self.dir, safety)), ["latest"])
+
+    def test_a_damaged_snapshot_leaves_the_database_as_it_was(self):
+        self._crashed_db()
+        bad = os.path.join(self.dir, "bad.db.gz")
+        with open(bad, "wb") as f:
+            f.write(gzip.compress(b"x" * 100000)[:60])
+        self.assertNotEqual(self._restore(bad).returncode, 0)
+        self.assertEqual(self._titles(self.db), ["latest"])
 
 
 if __name__ == "__main__":

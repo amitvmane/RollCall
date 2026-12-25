@@ -30,6 +30,7 @@ from db import (
     increment_ghost_count,
     log_admin_action,
     mark_rollcall_absent_done,
+    reset_all_ghost_counts,
     reset_ghost_count,
     update_chat_settings,
 )
@@ -72,6 +73,35 @@ def set_absent_limit(
     return get_ghost_settings(chat_id)
 
 
+def _person_resolver(chat_id: int):
+    """fn(user_id=… | proxy_name=…) → (key, user_id | None, [guest names]):
+    every record one person's no-shows can sit under — their own, plus any
+    guest name merged with it. The 👻 board, /stats and the reconfirm prompt
+    all add these up, so clearing or forgiving must look at all of them too.
+    One query, then in memory."""
+    from services import identity as identity_svc
+    links = identity_svc.get_canonical_map(chat_id)
+    merged: dict = {}
+
+    def _key(c):
+        return ("u", c["user_id"]) if c["kind"] == "user" else ("p", (c["proxy_name"] or "").casefold())
+    for alias, c in links.items():
+        merged.setdefault(_key(c), []).append(alias)
+
+    def person(user_id=None, proxy_name=None):
+        c = None if proxy_name is None else links.get(proxy_name.lower())
+        if c is None:
+            c = {"kind": "user" if proxy_name is None else "proxy",
+                 "user_id": user_id, "proxy_name": proxy_name}
+        names, seen = [], set()
+        for n in [proxy_name, c["proxy_name"], *merged.get(_key(c), [])]:
+            if n and n.casefold() not in seen:
+                seen.add(n.casefold())
+                names.append(n)
+        return _key(c), (c["user_id"] if c["kind"] == "user" else None), names
+    return person
+
+
 def clear_absent(
     chat_id: int,
     admin_user_id: int,
@@ -86,22 +116,21 @@ def clear_absent(
     - Pass proxy_name (str) to clear one proxy.
     - Pass neither to clear everyone (full reset).
 
+    One person is cleared under every name merged with them: the board shows
+    the sum, so clearing one row only would leave the rest on it.
+
     Returns {"cleared": True}.
     """
-    if target_user_id is not None:
-        reset_ghost_count(chat_id, target_user_id)
-    elif proxy_name is not None:
-        reset_ghost_count(chat_id, -1, proxy_name=proxy_name)
+    if target_user_id is None and proxy_name is None:
+        reset_all_ghost_counts(chat_id)
     else:
-        # Clear all — iterate over the leaderboard rows
-        leaderboard = get_ghost_leaderboard(chat_id)
-        for row in leaderboard:
-            uid = row.get("user_id")
-            pname = row.get("proxy_name")
-            if uid:
-                reset_ghost_count(chat_id, uid)
-            elif pname:
-                reset_ghost_count(chat_id, -1, proxy_name=pname)
+        person = _person_resolver(chat_id)
+        _, uid, names = (person(user_id=target_user_id) if target_user_id is not None
+                         else person(proxy_name=proxy_name))
+        if uid is not None:
+            reset_ghost_count(chat_id, uid)
+        for name in names:
+            reset_ghost_count(chat_id, -1, proxy_name=name)
 
     log_admin_action(chat_id, admin_user_id, admin_name,
                      "clear_absent",
@@ -266,8 +295,35 @@ def forgive_attendees(chat_id: int, rollcall_id: int, in_users: list, selected: 
     attended". Anyone already recorded a no-show for this game (recorded())
     is never forgiven, whatever the caller selected. Returns how many were
     forgiven.
+
+    The absence may be on record under another name merged with this one (a
+    guest who later joined and votes for themselves): their own record first,
+    else that one. A person on the list under two of their names is forgiven
+    once — it was one game.
     """
     selected = set(selected) | recorded(rollcall_id)
+    person = _person_resolver(chat_id)
+    done = set()
+
+    def _forgive(user_id=None, proxy_name=None) -> int:
+        key, uid, names = person(user_id=user_id, proxy_name=proxy_name)
+        if key in done:
+            return 0
+        done.add(key)
+        records = [(-1, n) for n in names]
+        if uid is not None:
+            records.insert(0 if proxy_name is None else 1, (uid, None))
+        target = records[0]
+        if len(records) > 1:
+            target = next((r for r in records if (
+                get_ghost_count_by_proxy_name(chat_id, r[1]) if r[1] is not None
+                else get_ghost_count(chat_id, r[0])) > 0), target)
+        if target[1] is not None:
+            decrement_ghost_count(chat_id, -1, proxy_name=target[1])
+        else:
+            decrement_ghost_count(chat_id, target[0])
+        return 1
+
     n = 0
     for u in in_users:
         proxy_name = u.get("proxy_name")
@@ -275,13 +331,11 @@ def forgive_attendees(chat_id: int, rollcall_id: int, in_users: list, selected: 
         if proxy_name:
             if proxy_name in selected:
                 continue
-            decrement_ghost_count(chat_id, -1, proxy_name=proxy_name)
-            n += 1
+            n += _forgive(proxy_name=proxy_name)
         elif real_uid is not None:
             if real_uid in selected:
                 continue
-            decrement_ghost_count(chat_id, real_uid)
-            n += 1
+            n += _forgive(user_id=real_uid)
     return n
 
 

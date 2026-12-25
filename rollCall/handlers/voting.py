@@ -12,7 +12,7 @@ from utils.tasks import spawn as _spawn
 from datetime import datetime
 
 from bot_state import (
-    bot, _pending_reconf, _is_rate_limited, _get_display_name, best_effort,
+    bot, _pending_live, _pending_reconf, _is_rate_limited, _get_display_name, best_effort,
     format_mention_with_name_md, voter_name_md, _esc_md,
     warn_no_username, reply_error,
 )
@@ -110,7 +110,13 @@ async def in_user(message):
         # Ghost reconfirmation (Telegram-specific UI — inline buttons)
         reconf = vote_svc.check_ghost_reconfirmation_needed(cid, user_id, rc_number)
         if reconf["needed"]:
-            if (cid, user_id) in _pending_reconf:
+            rc = manager.get_rollcall(cid, rc_number)
+            from services.common import rc_db_id
+            rc_id = rc_db_id(rc) if rc is not None else None
+            # One question per game: an unanswered one about another game
+            # must not block voting on this one.
+            key = (cid, user_id, rc_id)
+            if _pending_live(_pending_reconf, key):
                 # Silence here read as the bot ignoring them.
                 await bot.send_message(
                     cid,
@@ -118,10 +124,7 @@ async def in_user(message):
                     "tap ✅ or ❌ on the earlier message.",
                 )
                 return
-            rc = manager.get_rollcall(cid, rc_number)
-            from services.common import rc_db_id
-            rc_id = rc_db_id(rc) if rc is not None else None
-            _pending_reconf[(cid, user_id)] = {
+            _pending_reconf[key] = {
                 "rc_number": rc_number,
                 "rc_db_id": rc_id,
                 "comment": comment,
@@ -134,7 +137,7 @@ async def in_user(message):
                 InlineKeyboardButton("✅ Yes, I'll be there!", callback_data=reconf_callback("in", rc_number, user_id, rc_id)),
                 InlineKeyboardButton("❌ I'm out", callback_data=reconf_callback("out", rc_number, user_id, rc_id)),
             )
-            await bot.send_message(
+            sent = await best_effort(bot.send_message(
                 cid,
                 f"👻 *Warning:* [​](tg://user?id={user_id}){_esc_md(display_name)}, "
                 f"you've ghosted *{reconf['ghost_count']}* session(s) before.\n"
@@ -142,7 +145,9 @@ async def in_user(message):
                 f"Are you committing to be at *{_esc_md(rc_title)}*?",
                 parse_mode="Markdown",
                 reply_markup=markup,
-            )
+            ), "ghost confirmation", cid)
+            if not sent:
+                _pending_reconf.pop(key, None)   # nothing to tap: let them ask again
             return
 
         # Business logic via service

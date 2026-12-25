@@ -42,6 +42,7 @@ async_telebot_mock.AsyncTeleBot.return_value = mock_bot_instance
 # db
 # ---------------------------------------------------------------------------
 db_mock = MagicMock()
+db_mock.atomic = lambda fn: fn          # transactions: integration_tests (a real database)
 db_mock.create_rollcall.return_value = 1
 db_mock.ensure_rollcall_stats.return_value = None
 db_mock.update_rollcall.return_value = None
@@ -135,6 +136,8 @@ sys.modules["aiohttp"] = MagicMock()
 # ---------------------------------------------------------------------------
 check_reminders_mock = MagicMock()
 check_reminders_mock.start = MagicMock()
+# services.templates.next_open(): no next opening, not a MagicMock in a payload
+check_reminders_mock.next_occurrence_datetime = MagicMock(return_value=None)
 sys.modules["check_reminders"] = check_reminders_mock
 
 

@@ -2154,6 +2154,96 @@ const WIDTHS = [
     await page.close();
   }
 
+  // ── Which rollcall is on screen ───────────────────────────────────────────
+  // Replies and refreshes belong to a rollcall, not to a tab number: a reply
+  // landing after a tab switch, an earlier game ending, the first game
+  // opening, a namesake on the list.
+  {
+    const page = await browser.newPage();
+    await page.setViewport({ width: 390, height: 844 });
+    await page.evaluateOnNewDocument(() => {
+      const real = window.setTimeout.bind(window);
+      window.__refresh = null;                       // the page's own 30 s refresh, run on demand
+      window.setTimeout = (fn, ms, ...a) => { if (ms === 30000 && fn.name === "silentRefresh") { window.__refresh = fn; return 0; } return real(fn, ms, ...a); };
+      localStorage.setItem("rollcall_name", "Ravi K");
+    });
+    const mk = (id, title, more) => ({ rollcall_id: id, id, title, web_token: "tok" + id, status: "open",
+                                       in: [], out: [], maybe: [], waiting: [], ...more });
+    const guest = { name: "Ravi K", is_proxy: true, user_id: null };
+    const member = { name: "Ravi K", is_proxy: false, user_id: 77 };
+    let games = [mk(1, "Alpha"), mk(2, "Bravo", { in: [member] })], upcoming = [], held = null;
+    await page.setRequestInterception(true);
+    page.on("request", req => {
+      const u = req.url();
+      if (!u.startsWith(BASE)) return req.respond({ status: 200, contentType: "text/plain", body: "" });
+      const pathOnly = u.replace(BASE, "").split("?")[0];
+      const json = b => req.respond({ status: 200, contentType: "application/json", body: JSON.stringify(b) });
+      if (pathOnly === "/api/v1/web/tok1/vote") {
+        held = () => json(mk(1, "Alpha", { in: [guest, member], fee: "600 + 200", fee_per_head: "300" }));
+        return;
+      }
+      if (pathOnly === "/api/v1/web/group/testtoken123")
+        return json({ group_name: "Test FC", bot_username: "TestBot", rollcalls: games, upcoming });
+      req.continue();
+    });
+    const errs = [];
+    page.on("pageerror", e => errs.push(String(e.message)));
+    await page.goto(`${BASE}/web/group/testtoken123`, { waitUntil: "load" });
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+    await wait(400);
+    const see = () => page.evaluate(() => ({
+      title: document.getElementById("rc-title").textContent,
+      badge: document.getElementById("count-badge").textContent,
+      meta: document.getElementById("rc-meta").innerText,
+      lists: document.getElementById("lists-container").innerText,
+      listsShown: document.getElementById("lists-card").offsetParent !== null,
+      emptyShown: document.getElementById("no-rollcalls").offsetParent !== null,
+      empty: document.getElementById("no-rollcalls").innerText,
+    }));
+    const tab = i => page.evaluate(n => document.querySelectorAll("#tab-bar .tab-btn")[n].click(), i);
+    const refresh = async () => { await page.evaluate(() => window.__refresh && window.__refresh()); await wait(250); };
+
+    await page.evaluate(() => document.getElementById("btn-in").click());   // vote on Alpha …
+    for (let i = 0; i < 40 && !held; i++) await wait(50);
+    if (!held) failures.push("rollcall on screen: the vote was never sent");
+    else {
+      await tab(1);                                                          // … look at Bravo …
+      held(); await wait(250);                                               // … then the reply lands
+      let s = await see();
+      if (!/Bravo/.test(s.title)) failures.push(`rollcall on screen: switching to Bravo shows "${s.title}"`);
+      if (!/^1\b/.test(s.badge)) failures.push(`rollcall on screen: Alpha's reply was drawn on Bravo (badge "${s.badge}")`);
+      await tab(0);
+      s = await see();
+      if (!/Alpha/.test(s.title) || !/^2\b/.test(s.badge))
+        failures.push(`rollcall on screen: Alpha lost its vote — "${s.title}", "${s.badge}"`);
+      if (!/300\/person/.test(s.meta)) failures.push(`rollcall on screen: per-head fee should be 300 — "${s.meta}"`);
+      const yous = await page.evaluate(() => (document.getElementById("lists-container").innerText.match(/\byou\b/gi) || []).length);
+      if (yous > 1) failures.push(`rollcall on screen: ${yous} people marked "you" — a namesake is not you`);
+      // Bravo is open; Alpha ends.
+      await tab(1);
+      games = [mk(2, "Bravo", { in: [member] }), mk(3, "Charlie")];
+      await refresh();
+      s = await see();
+      if (!/Bravo/.test(s.title)) failures.push(`rollcall on screen: after an earlier game ended, Bravo turned into "${s.title}"`);
+      // Everything ends; a daily template opens next.
+      games = []; upcoming = [{ name: "daily", title: "Daily Turf", recurrence_type: "daily", schedule_time: "09:00",
+                                next_open_at: "2030-09-06T03:30:00Z" }];
+      await refresh();
+      s = await see();
+      if (s.listsShown || !s.emptyShown) failures.push("rollcall on screen: the last game ended but its lists stayed");
+      if (!/Daily Turf/.test(s.empty)) failures.push(`rollcall on screen: next opening of a daily schedule missing — "${s.empty}"`);
+      // The first game opens.
+      games = [mk(4, "Delta", { in: [member] })];
+      await refresh();
+      s = await see();
+      if (!/Delta/.test(s.title) || !s.listsShown || s.emptyShown)
+        failures.push(`rollcall on screen: a game opened but the page shows "${s.title}", lists ${s.listsShown}`);
+    }
+    if (errs.length) failures.push(`rollcall on screen: JS error — ${errs[0]}`);
+    console.log("  rollcall on screen: reply after a tab switch, earlier game ends, last ends, first opens");
+    await page.close();
+  }
+
   await browser.close();
   server.close();
 

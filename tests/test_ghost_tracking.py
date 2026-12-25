@@ -329,7 +329,7 @@ class TestInReconfirmation(GhostTestBase):
              patch('services.identity.combined_ghost_count', return_value=2):
             await self.in_user(self._make_message("/in hello", user_id=1))
 
-        self.assertIn((100, 1), self.bot_state._pending_reconf)
+        self.assertIn((100, 1, 42), self.bot_state._pending_reconf)
 
 
 # ===========================================================================

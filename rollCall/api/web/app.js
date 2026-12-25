@@ -229,6 +229,9 @@ function _moneyNum(n){
   return `${sign}${Math.floor(a/f)}.${String(a%f).padStart(d,"0")}`;
 }
 function _money(n){return _cur.symbol+_moneyNum(n);}
+// A fee is free text: add the currency only to a bare number ("₹600" showed
+// as "₹₹600").
+function _feeText(fee){const t=String(fee).trim();return /^\d/.test(t)?_cur.symbol+t:t;}
 // What someone typed → stored units, or NaN. "12.5" → 1250 in USD; INR whole.
 function _moneyIn(v){
   const t=String(v??"").trim().replace(/[,\s]/g,"").replace(/^[^0-9.+-]+/,"");
@@ -311,6 +314,7 @@ window.toggleActivity=async function(){
 // every surface; the header buttons call its window.toggleTheme.
 
 // ── Toast ──────────────────────────────────────────────────────────────────
+window.toast=toast;            // shared/actions.js copyText() says "copied" with it
 function toast(msg,ms=2800){
   const el=$("toast-local");el.textContent=msg;el.classList.add("show");
   clearTimeout(el._t);el._t=setTimeout(()=>el.classList.remove("show"),ms);
@@ -1319,10 +1323,8 @@ async function castVote(voteType){
       throw new Error(msg);
     }
     const updated=await res.json();
-    activeRcData=updated;
-    if(IS_GROUP&&groupData)groupData.rollcalls[activeTabIdx]=updated;
     if($("comment-input"))$("comment-input").value="";
-    detectCurrentVote();renderLists();renderCapBar(updated);
+    _rollcallChanged(updated);
   }catch(err){
     clearTimeout(_tid);
     if(err.name==="AbortError"){toast("Vote timed out — server is busy. Try again.",4000);return;}
@@ -1380,14 +1382,11 @@ function renderRcMeta(rc){
     // rc.fee is the TOTAL event cost (set via /event_fee) — it was
     // mislabeled "/person" here. Mirror the Telegram panel's "Event Fee" +
     // "Individual Fee" pair: show the total, plus the live per-head split
-    // once someone's actually IN (matches models.py's _ind_fee rounding).
+    // once someone's actually IN — worked out by the server
+    // (models.per_head_fee), which reads fee text the way dues does.
     let feeLine=`<strong style="color:var(--accent)">💰 Fee: ${esc(rc.fee)} total</strong>`;
-    const inCount=(rc.in||[]).length;
-    const feeNum=parseFloat(String(rc.fee).replace(/[^0-9.]/g,""));
-    if(inCount>0&&!isNaN(feeNum)){
-      const perHead=Math.round((feeNum/inCount)*100)/100;
-      feeLine+=` <span style="opacity:.75;font-weight:500">(${esc(_cur.symbol)}${perHead}/person)</span>`;
-    }
+    if(rc.fee_per_head)
+      feeLine+=` <span style="opacity:.75;font-weight:500">(${esc(_cur.symbol)}${esc(rc.fee_per_head)}/person)</span>`;
     meta.push(feeLine);
   }
   if(rc.weather)meta.push(esc(rc.weather.split("\n").pop()));
@@ -1438,6 +1437,33 @@ setInterval(()=>{
 setInterval(()=>{
   if(_templatesScheduleOpen&&_templatesCache)renderTemplatesSchedule();
 },60000);
+
+// A reply carrying one rollcall's new state (a vote, an admin's change).
+// Stored on the rollcall it is FOR — someone can switch tabs while the reply
+// is on its way, and writing it to whichever tab is showing put one game's
+// lists under another game's tab. Redrawn only if that game is on screen.
+let _changedAt=0;
+function _rollcallChanged(updated){
+  _changedAt=Date.now();
+  if(IS_GROUP&&groupData){
+    const i=groupData.rollcalls.findIndex(r=>r.rollcall_id===updated.rollcall_id);
+    if(i<0)return;                       // ended meanwhile
+    groupData.rollcalls[i]=updated;
+    if(activeRcData&&activeRcData.rollcall_id!==updated.rollcall_id)return;
+  }
+  renderRollcall(updated);
+}
+// Fresh group data: stay on the game being looked at. Tabs are numbered, and
+// an earlier game ending shifts every number after it.
+function _adoptGroupData(d){
+  const cur=activeRcData&&activeRcData.rollcall_id;
+  groupData=d;
+  _setCurrency(d.currency);
+  const rcs=d.rollcalls||[];
+  const i=cur?rcs.findIndex(r=>r.rollcall_id===cur):-1;
+  if(i>=0)activeTabIdx=i;
+  else if(cur||activeTabIdx>=rcs.length)activeTabIdx=0;
+}
 
 function renderRollcall(rc){
   activeRcData=rc;
@@ -1858,11 +1884,8 @@ window.doMoveUser=async function(name,newStatus,who){
       signal:AbortSignal.timeout(8000),
     });
     if(!res.ok){const d=await res.json().catch(()=>({}));throw new Error(d.detail||"Failed to move");}
-    const updated=await res.json();
-    activeRcData=updated;
-    if(IS_GROUP&&groupData)groupData.rollcalls[activeTabIdx]=updated;
+    _rollcallChanged(await res.json());
     toast(`Moved ${name} to ${newStatus.toUpperCase()}`,2200);
-    renderRollcall(updated);
   }catch(e){
     toast(e.message||"Could not move user",3500);
   }
@@ -1877,11 +1900,8 @@ window.doRemoveUser=async function(name,who){
       signal:AbortSignal.timeout(8000),
     });
     if(!res.ok){const d=await res.json().catch(()=>({}));throw new Error(d.detail||"Failed to remove");}
-    const updated=await res.json();
-    activeRcData=updated;
-    if(IS_GROUP&&groupData)groupData.rollcalls[activeTabIdx]=updated;
+    _rollcallChanged(await res.json());
     toast(`Removed ${name}`,2200);
-    renderRollcall(updated);
   }catch(e){
     toast(e.message||"Could not remove user",3500);
   }
@@ -1892,7 +1912,7 @@ function renderLists(){
   const{in:inL,out:outL,maybe:maybeL,waiting:waitL}=activeRcData;
   function section(label,cls,items,statusKey){
     const rows=items.length?items.map((u,i)=>{
-      const isYou=currentName&&u.name.toLowerCase()===currentName.toLowerCase();
+      const isYou=currentName&&_isMyEntry(u);
       const av=`<span class="av" style="background:${avColor(u.name)}">${esc((u.name[0]||"?").toUpperCase())}</span>`;
       // The comment sits UNDER the name, never beside it: side by side, a long
       // one (up to 100 chars) kept its share of the row while the name was
@@ -1972,25 +1992,15 @@ async function loadJoin(){
 }
 
 // ── Upcoming scheduled rollcalls ───────────────────────────────────────────
-const DAYS=["sunday","monday","tuesday","wednesday","thursday","friday","saturday"];
-function nextScheduledDate(schedDay,schedTime){
-  const tgt=DAYS.indexOf((schedDay||"").toLowerCase());
-  if(tgt<0||!schedTime)return null;
-  const[h,m]=(schedTime||"00:00").split(":").map(Number);
-  const now=new Date();
-  let diff=(tgt-now.getDay()+7)%7;
-  if(diff===0&&(now.getHours()*60+now.getMinutes())>=h*60+m)diff=7;
-  const d=new Date(now);
-  d.setDate(now.getDate()+diff);d.setHours(h,m,0,0);
-  return d;
-}
-// A one-time entry (Schedule -> Once) carries an exact scheduled_at instead
-// of a recurring schedule_day/schedule_time — use it directly rather than
-// computing a "next occurrence," which only makes sense for something that
-// repeats.
+// The server says when each one opens next (services/templates.next_open):
+// the scheduler's own rule in the GROUP's timezone. Working it out here used
+// the visitor's timezone, guessed at "every 2 weeks", and dropped daily and
+// monthly schedules altogether.
 function _upcomingEffectiveDate(u){
-  if(u.scheduled_at){const d=new Date(u.scheduled_at);return isNaN(d)?null:d;}
-  return nextScheduledDate(u.schedule_day,u.schedule_time);
+  const at=u.next_open_at||u.scheduled_at;
+  if(!at)return null;
+  const d=new Date(at);
+  return isNaN(d)?null:d;
 }
 function renderUpcoming(upcoming){
   const el=$("upcoming-card");
@@ -2033,11 +2043,14 @@ function renderUpcoming(upcoming){
     }).join("");
 }
 async function loadGroup(){
+  const asked=Date.now();
   const res=await fetch(API_GROUP);
   if(res.status===429)throw _busyError(res);
   if(!res.ok){const d=await res.json().catch(()=>({}));throw new Error(d.detail||"This group link is invalid.");}
-  groupData=await res.json();
-  _setCurrency(groupData.currency);
+  const d=await res.json();
+  // Your own vote was answered while this was on its way: this copy is older.
+  if(groupData&&_changedAt>=asked)return loadGroup();
+  _adoptGroupData(d);
   renderGroup();
 }
 
@@ -2198,21 +2211,25 @@ async function silentRefresh(){
   // Never redraw under someone mid-edit (teams, a typed field) — try again next tick.
   if(_busyOnPage()){scheduleRefresh();return;}
   showRefreshLabel("• syncing");
+  const asked=Date.now();
   try{
     if(IS_GROUP){
       const res=await fetch(API_GROUP);
-      if(res.ok){
-        groupData=await res.json();_setCurrency(groupData.currency);const rcs=groupData.rollcalls;
-        renderUpcoming(groupData.upcoming||[]);
-        if(!rcs.length){
-          $("tab-card").classList.add("hidden");$("no-rollcalls").classList.remove("hidden");
-          ["identity-card","vote-card","lists-card","teams-card"].forEach(id=>$(id)?.classList.add("hidden"));
+      const fresh=res.ok?await res.json():null;
+      // A vote answered while this was on its way is newer than this copy.
+      if(fresh&&!voting&&_changedAt<asked){
+        const shown=activeRcData?activeRcData.rollcall_id:null;
+        _adoptGroupData(fresh);
+        const rcs=groupData.rollcalls||[], cur=rcs[activeTabIdx];
+        if((cur?cur.rollcall_id:null)!==shown){
+          renderGroup();                 // the first game opened, or the shown one ended
+        }else if(!cur){
+          renderUpcoming(groupData.upcoming||[]);renderEmptyState();
         }else{
-          $("no-rollcalls").classList.add("hidden");
+          renderUpcoming(groupData.upcoming||[]);
           if(rcs.length>1){$("tab-card").classList.remove("hidden");renderTabs(rcs);}
           else $("tab-card").classList.add("hidden");
-          if(activeTabIdx>=rcs.length)activeTabIdx=0;
-          activeRcData=rcs[activeTabIdx];
+          activeRcData=cur;
           const _rc=activeRcData;
           $("rc-title").textContent=rcs.length>1?`#${activeTabIdx+1} · ${_rc.title}`:_rc.title;
           // Reuse the single meta-row builder (was duplicated inline here,
@@ -2225,7 +2242,7 @@ async function silentRefresh(){
       }
     }else{
       const res=await fetch("/api/v1/web/"+URL_TOKEN);
-      if(res.ok){activeRcData=await res.json();detectCurrentVote();renderLists();renderCapBar(activeRcData);}
+      if(res.ok){const d=await res.json();if(!voting&&_changedAt<asked)activeRcData=d;detectCurrentVote();renderLists();renderCapBar(activeRcData);}
       else if(res.status===404||res.status===422){
         const d=await res.json().catch(()=>({}));
         showError(d.detail||"This rollcall has ended.");
@@ -2240,8 +2257,6 @@ function showError(msg){$("loading").classList.add("hidden");$("main").classList
 $("retry-btn").addEventListener("click",()=>{$("error-screen").classList.add("hidden");$("loading").classList.remove("hidden");activeTabIdx=0;load(0);});
 
 // ── Stats ──────────────────────────────────────────────────────────────────
-const TG_USER_ID=TG_USER?.id||_verifiedUserId||null;
-
 // "2026-12-09…" → "9 Dec". The chart used to show "12-09", which reads as
 // 12 September to anyone used to day-month dates.
 function _dayMonth(iso){
@@ -2336,11 +2351,11 @@ function renderStats(d){
   const tap=(uid,guest)=>_idToken&&(uid||guest)
     ?` role="button" tabindex="0" title="See their stats" data-on-click="showMemberStats" data-args="${rcArgs(uid||null,guest||null)}"`:"";
 
+  const myId=_verifiedUserId||(TG_USER&&TG_USER.id)||null;
   const lbRows=(d.leaderboard||[]).map((e,i)=>{
-    const isMe=me&&(
-      (TG_USER_ID&&e.user_id===TG_USER_ID)||
-      (currentName&&e.display_name&&e.display_name.toLowerCase()===currentName.toLowerCase())
-    );
+    // By id once signed in (a namesake is not you); a guest by guest name.
+    const isMe=me&&(myId?e.user_id===myId
+      :(e.kind==="proxy"&&currentName&&(e.display_name||"").toLowerCase()===currentName.toLowerCase()));
     const w=Math.min(100,e.attendance_rate||0);
     const chips=(e.badges||[]).map(b=>`<span class="slb-badge" title="${b.startsWith("🔥")?"Current attendance streak":"Games played milestone"}">${esc(b)}</span>`).join("");
     return `<div class="slb-row${isMe?" slb-you":""}${e.kind==="proxy"?" slb-proxy":""}"${tap(e.kind==="proxy"?null:e.user_id,e.kind==="proxy"?e.display_name:null)}>
@@ -2708,7 +2723,9 @@ function _hideVerifyDeepLink(){
   if(row)row.classList.add("hidden");
 }
 
+let _verifyStopTimer=null;
 window.startTgVerify=async function(){
+  _stopVerifyPoll();                     // a second start replaces the first
   const btn=document.getElementById("verify-tg-btn")||document.getElementById("picker-tg-btn");
   const _origBtnText=btn?.textContent||"";
   if(btn){btn.textContent="⏳ Opening Telegram…";btn.disabled=true;}
@@ -2740,7 +2757,7 @@ window.startTgVerify=async function(){
     if(btn){btn.textContent="⏳ Waiting for Telegram…";}
     _verifyPollTimer=setInterval(_pollVerify,2000);
     // Auto-stop after 11 minutes (code TTL is 10 min)
-    setTimeout(()=>{
+    _verifyStopTimer=setTimeout(()=>{
       if(_verifyPollTimer){
         _stopVerifyPoll();
         if(nameInput){nameInput.disabled=false;nameInput.placeholder="";}
@@ -2881,6 +2898,7 @@ if(tg&&typeof tg.onEvent==="function"){
 
 function _stopVerifyPoll(){
   if(_verifyPollTimer){clearInterval(_verifyPollTimer);_verifyPollTimer=null;}
+  if(_verifyStopTimer){clearTimeout(_verifyStopTimer);_verifyStopTimer=null;}
   _verifyCode=null;
 }
 
@@ -3774,15 +3792,13 @@ function renderEmptyState(){
   if(!sub||!next||!acts)return;
 
   const upcoming=(groupData&&groupData.upcoming)||[];
-  const soonest=upcoming.filter(u=>u&&u.scheduled_at)
-    .sort((a,b)=>new Date(a.scheduled_at)-new Date(b.scheduled_at))[0];
+  const soonest=upcoming.filter(u=>u&&_upcomingEffectiveDate(u))
+    .sort((a,b)=>_upcomingEffectiveDate(a)-_upcomingEffectiveDate(b))[0];
 
   if(soonest){
-    const dt=new Date(soonest.scheduled_at.endsWith("Z")?soonest.scheduled_at:soonest.scheduled_at+"Z");
-    const when=isNaN(dt)?soonest.scheduled_at
-      :dt.toLocaleString(undefined,{weekday:"short",month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
+    const when=_upcomingEffectiveDate(soonest).toLocaleString(undefined,{weekday:"short",month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
     sub.textContent="Nothing to vote on yet — the next one is already scheduled.";
-    next.innerHTML=`<span class="es-next-lbl">Next</span> <span>${esc(soonest.display_title||soonest.title||"Rollcall")}</span> <span class="es-next-lbl">·</span> <span>${esc(when)}</span>`;
+    next.innerHTML=`<span class="es-next-lbl">Next</span> <span>${esc(soonest.display_title||soonest.title||soonest.name||"Rollcall")}</span> <span class="es-next-lbl">·</span> <span>${esc(when)}</span>`;
     next.classList.remove("hidden");
   }else{
     sub.textContent=_isWebAdmin
@@ -4240,8 +4256,7 @@ async function _loadWeblogInMembers(){
     const members=data.members||[];
     const opts=members.map(m=>{
       const label=m.username?`${esc(m.first_name||"")} (@${esc(m.username)})`:esc(m.first_name||"?");
-      const value=esc(m.first_name||m.username||"");
-      return `<option value="${value}">${label}</option>`;
+      return `<option value="${esc(m.user_id)}">${label}</option>`;
     }).join("");
     if(members.length){
       sel.innerHTML=opts+`<option value="${WEBLOGIN_OTHER}">✏️ Someone else (guest / proxy)</option>`;
@@ -4277,7 +4292,7 @@ window.doIssueWeblogin=async function(){
     try{
       const res=await fetch(`/api/v1/web/group/${URL_TOKEN}/issue-weblogin`,{
         method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({id_token:_idToken,member_name:sel.value}),
+        body:JSON.stringify({id_token:_idToken,user_id:Number(sel.value)}),
         signal:AbortSignal.timeout(10000),
       });
       if(!res.ok){const d=await res.json().catch(()=>({}));throw new Error(d.detail||"Failed");}
@@ -5034,8 +5049,6 @@ window.doProxyVoteWeb=async function(voteType){
       throw new Error(d.detail||"Could not add them");
     }
     const updated=await res.json();
-    activeRcData=updated;
-    if(IS_GROUP&&groupData)groupData.rollcalls[activeTabIdx]=updated;
     // A new name joins the suggestions straight away, at the top.
     if(_guestNames&&!_guestNames.some(g=>g.name.toLowerCase()===name.toLowerCase()))
       _guestNames.unshift({name,count:1,last_seen:null});
@@ -5043,7 +5056,7 @@ window.doProxyVoteWeb=async function(voteType){
     // three trips through a menu.
     if(nameEl){nameEl.value="";nameEl.focus();}
     toast(`➕ Added ${name} as ${voteType.toUpperCase()}`,2500);
-    renderRollcall(updated);
+    _rollcallChanged(updated);
     renderGuestSuggestions();
   }catch(e){
     toast(e.message||"Could not add them",4000);
@@ -5092,7 +5105,7 @@ function _renderScheduledOnceList(){
     const dt=new Date(item.scheduled_at);
     const label=isNaN(dt)?item.scheduled_at:dt.toLocaleString(undefined,{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
     const displayTitle=item.display_title||item.title;
-    const meta=[item.location,item.fee?`${_cur.symbol}${item.fee}`:null,item.limit?`Cap ${item.limit}`:null].filter(Boolean).join(" · ");
+    const meta=[item.location,item.fee?_feeText(item.fee):null,item.limit?`Cap ${item.limit}`:null].filter(Boolean).join(" · ");
     return `<div class="sched-item">
       <div class="sched-item-info">
         <div class="sched-item-title">${esc(displayTitle)}</div>
@@ -5225,12 +5238,11 @@ async function loadDuesSection(){
       const fundEl=document.getElementById("dues-fund-row");
       if(fundEl)fundEl.innerHTML=`🏦 Group fund: <span class="dues-fund-balance">${esc(_money(_duesSummaryData.fund_balance||0))}</span>`;
       renderAdminDues();
-      // Auto-open the Members section for admins
-      _adminSectionOpen.balances=true;
+      // Members starts open; a later sync keeps it as the admin left it.
       const balBody=document.getElementById("dues-balances-body");
       const balCh=document.getElementById("balances-chevron");
-      if(balBody)balBody.classList.remove("hidden");
-      if(balCh)balCh.textContent="▲";
+      if(balBody)balBody.classList.toggle("hidden",!_adminSectionOpen.balances);
+      if(balCh)balCh.textContent=_adminSectionOpen.balances?"▲":"▼";
       adminCard?.classList.remove("hidden");
       // The dues card is a sibling of the admin menu, so the menu links to
       // it — but only once we know it's actually there to link to.
@@ -5759,7 +5771,7 @@ window.toggleDuesAdmin=function(){
   btn.textContent=hidden?"▼":"▲";
 };
 
-const _adminSectionOpen={balances:false,close:false,fund:false,settings:false};
+const _adminSectionOpen={balances:true,close:false,fund:false,settings:false};
 window.toggleAdminSection=function(name){
   _adminSectionOpen[name]=!_adminSectionOpen[name];
   const ch=document.getElementById(`${name}-chevron`);
@@ -5807,36 +5819,6 @@ async function loadTemplatesSchedule(){
   }
 }
 
-// Next-fire epoch (seconds) for a recurring template's "Opens" schedule,
-// computed client-side in the browser's local time (same simplification
-// the admin console's admNextRun already makes). Only daily/weekly are
-// estimated reliably this way — biweekly depends on which of the two
-// weeks is "on" (server-side last_scheduled_date parity) and monthly can
-// land on a clamped day-of-month, so both return null (no countdown
-// pill) rather than show a guess that could be wrong.
-const _SCHED_DAYS_SUN_FIRST=["sunday","monday","tuesday","wednesday","thursday","friday","saturday"];
-function nextRecurrenceEpoch(t){
-  if(!t.schedule_enabled||!t.schedule_time)return null;
-  const[h,m]=(t.schedule_time||"00:00").split(":").map(Number);
-  const now=new Date();
-  if(t.recurrence_type==="daily"){
-    const d=new Date(now);
-    d.setHours(h,m,0,0);
-    if(d<=now)d.setDate(d.getDate()+1);
-    return d.getTime()/1000;
-  }
-  if((t.recurrence_type||"weekly")==="weekly"&&t.schedule_day){
-    const tgt=_SCHED_DAYS_SUN_FIRST.indexOf((t.schedule_day||"").toLowerCase());
-    if(tgt<0)return null;
-    let diff=(tgt-now.getDay()+7)%7;
-    if(diff===0&&(now.getHours()*60+now.getMinutes())>=h*60+m)diff=7;
-    const d=new Date(now);
-    d.setDate(now.getDate()+diff);d.setHours(h,m,0,0);
-    return d.getTime()/1000;
-  }
-  return null;
-}
-
 // Blank stub for the "+ New Template" form — same shape renderTemplateEditForm
 // expects from a real template, just empty. Uses the "__new__" key instead
 // of a real name so form element ids stay stable while the name itself is
@@ -5874,7 +5856,7 @@ function renderTemplatesSchedule(){
     // reference so it doesn't get mislabeled "Not scheduled" when it
     // genuinely has something coming up.
     const pendingOnce=!enabled&&(_scheduledOnceCache||[]).find(p=>p.title===t.name);
-    const nextEpoch=enabled?nextRecurrenceEpoch(t):(pendingOnce?new Date(pendingOnce.scheduled_at).getTime()/1000:null);
+    const nextEpoch=enabled?(t.next_open_at?new Date(t.next_open_at).getTime()/1000:null):(pendingOnce?new Date(pendingOnce.scheduled_at).getTime()/1000:null);
     const cd=nextEpoch?formatCountdown(nextEpoch):null;
     const cdHtml=cd?` <span class="cd-pill${cd.includes("m")&&!cd.includes("h")?" soon":""}">${esc(cd)}</span>`:"";
     const when=(enabled
@@ -5890,7 +5872,7 @@ function renderTemplatesSchedule(){
       ?`Closes ${esc((t.event_day||"").replace(/^./,c=>c.toUpperCase()))} ${esc(t.event_time)}`
       :"";
     const expires=(enabled&&t.schedule_expires_at)?`Until ${esc(t.schedule_expires_at)}`:"";
-    const meta=[t.location,t.fee?`${_cur.symbol}${t.fee}`:null,t.limit?`Cap ${t.limit}`:null].filter(Boolean).join(" · ");
+    const meta=[t.location,t.fee?_feeText(t.fee):null,t.limit?`Cap ${t.limit}`:null].filter(Boolean).join(" · ");
     const editing=_templatesEditingName===t.name;
     return `<div class="sched-item" style="flex-direction:column;align-items:stretch">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%">

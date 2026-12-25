@@ -122,6 +122,7 @@ def _serialize_web_rollcall(rc) -> dict:
         "limit": rc.inListLimit,
         "location": rc.location,
         "fee": rc.event_fee,
+        "fee_per_head": rc.per_head_fee(),
         "weather": _weather_line(rc),
         "teams": _teams(rc),
         "in": [_user_dict(u) for u in rc.inList],
@@ -417,6 +418,7 @@ def get_rollcalls_by_group_token(group_token: str) -> dict:
             "schedule_day": t.get("schedule_day"),
             "schedule_time": t.get("schedule_time"),
             "recurrence_type": t.get("recurrence_type") or "weekly",
+            "next_open_at": t.get("next_open_at"),
             "event_day": t.get("event_day"),
             "event_time": t.get("event_time"),
             "location": t.get("location"),
@@ -446,6 +448,7 @@ def get_rollcalls_by_group_token(group_token: str) -> dict:
             "fee": p.get("fee"),
             "limit": p.get("limit"),
             "scheduled_at": p["scheduled_at"],
+            "next_open_at": p["scheduled_at"],
         })
 
     return {

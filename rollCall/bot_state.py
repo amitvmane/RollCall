@@ -123,7 +123,7 @@ _ghost_selections: dict = {}
 # _ghost_selections and are persisted, this is not.
 _ghost_show_out: set = set()
 
-# (chat_id, user_id) -> {'rc_number': int, 'comment': str, '_ts': float} for pending reconfirmation.
+# (chat_id, user_id, rollcall db id) -> {'rc_number': int, 'comment': str, '_ts': float} for pending reconfirmation.
 # _ts is required so the memory_prune_loop drops abandoned entries via _prune_pending.
 _pending_reconf: dict = {}
 

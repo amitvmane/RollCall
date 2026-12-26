@@ -92,7 +92,7 @@ async function startVerify(){
     _pollTimer=setInterval(()=>_checkVerify(code),2000);
   }catch(e){
     if(win){try{win.close();}catch(_){}}
-    btn.disabled=false;btn.textContent="Verify with Telegram →";
+    btn.disabled=false;btn.textContent="Continue with Telegram";
     statusEl.textContent="Error: "+e.message;
   }
 }
@@ -117,7 +117,7 @@ async function _checkVerify(code){
     localStorage.removeItem(LS_VERIFY_CODE);
     const btn=$id("verify-btn"),st=$id("verify-status");
     if(btn&&btn.disabled){
-      btn.disabled=false;btn.textContent="Verify with Telegram →";
+      btn.disabled=false;btn.textContent="Continue with Telegram";
       if(st)st.textContent="That link expired — tap to try again.";
     }
   }
@@ -154,33 +154,61 @@ async function _loadEmailOption(){
 
 // ── Telegram Login Widget (works without the Telegram app) ──────────────────
 
-let _widgetLoaded=false;
+let _widgetBot=null,_widgetLoaded=false;
 
 async function _loadLoginWidget(){
-  if(_widgetLoaded)return;
+  if(_widgetBot)return;
   try{
     const cfg=await apiFetch("/auth/tg-login/config");
-    if(!cfg.bot_username)return;
     // Same gate as the group page: without /setdomain in BotFather, Telegram
     // renders its own "Username invalid" inside a frame we can't read, and
     // the visitor is left staring at a stranger's error on the sign-in
     // screen. Opt in with TG_LOGIN_WIDGET once the domain is registered.
-    if(!cfg.widget_enabled)return;
-    const s=document.createElement("script");
-    s.async=true;
-    s.src="https://telegram.org/js/telegram-widget.js?22";
-    s.setAttribute("data-telegram-login",cfg.bot_username);
-    s.setAttribute("data-size","large");
-    s.setAttribute("data-onauth","onTelegramAuth(user)");
-    s.setAttribute("data-request-access","write");
-    $id("tg-login-widget").appendChild(s);
-    $id("tg-widget-wrap").style.display="";
-    _widgetLoaded=true;
+    if(!cfg.bot_username||!cfg.widget_enabled)return;
+    _widgetBot=cfg.bot_username;
+    $id("tg-widget-open").style.display="";
   }catch(e){
     // Bot not connected yet or config endpoint unavailable — deep-link verify
-    // still works, so just don't show the widget.
+    // still works, so just don't offer it.
   }
 }
+
+// Shows or hides one of the "less common ways in". Returns true when open.
+function _toggleMore(btnId,wrapId){
+  const open=$id(wrapId).style.display==="none";
+  $id(wrapId).style.display=open?"":"none";
+  $id(btnId).setAttribute("aria-expanded",String(open));
+  return open;
+}
+
+// Telegram's script is fetched only when someone asks for its button.
+window.openTelegramWidget=function(){
+  if(!_toggleMore("tg-widget-open","tg-widget-wrap")||_widgetLoaded||!_widgetBot)return;
+  _widgetLoaded=true;
+  const mount=$id("tg-login-widget"),note=$id("tg-widget-note");
+  note.style.display="";note.textContent="Loading Telegram sign-in…";
+  const s=document.createElement("script");
+  s.async=true;
+  s.src="https://telegram.org/js/telegram-widget.js?22";
+  s.setAttribute("data-telegram-login",_widgetBot);
+  s.setAttribute("data-size","large");
+  s.setAttribute("data-onauth","onTelegramAuth(user)");
+  s.setAttribute("data-request-access","write");
+  mount.appendChild(s);
+  // Cross-origin, no callback: poll for its button, and say so if none came.
+  let tries=0;
+  const t=setInterval(()=>{
+    if(mount.querySelector("iframe")){clearInterval(t);note.style.display="none";}
+    else if(++tries>=32){             // ~8s
+      clearInterval(t);mount.innerHTML="";_widgetLoaded=false;
+      note.textContent="Telegram's sign-in didn't load. Try again, or use another way.";
+    }
+  },250);
+};
+
+window.toggleMemberCode=function(){
+  if(_toggleMore("member-code-open","member-code-wrap"))$id("member-code-input").focus();
+};
 
 window.onTelegramAuth=async function(user){
   try{
@@ -208,7 +236,7 @@ window.doMemberCodeLogin=async function(){
   }catch(e){
     toast("Login failed: "+(e.message||"invalid code"));
   }finally{
-    if(btn){btn.disabled=false;btn.textContent="Login";}
+    if(btn){btn.disabled=false;btn.textContent="Sign in";}
   }
 };
 

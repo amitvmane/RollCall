@@ -1457,8 +1457,38 @@ const WIDTHS = [
     let s = await emailShown();
     if (!s.on) failures.push("portal email: hidden though the server offers it");
     if (s.wide) failures.push("portal email: page scrolls sideways at 320px");
+    const offered = s.on;
 
-    if (s.on) {
+    // Telegram's own button: its section shows only once the button exists.
+    const widget = [/\/auth\/tg-login\/config$/, { bot_username: "TestBot", widget_enabled: true }];
+    ROUTES.unshift(widget);
+    await page.reload({ waitUntil: "load" });
+    await wait(500);
+    s = await page.evaluate(async () => {
+      const seen = id => document.getElementById(id).offsetHeight > 0;
+      const mount = document.getElementById("tg-login-widget");
+      const r = { link: seen("tg-widget-open"), early: seen("tg-widget-wrap") || !!mount.querySelector("script"),
+                  codeEarly: seen("member-code-wrap") };
+      document.getElementById("tg-widget-open").click();
+      r.asked = !!mount.querySelector("script");
+      r.waiting = seen("tg-widget-note");
+      mount.appendChild(document.createElement("iframe"));
+      await new Promise(done => setTimeout(done, 600));
+      r.settled = !seen("tg-widget-note") && seen("tg-login-widget");
+      document.getElementById("member-code-open").click();
+      r.code = seen("member-code-input") && document.activeElement.id === "member-code-input";
+      r.wide = document.documentElement.scrollWidth > window.innerWidth;
+      return r;
+    });
+    ROUTES.splice(ROUTES.indexOf(widget), 1);
+    if (!s.link) failures.push("portal sign-in: no link for Telegram's own button");
+    if (s.early || s.codeEarly) failures.push("portal sign-in: a less common way in was open before anyone asked");
+    if (!s.asked || !s.waiting) failures.push("portal sign-in: tapping the link did not load Telegram's button");
+    if (!s.settled) failures.push("portal sign-in: loading note still shown once Telegram's button arrived");
+    if (!s.code) failures.push("portal sign-in: login code box did not open focused");
+    if (s.wide) failures.push("portal sign-in: scrolls sideways at 320px with everything open");
+
+    if (offered) {
       await Promise.all([
         page.waitForNavigation({ timeout: 5000 }).catch(() => null),
         page.evaluate(() => document.getElementById("email-signin-btn").click()),

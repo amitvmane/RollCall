@@ -22,6 +22,7 @@ account stays a game played):
   ghost_events, late_drops, push_subscriptions, identity_links,
   proxy_users, collector fields, scheduled_rollcalls, api_tokens (issuer)      re-keyed
   rollcall_teams       re-keyed (who_key u<id>), and inside saved team versions' sheets
+  captains, batting    re-keyed inside the lineup JSON (the game's and saved versions')
   late_arrivals        re-keyed (who_key u<id>, user_id); the Telegram mark wins
   chat_members         re-keyed; the Telegram row wins where both exist, active if either was
   web_admins           re-keyed; the higher role wins, so no group loses an owner
@@ -225,6 +226,10 @@ def _merge_rows(cursor, L: int, T: int) -> None:
     # sheet — the quoted token is exact, so another id can't match.
     ex(f"UPDATE rollcall_team_versions SET sheet = REPLACE(sheet, {ph}, {ph}) WHERE sheet LIKE {ph}",
        (f'"u{L}"', f'"u{T}"', f'%"u{L}"%'))
+    # So do captains and the batting order, on the game and in saved versions.
+    for table in ("rollcalls", "rollcall_team_versions"):
+        ex(f"UPDATE {table} SET lineup = REPLACE(lineup, {ph}, {ph}) WHERE lineup LIKE {ph}",
+           (f'"u{L}"', f'"u{T}"', f'%"u{L}"%'))
 
     # Admin grants: the higher role survives, so an owner stays an owner.
     ex(f"SELECT chat_id, role FROM web_admins WHERE tg_user_id = {ph}", (L,))

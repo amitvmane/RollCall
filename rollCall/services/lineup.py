@@ -348,7 +348,7 @@ def _with_captains(rc, out: dict) -> dict:
         t["captain"] = c.get("c") if c.get("c") in keys else None
         t["vice_captain"] = c.get("vc") if c.get("vc") in keys and c.get("vc") != t["captain"] else None
         if out.get("kind") == "roles":
-            ordered = [k for k in (bat.get(str(t["no"])) or []) if k in keys]
+            ordered = [k for k in dict.fromkeys(bat.get(str(t["no"])) or []) if k in keys]   # once each, also after a merge
             rest = [m["key"] for m in members if m["key"] not in ordered]
             names = {m["key"]: m["name"] for m in members}
             t["batting"] = [{"key": k, "name": names[k]} for k in ordered + rest]

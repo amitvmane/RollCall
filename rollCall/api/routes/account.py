@@ -37,6 +37,14 @@ class EmailNotifyRequest(BaseModel):
     pref: str = Field(..., pattern="^(auto|always|off)$")
 
 
+class NameRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=64)
+
+
+class NameResponse(BaseModel):
+    name: str
+
+
 class ChangeEmailRequest(BaseModel):
     email: str = Field(..., max_length=254)
     group_token: Optional[str] = Field(None, max_length=64)
@@ -57,6 +65,12 @@ class DeleteResponse(BaseModel):
 @router.get("/auth/account", response_model=AccountResponse, summary="Your account")
 async def get_account(id_token: Optional[str] = Depends(identity_from_header)) -> AccountResponse:
     return AccountResponse(**account.summary(require_identity(id_token, detail=_SIGN_IN)))
+
+
+@router.post("/auth/account/name", response_model=NameResponse,
+             summary="A new email account's name, asked once after its first sign-in")
+async def set_name(body: NameRequest, id_token: Optional[str] = Depends(identity_from_header)) -> NameResponse:
+    return NameResponse(name=email_auth.set_first_name(require_identity(id_token, detail=_SIGN_IN), body.name))
 
 
 @router.post("/auth/account/email-notify", response_model=AccountResponse,

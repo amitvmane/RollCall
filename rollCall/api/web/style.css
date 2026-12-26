@@ -879,6 +879,7 @@ body.tg-mode .comment-input{background:var(--card);color:var(--text);border-colo
 .brand-group{min-width:0;display:flex;align-items:center}
 .brand-group.hidden{display:none}
 .brand-group-sel{
+  min-width:0;   /* shrink with its box, not over the "watching" badge */
   max-width:min(42vw,220px);
   background:rgba(255,255,255,.12);color:#fff;border:none;border-radius:8px;
   padding:5px 8px;font-family:inherit;font-size:.82rem;font-weight:700;
@@ -1168,3 +1169,8 @@ body.tg-mode .brand-group-sel{background:rgba(127,127,127,.16);color:var(--text)
 .rename-btns{display:flex;flex-wrap:wrap;gap:6px}
 .rename-btns .btn{width:auto;padding:8px 12px;font-size:.82rem}
 .rc-card-btns{margin-top:10px;display:flex;flex-wrap:wrap;gap:8px}
+
+/* Dues tab with no balance to show: signed out, off, or couldn't load. */
+.dues-note{text-align:center;padding:18px 8px}
+.dues-note-t{font-weight:700;margin-bottom:4px}
+.dues-note p{color:var(--sub);font-size:.88rem;margin:0 auto 14px;max-width:34em}

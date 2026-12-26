@@ -41,6 +41,7 @@ from typing import Optional
 
 import db
 from exceptions import incorrectParameter, insufficientPermissions, rateLimited
+from identity_space import is_local_user
 from services import principals
 
 CODE_TTL_SECONDS = 15 * 60
@@ -222,7 +223,6 @@ async def start_login(email: str, name: Optional[str] = None,
 async def start_link(tg_user_id: int, email: str, group_token: Optional[str] = None,
                      client_ip: Optional[str] = None) -> None:
     """A Telegram member asks to add an email sign-in to their account."""
-    from identity_space import is_local_user
     if not tg_user_id or tg_user_id <= 0 or is_local_user(tg_user_id):
         raise insufficientPermissions("Sign in with Telegram first to add an email to your account.")
     email = validate_email(email)
@@ -345,7 +345,6 @@ def telegram_name(tg_user_id: int) -> Optional[str]:
 
 
 def name_for(principal_id: int, user_id: int, email: str) -> str:
-    from identity_space import is_local_user
     return (principals.display_name(principal_id)
             or (None if is_local_user(user_id) else telegram_name(user_id))
             or email.split("@")[0])
@@ -368,6 +367,21 @@ MERGE_TTL_SECONDS = CODE_TTL_SECONDS
 
 def _merge_scope(local_uid: int) -> str:
     return f"account_merge:{int(local_uid)}"
+
+
+def set_first_name(user_id: int, name: str) -> str:
+    """The name a new email account gives itself, once. After that groups know
+    them by it, and changing it in a group is services/rename."""
+    pid = principals.principal_for_user(user_id) if is_local_user(user_id) else None
+    if not pid:
+        raise incorrectParameter("Your name comes from Telegram.")
+    if principals.display_name(pid):
+        raise incorrectParameter("You already have a name. A group's admin can change it there.")
+    clean = _clean_name(name)
+    if not clean:
+        raise incorrectParameter("Type your name.")
+    principals.set_display_name(pid, clean)
+    return clean
 
 
 def redeem(code: str, caller_user_id: Optional[int] = None) -> dict:
@@ -428,7 +442,8 @@ def redeem(code: str, caller_user_id: Optional[int] = None) -> dict:
             principals.set_display_name(pid, row["display_name"])
         user_id = principals.acting_user_id(pid)
     return {"user_id": user_id, "name": name_for(pid, user_id, email), "email": email,
-            "purpose": row["purpose"], "group_token": row.get("return_group")}
+            "purpose": row["purpose"], "group_token": row.get("return_group"),
+            "needs_name": is_local_user(user_id) and not principals.display_name(pid)}
 
 
 # ── The account's email ──────────────────────────────────────────────────────
@@ -504,7 +519,6 @@ def merge_preview(local_uid: int, tg_user_id: int) -> dict:
 def local_account(id_token: Optional[str]) -> int:
     """The email-only account behind this sign-in, or refuse."""
     from api.identity import verify_identity_token_unfollowed
-    from identity_space import is_local_user
     from services.account_merge import merged_into
     # Not followed through merges, but refused after sign-out-everywhere/delete.
     uid = verify_identity_token_unfollowed(id_token) if id_token else None

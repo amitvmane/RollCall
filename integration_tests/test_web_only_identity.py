@@ -166,6 +166,41 @@ class _Base(unittest.TestCase):
         return r.json()
 
 
+class TestNameAskedOnce(_Base):
+    """Sign-in asks for the address only; a new account is asked its name once
+    it is in, and someone who already has one never is."""
+
+    def _name(self, who, name):
+        return self.client.post("/api/v1/auth/account/name", json={"name": name},
+                                headers={"X-Identity-Token": who["id_token"]})
+
+    def test_new_account_is_asked_and_returning_one_is_not(self):
+        new = self.email_login("ravi@example.com")
+        self.assertTrue(new["needs_name"])
+        r = self._name(new, "  Ravi   K ")
+        self.assertEqual((r.status_code, r.json()["name"]), (200, "Ravi K"), r.text)
+        again = self.email_login("ravi@example.com")
+        self.assertEqual((again["user_id"], again["name"], again["needs_name"]), (new["user_id"], "Ravi K", False))
+
+    def test_it_is_given_once_and_never_by_a_telegram_member(self):
+        new = self.email_login("ravi@example.com")
+        self.assertEqual(self._name(new, "   ").status_code, 422)
+        self.assertEqual(self._name(new, "Ravi").status_code, 200)
+        self.assertEqual(self._name(new, "Someone Else").status_code, 422)
+        self.assertEqual(self.client.post("/api/v1/auth/account/name", json={"name": "X"},
+                                          headers=self.h(TG_MEMBER)).status_code, 422)
+        self.assertEqual(self.client.post("/api/v1/auth/account/name", json={"name": "X"}).status_code, 401)
+
+
+class TestEndedSignIn(_Base):
+    def test_admin_status_tells_an_ended_sign_in_from_not_an_admin(self):
+        token = self.db.get_or_create_chat(-1001777000333)["group_web_token"]
+        url = f"/api/v1/web/group/{token}/admin-status"
+        ended = self.client.get(url, headers={"X-Identity-Token": f"{TG_MEMBER}.1000000000.deadbeef"}).json()
+        self.assertEqual(ended, {"is_admin": False, "signed_in": False})
+        self.assertTrue(self.client.get(url, headers=self.h(TG_MEMBER)).json()["signed_in"])
+
+
 class TestGroupsStayPrivate(_Base):
     """Signing in shows your own groups and nobody else's. A group is reached
     by its link (or by creating one), never by browsing."""
@@ -693,6 +728,20 @@ class TestMergeLosesNothing(_Base):
         r = self._merge()
         self.assertEqual(r.status_code, 422, r.text)
         self.assertEqual(len(self._rows("SELECT id FROM users")), 2)
+
+    def test_they_stay_captain_and_keep_their_batting_place(self):
+        import json
+        self._two()
+        rid = self._game("Sunday", local="in", end=False)
+        me, old = f"u{TG_MEMBER}", f"u{self.L}"
+        stored = json.dumps({"captains": {"1": {"c": old, "vc": "u5"}}, "batting": {"1": ["u5", old]}})
+        self.db.update_rollcall(rid, lineup=stored)
+        self.db.add_team_version(rid, 2, [{"who_key": old, "name": "Ravi E", "team_no": 1}], stored, "Ravi", TG_MEMBER)
+        self.assertEqual(self._merge().status_code, 200)
+        want = {"captains": {"1": {"c": me, "vc": "u5"}}, "batting": {"1": ["u5", me]}}
+        for table, col in (("rollcalls", "id"), ("rollcall_team_versions", "rollcall_id")):
+            got = self._rows(f"SELECT lineup FROM {table} WHERE {col} = ?", rid)[0]["lineup"]
+            self.assertEqual(json.loads(got), want, table)
 
     def test_a_copy_of_both_accounts_is_kept(self):
         import json

@@ -48,8 +48,10 @@ function startServer() {
   const server = http.createServer((req, res) => {
     const url = req.url.split("?")[0];
     if (url.startsWith("/api/")) {
-      res.writeHead(200, { "Content-Type": "application/json" });
-      return res.end(JSON.stringify(fixtureFor(url)));
+      res.setHeader("Content-Type", "application/json");
+      const body = fixtureFor(url);
+      if (body.__status) res.statusCode = body.__status;
+      return res.end(JSON.stringify(body));
     }
     // /web/group/<token> is a client-routed page served by index.html — the
     // app reads the token off the URL and only enters group mode when it's
@@ -633,9 +635,9 @@ const WIDTHS = [
             .filter(el => el.classList.contains("active")).map(el => el.id),
         };
       }, v);
-      // Dues is off in the fixture, so its tab is hidden and showView must
-      // refuse — leaving you exactly where you were, not on a blank panel.
-      const expected = v === "dues" ? s.before : `view-${v}`;
+      // Dues is off in the fixture: an admin still gets the tab, to turn it
+      // on (a member doesn't — see "dues tab" below).
+      const expected = `view-${v}`;
       if (s.active.length !== 1) {
         failures.push(`views: ${s.active.length} views active at once after showView("${v}") — ${s.active.join(", ")}`);
       } else if (s.active[0] !== expected) {
@@ -1122,6 +1124,20 @@ const WIDTHS = [
     if (!/sign in/i.test(s.text)) failures.push(`portal: signed-out menu has no Sign in — got "${s.text.replace(/\n/g, " | ")}"`);
     if (!/sign in/i.test(s.label)) failures.push(`portal: signed-out chip reads "${s.label}"`);
 
+    // An expired sign-in lands on the sign-in screen, not on an error.
+    ROUTES.unshift([/\/portal\/groups$/, { __status: 401, detail: "Verify with Telegram to view your portal." }]);
+    await page.evaluate(() => {
+      localStorage.setItem("rc_verified_tg_user_id", "168415137");
+      localStorage.setItem("rc_verified_tg_name", "Amit");
+      localStorage.setItem("rc_identity_token", "168415137.1.expired");
+      location.reload();
+    });
+    await new Promise(r => setTimeout(r, 700));
+    ROUTES.shift();
+    s = await page.evaluate(() => ({ screen: document.getElementById("verify-screen").offsetHeight > 0,
+      note: document.getElementById("verify-status").innerText, token: localStorage.getItem("rc_identity_token") }));
+    if (!s.screen || s.token || !/sign in again/i.test(s.note)) failures.push(`portal: expired sign-in did not return to the sign-in screen — ${JSON.stringify(s)}`);
+
     // A pageerror here would previously have been the stale
     // $id("portal-identity") throwing on load.
     if (errs.length) failures.push(`portal: JS error — ${errs[0]}`);
@@ -1362,6 +1378,31 @@ const WIDTHS = [
     if (!posts.some(u => u === "/api/v1/auth/email/verify")) failures.push("email sign-in: code was not POSTed");
     if (!posts.some(u => u === "/api/v1/web/group/testtoken123/join")) failures.push("email sign-in: did not join the group");
 
+    // A NEW account is asked its name after the link, and joins under it; the
+    // form itself asks for the address only.
+    ROUTES.unshift([/\/auth\/account\/name$/, { name: "Ravi K" }]);
+    Object.assign(EMAIL_USER, { needs_name: true });
+    posts.length = 0;
+    await page.evaluate(() => { localStorage.clear(); localStorage.setItem("rollcall_name", "Ravi"); });
+    await page.goto(`${BASE}/web/group/testtoken123?email_code=abc124`, { waitUntil: "load" });
+    await new Promise(r => setTimeout(r, 700));
+    delete EMAIL_USER.needs_name;
+    const joinUrl = "/api/v1/web/group/testtoken123/join";
+    s = await page.evaluate(() => {
+      const i = document.getElementById("fs-myname");
+      return { asked: !!i && i.offsetHeight > 0, value: i && i.value, emailFormName: !!document.getElementById("email-name-input") };
+    });
+    if (!s.asked) failures.push("email sign-in: a new account was not asked its name");
+    if (s.value !== "Ravi") failures.push(`email sign-in: name not prefilled with their guest name — "${s.value}"`);
+    if (s.emailFormName) failures.push("email sign-in: the form asks for a name before knowing who it is");
+    if (posts.includes(joinUrl)) failures.push("email sign-in: joined the group before the name was given");
+    if (s.asked) await page.evaluate(() => document.getElementById("form-submit").click());
+    await new Promise(r => setTimeout(r, 500));
+    if (!posts.includes(joinUrl)) failures.push("email sign-in: did not join after the name was given");
+    if (await page.evaluate(() => localStorage.getItem("rc_verified_tg_name")) !== "Ravi K") failures.push("email sign-in: the new name was not kept");
+    ROUTES.shift();
+    await page.evaluate(() => document.getElementById("acct-btn").click());
+
     // Create group from the menu → form → POST /web/groups → navigates.
     const opened = await page.evaluate(() => {
       document.querySelector('#acct-menu [data-on-click="closeAcctMenu openCreateGroup"]').click();
@@ -1423,6 +1464,97 @@ const WIDTHS = [
     if (errs.length) failures.push(`email sign-in: JS error — ${errs[0]}`);
     await page.evaluate(() => localStorage.clear());
     console.log("  email sign-in: link redeemed + joined, menu, create group, sign-in option, merge offer");
+    await page.close();
+  }
+
+  // The Dues tab through every sign-in state, without a reload: signed out it
+  // asks you to sign in; signing in shows the balance; signing out takes it
+  // off the screen; an ended sign-in says so; an admin can turn dues on.
+  {
+    const group = ROUTES.find(([re]) => re.test("/web/group/testtoken123"))[1];
+    const was = group.dues_enabled;
+    const mine = { balance: 200, entries: [], upi_vpa: null, dues_self_paid_mode: "auto" };
+    const status = { is_admin: false, signed_in: true };
+    const extra = [
+      [/\/dues\/my$/, mine], [/\/dues\/fund$/, { fund_balance: 0 }],
+      [/\/dues\/(settings|summary)$/, { balances: [], fund_balance: 0 }], [/\/dues\/enable$/, {}],
+      [/\/admin-status$/, status],
+    ];
+    ROUTES.unshift(...extra);
+    group.dues_enabled = true;
+    const page = await browser.newPage();
+    await page.setRequestInterception(true);
+    const posts = [];
+    page.on("request", req => {
+      if (req.method() === "POST") posts.push(req.url().replace(BASE, ""));
+      return req.url().startsWith(BASE) ? req.continue()
+        : req.respond({ status: 200, contentType: "text/plain", body: "" });
+    });
+    page.on("dialog", d => d.accept());
+    const errs = [];
+    page.on("pageerror", e => errs.push(String(e.message)));
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+    const dues = async () => {
+      await page.evaluate(() => window.showView("dues"));
+      await wait(300);
+      return page.evaluate(() => document.getElementById("view-dues").innerText);
+    };
+    const signedIn = () => page.evaluate(() => {
+      localStorage.clear();
+      localStorage.setItem("rc_verified_tg_user_id", "168415137");
+      localStorage.setItem("rc_verified_tg_name", "Amit");
+      localStorage.setItem("rc_identity_token", "168415137.9999999999.deadbeef");
+    });
+    await page.goto(`${BASE}/web/group/testtoken123`, { waitUntil: "load" });
+    await page.evaluate(() => localStorage.clear());
+    await page.reload({ waitUntil: "load" });
+    await wait(500);
+    let t = await dues();
+    if (!/sign in to see what you owe/i.test(t)) failures.push(`dues: signed out should ask to sign in — "${t}"`);
+
+    // In place, the way Telegram's approval lands (no reload).
+    const verified = [/\/auth\/tg-verify\/status\//, { verified: true, user_id: 168415137, name: "Amit", id_token: "168415137.9999999999.deadbeef" }];
+    const started = [/\/auth\/tg-verify\/start$/, { code: "abc", deep_link: BASE + "/help/index.html", expires_in: 600 }];
+    ROUTES.unshift(verified, started);
+    await page.evaluate(() => { window.open = () => null; window.openSignIn(); window.startTgVerify(); });
+    await wait(3200);
+    t = await dues();
+    if (!/200/.test(t) || !/you owe/i.test(t) || /sign in to see/i.test(t)) failures.push(`dues: balance missing after signing in without a reload — "${t}"`);
+
+    await page.evaluate(() => window.signOut());
+    await wait(700);
+    t = await dues();
+    if (/200/.test(t) || !/sign in to see/i.test(t)) failures.push(`dues: still on screen after signing out — "${t}"`);
+
+    status.signed_in = false;
+    await signedIn();
+    await page.reload({ waitUntil: "load" });
+    await wait(700);
+    t = await dues();
+    if (!/sign in to see/i.test(t)) failures.push(`dues: an ended sign-in should ask to sign in again — "${t}"`);
+    if (await page.evaluate(() => localStorage.getItem("rc_identity_token"))) failures.push("sign-in: an ended sign-in was kept");
+
+    status.signed_in = true;
+    group.dues_enabled = false;
+    await signedIn();
+    await page.reload({ waitUntil: "load" });
+    await wait(700);
+    if (await page.evaluate(() => document.getElementById("vn-dues").offsetHeight)) failures.push("dues: tab offered to a member of a group with dues off");
+    status.is_admin = true;
+    await page.reload({ waitUntil: "load" });
+    await wait(700);
+    t = await dues();
+    if (!/turn on dues/i.test(t)) failures.push(`dues: an admin of a group with dues off is not offered to turn it on — "${t}"`);
+    await page.evaluate(() => document.querySelector("#dues-note-card button")?.click());
+    await wait(700);
+    if (!posts.some(u => /\/dues\/enable$/.test(u))) failures.push("dues: Turn on dues did not reach the server");
+    if (!/200/.test(await dues())) failures.push("dues: not shown after turning it on");
+
+    if (errs.length) failures.push(`dues tab: JS error — ${errs[0]}`);
+    [...extra, verified, started].forEach(r => ROUTES.splice(ROUTES.indexOf(r), 1));
+    group.dues_enabled = was;
+    await page.evaluate(() => localStorage.clear());
+    console.log("  dues tab: signed out, signed in place, signed out, ended sign-in, off + turned on");
     await page.close();
   }
 

@@ -539,6 +539,7 @@ class WebCancelRollcallResponse(BaseModel):
 
 class WebAdminStatusResponse(BaseModel):
     is_admin: bool
+    signed_in: bool = Field(True, description="false: the sign-in sent has expired or was ended, so it says nothing about who is an admin")
 
 
 class WebTemplateResponse(BaseModel):

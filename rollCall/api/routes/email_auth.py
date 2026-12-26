@@ -46,6 +46,7 @@ class EmailVerifyResponse(BaseModel):
     email: str
     purpose: str = Field(..., description="'login', 'link', or 'merge_offer' (the email has its own account)")
     group_token: Optional[str] = None
+    needs_name: bool = Field(False, description="A new email account: ask its name (POST /auth/account/name)")
     # merge_offer only: the email-only account found behind this address.
     merge_from_user_id: Optional[int] = None
     merge_from_name: Optional[str] = None

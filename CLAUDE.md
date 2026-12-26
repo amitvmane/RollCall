@@ -444,7 +444,8 @@ numbers in the browser. Consequences:
 - Duplicate accounts (`services/account_merge.py`): an email-only account found
   while linking is offered for merge; the merge token is scoped to BOTH ids.
   Votes/stats/teams/admin grants are re-keyed (Telegram row wins on conflict,
-  higher role wins), dues move by a pair of compensating `adjustment` entries
+  but the stronger vote counts; higher role wins; refused while both are IN or
+  waiting on one open game), dues move by a pair of compensating `adjustment` entries
   (the ledger stays append-only), and `principals.merged_into_user_id` makes the
   old local tokens verify as the Telegram id (`api/identity._follow_merge`, the
   one DB lookup on that path, local ids only).

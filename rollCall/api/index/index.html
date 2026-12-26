@@ -21,8 +21,9 @@
     --accent-dark: #1d4ed8;
     --ink: var(--text);
     --muted: var(--sub);
+    --hero-top: #0f172a;
   }
-  html.dark { --accent-dark: #60a5fa; }
+  html.dark { --accent-dark: #60a5fa; --hero-top: #0b1222; }
   * { box-sizing: border-box; }
   body {
     margin: 0;
@@ -34,7 +35,10 @@
   .wrap { max-width: 760px; margin: 0 auto; padding: 0 20px; }
   header.hero {
     position: relative;
-    background: linear-gradient(160deg, var(--accent) 0%, var(--accent-dark) 100%);
+    /* The dark bar with a blue rule every other page wears (.brand-bar in
+       web/style.css), in both themes. */
+    background: linear-gradient(180deg, var(--hero-top) 0%, #000 220%);
+    border-bottom: 2px solid var(--accent);
     color: #fff;
     text-align: center;
     padding: 64px 20px 56px;
@@ -61,8 +65,8 @@
   .cta {
     display: inline-block;
     margin-top: 28px;
-    background: #fff;
-    color: var(--accent-dark);
+    background: var(--accent);
+    color: #fff;
     text-decoration: none;
     font-weight: 600;
     padding: 13px 26px;
@@ -114,7 +118,7 @@
   footer a { color: var(--accent-dark); }
   .cta-row { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin-top: 28px; }
   .cta-row .cta { margin-top: 0; }
-  .cta-alt { background: rgba(255,255,255,.14); color: #fff; box-shadow: none; border: 1.5px solid rgba(255,255,255,.6); }
+  .cta-alt { background: rgba(255,255,255,.14); color: #fff; box-shadow: none; border: 1.5px solid rgba(255,255,255,.35); }
   .cta-note { font-size: .88rem !important; margin-top: 16px !important; opacity: .85 !important; }
   .cta-note a { color: #fff; }
   .paths { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }

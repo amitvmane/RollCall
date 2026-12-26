@@ -522,7 +522,7 @@ async def web_admin_status(
             " token_valid=%s group_token_known=%s",
             bool(id_token), bool(tg_user_id), bool(chat),
         )
-        return WebAdminStatusResponse(is_admin=False)
+        return WebAdminStatusResponse(is_admin=False, signed_in=bool(tg_user_id) or not chat)
     chat_id = int(chat["chat_id"])
     return WebAdminStatusResponse(is_admin=await check_web_admin_live(chat_id, tg_user_id))
 

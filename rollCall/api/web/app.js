@@ -96,6 +96,7 @@ let _weblogInRedeemPromise=null;
     }).then(async r=>{
       const data=await r.json().catch(()=>({}));
       if(!r.ok)throw new Error(data.detail||"That sign-in link didn't work");
+      data.guest_name=localStorage.getItem(LS_NAME)||"";   // what they called themselves here before
       _verifiedUserId=data.user_id;_verifiedName=data.name;_idToken=data.id_token;
       localStorage.setItem(LS_ID_TOKEN,data.id_token);
       localStorage.setItem(LS_TG_USER_ID,String(data.user_id));
@@ -510,6 +511,18 @@ function _clearStoredIdentity(){
   _stopVerifyPoll();
 }
 
+// The server no longer takes this sign-in: it ran out, or "sign out
+// everywhere" ended it. Kept, the page went on saying who you are while your
+// admin tools and dues quietly disappeared.
+function _signInEnded(){
+  const here=String(_idToken||"").split(".").length>3;   // a one-group login link: still good in its own group
+  if(here){_idToken=null;_verifiedUserId=null;_verifiedName=null;currentName="";}
+  else _signOutHere();
+  _setAdminCheckFailed("signed-out");
+  renderIdentity();
+  toast(here?"That login link is for another group. Sign in to use this one.":"Your sign-in has ended. Please sign in again.",5000);
+}
+
 window.signOut=async function(){
   if(!await _confirmAction("Sign out of RollCall on this device?\n\nYour votes stay on the group — you'll just need to sign in again to vote or manage the group."))return;
   _signOutHere("Signed out");
@@ -538,7 +551,11 @@ function _signOutHere(msg){
   }
   renderIdentity();
   if(typeof detectCurrentVote==="function")detectCurrentVote();
-  toast(msg,3000);
+  // What was theirs alone comes off the screen too: balance, stats, recap.
+  _syncViewTabs();
+  if(IS_GROUP){_duesMemberData=null;loadDuesSection().catch(()=>{});loadWebStats();
+    const rc=document.getElementById("recap-card");if(rc){rc.innerHTML="";rc.classList.add("hidden");}}
+  if(msg)toast(msg,3000);
 }
 
 window.toggleAcctMenu=function(ev){
@@ -769,19 +786,17 @@ window.showEmailInput=function(){
   $("name-input-row").classList.add("hidden");
   $("email-input-row").classList.remove("hidden");
   $("email-sent-note").classList.add("hidden");
-  if(currentName&&!$("email-name-input").value)$("email-name-input").value=currentName;
   $("email-input").focus();
 };
 
 window.sendEmailLink=async function(){
   const email=($("email-input").value||"").trim();
-  const name=($("email-name-input").value||"").replace(/\s+/g," ").trim();
   if(!email){$("email-input").focus();return;}
   const btn=$("email-send-btn");btn.disabled=true;
   try{
     const r=await _humanFetch("/api/v1/auth/email/start",{
       method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({email,...(name?{name}:{}),...(IS_GROUP?{group_token:URL_TOKEN}:{})}),
+      body:JSON.stringify({email,...(IS_GROUP?{group_token:URL_TOKEN}:{})}),
       signal:AbortSignal.timeout(20000),
     });
     const d=await r.json().catch(()=>({}));
@@ -798,6 +813,31 @@ function _afterEmailSignIn(data){
   if(_signinHome)closeSignIn();
   renderIdentity();detectCurrentVote();
   if(data.purpose==="merge_offer"){_offerMerge(data);return;}
+  if(data.needs_name){_askName(data);return;}
+  _emailSignedIn(data);
+}
+// A new account only: someone who has one is never asked again. Joining the
+// group waits for it, so nobody appears there as half their email address.
+function _askName(data){
+  _openFormSheet({
+    title:"What's your name?",
+    fields:[{id:"fs-myname",label:"Your name",type:"text",value:data.guest_name||data.name}],
+    note:"Shown to the groups you join.",
+    submit:"Continue",
+    onSubmit:async v=>{
+      const r=await fetch("/api/v1/auth/account/name",{method:"POST",
+        headers:{"Content-Type":"application/json","X-Identity-Token":data.id_token},
+        body:JSON.stringify({name:v["fs-myname"]}),signal:AbortSignal.timeout(8000)});
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok)throw new Error(d.detail||"Couldn't save your name");
+      data.name=_verifiedName=currentName=d.name;
+      localStorage.setItem(LS_TG_NAME,d.name);localStorage.setItem(LS_NAME,d.name);
+      renderIdentity();
+    },
+    onClose:()=>_emailSignedIn(data),   // named, or closed without: signed in either way
+  });
+}
+function _emailSignedIn(data){
   toast(data.purpose==="link"
     ?`✉️ ${data.email} added — you can now sign in with it too.`
     :data.purpose==="change"
@@ -1210,7 +1250,9 @@ function _openFormSheet(cfg){
 window.closeFormSheet=function(){
   $("form-modal").classList.add("hidden");
   document.body.classList.remove("modal-open");
+  const done=_formSheet&&_formSheet.onClose;
   _formSheet=null;
+  if(done)done();
 };
 window.submitFormSheet=async function(){
   if(!_formSheet)return;
@@ -1305,7 +1347,7 @@ function renderAcctControl(){
     av.style.background=typeof avColor==="function"?avColor(who):"";
     label.textContent=who.length>12?who.slice(0,11)+"…":who;
     const btn=document.getElementById("acct-btn");
-    if(btn)btn.title=verified?`Signed in as ${who} (Telegram verified)`:`${who} — guest on this device`;
+    if(btn)btn.title=verified?`Signed in as ${who} (${_isLocalUid(_verifiedUserId)?"by email":"Telegram verified"})`:`${who} — guest on this device`;
   }else{
     av.textContent="?";
     av.style.background="";
@@ -3797,6 +3839,7 @@ async function _checkWebAdmin(){
         continue;
       }
       const d=await res.json();
+      if(d.signed_in===false){_signInEnded();return;}
       _applyAdminStatus(!!d.is_admin);
       return;
     }catch(e){lastErr=e;}
@@ -4014,11 +4057,12 @@ window.showView=function(name){
   if(name==="stats"&&IS_GROUP){loadWebStats();loadMyRecap().catch(()=>{});}
 };
 
-// Tabs appear as their surface becomes real: Dues once the group has it on,
+// Tabs appear as their surface becomes real: Dues once the group has it on
+// (an admin sees it before that too: it is where they turn it on),
 // Admin once the server has confirmed you are one.
 function _syncViewTabs(){
   const duesTab=document.getElementById("vn-dues");
-  if(duesTab)duesTab.classList.toggle("hidden",!(groupData&&groupData.dues_enabled));
+  if(duesTab)duesTab.classList.toggle("hidden",!(groupData&&(groupData.dues_enabled||_isWebAdmin)));
   const adminTab=document.getElementById("vn-admin");
   if(adminTab)adminTab.classList.toggle("hidden",!_isWebAdmin);
   // Don't leave someone stranded on a view that just disappeared (signing
@@ -4351,7 +4395,7 @@ window.closeAdminSection=function(){
 // reveals and jumps to it rather than duplicating the controls here.
 window.jumpToDuesAdmin=function(){
   const card=document.getElementById("dues-admin-card");
-  if(!card||card.classList.contains("hidden")){toast("Dues isn't enabled for this group",3000);return;}
+  if(!card||card.classList.contains("hidden")){showView("dues");return;}   // off, or loading: the tab says which
   const body=document.getElementById("dues-admin-body");
   const btn=document.getElementById("dues-admin-toggle");
   if(body&&body.classList.contains("hidden")){body.classList.remove("hidden");if(btn)btn.textContent="▲";}
@@ -5349,29 +5393,50 @@ async function _duesPatch(path,body={}){
   if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.detail||"Request failed");}
 }
 
+// What the Dues tab says when there is no balance to show: signed out, off, or
+// it couldn't load. Its own card: written into the member card, "sign in"
+// replaced the balance rows, and signing in then had nowhere to draw them.
+function _duesNote(html){
+  const el=document.getElementById("dues-note-card");
+  if(!el)return;
+  el.innerHTML=html||"";
+  el.classList.toggle("hidden",!html);
+}
+window.reloadDues=function(){loadDuesSection().catch(()=>{});};
+window.turnOnDues=async function(){
+  if(!await _confirmAction("Turn on dues for this group?\n\nGames that end from now on can be settled here: who owes what, who has paid, and the group fund. Earlier games are not charged. The group is told in Telegram."))return;
+  try{
+    await _duesPostEmpty("/enable");
+    groupData.dues_enabled=true;
+    toast("💰 Dues is on",3000);
+    _syncViewTabs();showView("dues");
+    await loadDuesSection();
+  }catch(e){toast(e.message||"Couldn't turn on dues",4500);}
+};
+async function _duesPostEmpty(path){       // a 204 answer: no body to read
+  const r=await fetch(`${DUES_API}${path}`,{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({id_token:_idToken||""}),signal:AbortSignal.timeout(12000)});
+  if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.detail||"Request failed");}
+}
 async function loadDuesSection(){
   if(!IS_GROUP)return;
   const duesEnabled=groupData&&groupData.dues_enabled;
   const memberCard=document.getElementById("dues-member-card");
   const adminCard=document.getElementById("dues-admin-card");
+  const duesItem=document.getElementById("adm-mi-dues");
+  if(duesItem)duesItem.style.display=_isWebAdmin?"":"none";
+  const duesSub=document.getElementById("adm-mi-dues-sub");
+  if(duesSub)duesSub.textContent=duesEnabled?"Balances, settle a game, penalties":"Off. Turn on to track who owes";
+  if(!duesEnabled||!_isWebAdmin)adminCard?.classList.add("hidden");
+  if(!duesEnabled||!_idToken)memberCard?.classList.add("hidden");
   if(!duesEnabled){
-    memberCard?.classList.add("hidden");
-    adminCard?.classList.add("hidden");
+    _duesNote(_isWebAdmin?`<div class="dues-note"><div class="dues-note-t">💰 Dues is off for this group</div>
+      <p>Split each game's cost, see who owes and who has paid, and keep a group fund.</p>
+      <button class="btn btn-primary" data-on-click="turnOnDues">Turn on dues</button></div>`:"");
     return;
   }
-  // Show member card stub so guests see a CTA to verify
   if(!_idToken){
-    if(memberCard){
-      memberCard.classList.remove("hidden");
-      const body=document.getElementById("dues-member-body");
-      // Deliberately NOT another sign-in button. This card sits low in the
-      // side column, and a second competing CTA down here (with its own
-      // wording, and one that jumped straight into the Telegram flow rather
-      // than offering the choice) is exactly what made "sign in" feel like it
-      // lived in four different places. Say what's missing and point at the
-      // one control that fixes it.
-      if(body)body.innerHTML=`<div style="text-align:center;padding:14px 0;color:var(--sub);font-size:.85rem">🔒 Sign in to see your dues balance</div>`;
-    }
+    _duesNote('<div class="dues-note"><div class="dues-note-t">💰 Dues</div><p>Sign in to see what you owe and your payments.</p><button class="btn btn-primary" data-on-click="openSignIn">Sign in</button></div>');
     return;
   }
   // Verified member: fetch /my (contains VPA + self_paid_mode already)
@@ -5382,7 +5447,12 @@ async function loadDuesSection(){
     if(fundData)_duesMemberData._fund_balance=fundData.fund_balance;
     renderMemberDues();
     memberCard?.classList.remove("hidden");
-  }catch(e){console.warn("dues/my failed:",e.message);}
+    _duesNote("");
+  }catch(e){
+    console.warn("dues/my failed:",e.message);
+    if(memberCard?.classList.contains("hidden"))
+      _duesNote(`<div class="dues-note"><div class="dues-note-t">💰 Dues</div><p>Couldn't load your dues: ${esc(e.message||"no answer")}</p><button class="btn btn-secondary" data-on-click="reloadDues">Try again</button></div>`);
+  }
   // Admin: fetch settings, summary, and close preview
   if(_isWebAdmin){
     try{
@@ -5401,11 +5471,11 @@ async function loadDuesSection(){
       if(balBody)balBody.classList.toggle("hidden",!_adminSectionOpen.balances);
       if(balCh)balCh.textContent=_adminSectionOpen.balances?"▲":"▼";
       adminCard?.classList.remove("hidden");
-      // The dues card is a sibling of the admin menu, so the menu links to
-      // it — but only once we know it's actually there to link to.
-      const duesItem=document.getElementById("adm-mi-dues");
-      if(duesItem)duesItem.style.display="";
-    }catch(e){console.warn("dues/summary failed:",e.message);}
+    }catch(e){
+      console.warn("dues/summary failed:",e.message);
+      if(adminCard?.classList.contains("hidden"))
+        _duesNote(`<div class="dues-note"><p>Couldn't load the group's dues: ${esc(e.message||"no answer")}</p><button class="btn btn-secondary" data-on-click="reloadDues">Try again</button></div>`);
+    }
   }
 }
 

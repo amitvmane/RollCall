@@ -279,17 +279,21 @@ function showApp(){
 // here rather than inline because this file is an IIFE — nothing in it is
 // global, so an onclick="…" in the HTML would not resolve.
 
-async function _portalSignOut(){
-  if(!await _confirmAction("Sign out? You'll need to verify again to see your groups."))return;
+function _forgetSignIn(){
   localStorage.removeItem(LS_TG_USER_ID);
   localStorage.removeItem(LS_TG_NAME);
   localStorage.removeItem(LS_ID_TOKEN);
   localStorage.removeItem(LS_VERIFY_CODE);
+  _userId=null;_userName=null;_idToken=null;
+}
+
+async function _portalSignOut(){
+  if(!await _confirmAction("Sign out? You'll need to verify again to see your groups."))return;
+  _forgetSignIn();
   // The group page's guest name lives in the same localStorage. Leaving it
   // behind means "Sign out" here still leaves you named over there — one
   // account control, one meaning, both surfaces.
   localStorage.removeItem(LS_NAME);
-  _userId=null;_userName=null;_idToken=null;
   closeAcctMenu();
   $id("groups-list").innerHTML="";
   $id("summary-card").style.display="none";
@@ -458,6 +462,13 @@ async function loadGroups(){
     renderSummary(_groups);
     renderGroups();
   }catch(e){
+    if(e.status===401){          // expired, or signed out from another device
+      _forgetSignIn();
+      showVerifyScreen();
+      const st=$id("verify-status");
+      st.style.display="block";st.textContent="Your sign-in has ended. Please sign in again.";
+      return;
+    }
     $id("groups-loading").textContent="Error loading groups: "+e.message;
   }
 }

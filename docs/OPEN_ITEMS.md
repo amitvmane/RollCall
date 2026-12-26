@@ -14,6 +14,7 @@ Legend: **you** = needs the owner (server, accounts, decisions) · **code** = ca
 | 3 | Install the Renovate GitHub app (config already in `renovate.json`). | you | Open |
 | 4 | Run the server as non-root: `APP_UID`/`APP_GID=10001` in `.env` → `make fix-perms` → `make build`. | you | Open |
 | 6 | Test web push on a real iPhone (installed app). | you | Open |
+| 12 | **Turn on email sign-in in production** through the host's mail relay: `docker-compose.override.yml` + `SMTP_*` in `.env`, then `make up` (README, "Email sign-in"). Then sign in by email once. | you | Ready 2026-12-26 |
 | 11 | **Bump Pillow** past 13.0.0 as soon as a release fixes CVE-2026-137940 (ImageMath divide on a crafted TIFF; baselined 2026-12-22 in `security/audit_baseline.json` — not reachable here: no ImageMath, only our own PNGs are opened). Regenerate `requirements.lock`, remove the baseline entry. | code | Waiting on a Pillow release |
 
 ## Next

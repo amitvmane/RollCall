@@ -632,6 +632,46 @@ docker-compose up -d
 
 **Verify:** open `https://<your-tunnel-url>/web/group/<token>` in a browser. Start a rollcall in your Telegram group — the panel will show a `🔗 Web:` link.
 
+#### Email sign-in (optional)
+
+People without Telegram can sign in with a code sent by email. The option
+appears only when `SMTP_HOST`, `SMTP_FROM` and `WEB_BASE_URL` are all set in
+`.env`.
+
+**With a mail provider:** set the `SMTP_*` lines in `.env` (see
+`.env.example`), then `make up`.
+
+**Through a mail relay container on the same host** (the relay holds the
+provider's key, so RollCall needs no login): join the bot to the relay's
+Docker network. `docker-compose.override.yml` is ignored by git, so it stays
+on your server. If you already have one, add these lines to it instead of
+replacing it.
+
+```yaml
+# docker-compose.override.yml
+services:
+  rollcall-bot:
+    networks: [default, <relay-network>]
+networks:
+  <relay-network>:
+    external: true
+```
+
+```env
+# .env -- no TLS is only for a relay on this host's own Docker network
+SMTP_HOST=<relay-container-or-alias>
+SMTP_PORT=25
+SMTP_STARTTLS=false
+SMTP_FROM="RollCall <no-reply@yourdomain.com>"
+```
+
+Keep `default` in the list: the tunnel and the watchdog reach the bot over it.
+Then run `docker compose config -q && make up`. `make restart` is not enough:
+it neither reads `.env` again nor joins a new network.
+
+**Verify:** open `/web/` in a private window → **Sign in** → an email option
+is there, and the code arrives.
+
 ---
 
 ### 3. Telegram Mini App (in-app voting via menu button)

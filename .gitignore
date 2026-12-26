@@ -28,3 +28,6 @@ ux-walk/
 
 # make deploy-diff scratch (old-commit worktree + number dumps)
 .deploy-diff/
+
+# This server's own compose additions (a tunnel, a mail network): never shared
+docker-compose.override.yml

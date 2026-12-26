@@ -634,7 +634,7 @@ docker-compose up -d
 
 #### Email sign-in (optional)
 
-People without Telegram can sign in with a code sent by email. The option
+People without Telegram can sign in with a link sent by email. The option
 appears only when `SMTP_HOST`, `SMTP_FROM` and `WEB_BASE_URL` are all set in
 `.env`.
 
@@ -670,7 +670,7 @@ Then run `docker compose config -q && make up`. `make restart` is not enough:
 it neither reads `.env` again nor joins a new network.
 
 **Verify:** open `/web/` in a private window → **Sign in** → an email option
-is there, and the code arrives.
+is there, and the sign-in link arrives (works once, for 15 minutes).
 
 ---
 

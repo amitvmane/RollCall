@@ -105,6 +105,8 @@ def teams_keyboard(rc_id: int, v: dict, lv: dict | None = None, web_url: str = "
                 InlineKeyboardButton("🔒 Lock", callback_data=_cb("lock", rc_id)),
                 InlineKeyboardButton("📣 Publish", callback_data=_cb("pub", rc_id)),
             )
+            if web_url:
+                markup.row(InlineKeyboardButton("🌐 Edit on web", url=web_url))
         nxt_count = v["count"] % teams_svc.MAX_TEAMS + 1
         if nxt_count < teams_svc.MIN_TEAMS:
             nxt_count = teams_svc.MIN_TEAMS
@@ -241,7 +243,7 @@ async def show_teams(call, cid: int, rc) -> None:
     await bot.answer_callback_query(call.id)
     v = teams_svc.view(rc)
     lv = lineup_svc.view(rc, v)
-    text, markup = _content("sheet", rc, v, lv, _web_url(cid))
+    text, markup = _content("sheet", rc, v, lv, _web_url(cid, rc.id))
     if await safe_edit_text(cid, call.message.message_id, text, reply_markup=markup):
         track_sheet(cid, rc.id, call.message.message_id, "sheet", _sig(text, markup))
 
@@ -275,7 +277,7 @@ async def teams_cmd(message):
         rc = rollcalls[idx]
         v = teams_svc.view(rc)
         lv = lineup_svc.view(rc, v)
-        text, markup = _content("sheet", rc, v, lv, _web_url(cid))
+        text, markup = _content("sheet", rc, v, lv, _web_url(cid, rc.id))
         sent = await send_long(cid, text, reply_markup=markup)
         if sent is not None and len(split_for_telegram(text)) == 1:
             track_sheet(cid, rc.id, sent.message_id, "sheet", _sig(text, markup))
@@ -411,7 +413,7 @@ async def teams_callback(call):
             text, markup = partner_screen(rc, v, screen[1], screen[2])
         else:
             lv = lineup_svc.view(rc, v)
-            text, markup = _sheet_text(rc, v, lv), teams_keyboard(rc_id, v, lv, _web_url(cid))
+            text, markup = _sheet_text(rc, v, lv), teams_keyboard(rc_id, v, lv, _web_url(cid, rc_id))
         await best_effort(bot.answer_callback_query(call.id, toast or None), "teams tap", cid)
         edited = await safe_edit_text(cid, call.message.message_id, text, reply_markup=markup)
         if screen:
@@ -429,9 +431,10 @@ async def teams_callback(call):
         await best_effort(bot.answer_callback_query(call.id, "⚠️ Something went wrong."), "teams error", cid)
 
 
-def _web_url(cid: int) -> str:
+def _web_url(cid: int, rc_id) -> str:
+    """This game's teams on the group's page."""
     from handlers.lifecycle import _group_web_url
-    return _group_web_url(cid)
+    return _group_web_url(cid, rc_id, go="teams")
 
 
 async def post_published(cid: int, rc, v: dict, teams_text: str, actor: str,
@@ -505,7 +508,7 @@ async def lineup_cmd(message):
             await bot.send_message(cid, "The lineup needs 2–4 teams — make them with /teams.")
             return
         kind = "pic" if as_picture else "text"
-        text, markup = _content(kind, rc, v, lv, _web_url(cid))
+        text, markup = _content(kind, rc, v, lv, _web_url(cid, rc.id))
         if as_picture:   # showing it, not publishing it — no webhook, no publish stamp
             photo, caption = lineup_svc.picture(rc, lv)
             sent = await bot.send_photo(cid, photo, caption=lineup_svc.fit_caption(caption), reply_markup=markup)
@@ -674,7 +677,7 @@ async def _redraw_sheets(cid: int, rc_id: int, pics: bool = False) -> None:
     rc = manager.get_rollcall(cid, idx)
     v = teams_svc.view(rc)
     lv = lineup_svc.view(rc, v)
-    url = _web_url(cid)
+    url = _web_url(cid, rc_id)
     for msg_id, entry in list(_live.get(key, {}).items()):
         kind = entry["kind"]
         if (kind == "pic") != pics:

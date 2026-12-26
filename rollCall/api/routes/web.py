@@ -75,6 +75,8 @@ from api.schemas.web import (
     WebIdentityListResponse,
     WebIdentitySuggestionsResponse,
     WebMergeIdentityRequest,
+    WebRenameRequest,
+    WebRenameResponse,
     WebPresenceResponse,
     WebProxyVoteRequest,
     WebRemoveUserRequest,
@@ -1432,6 +1434,23 @@ async def web_merge_identity(
     logging.info("[identity] merge chat=%s alias=%r -> %r by=%s",
                  chat_id, body.alias_proxy_name, target, actor_user_id)
     return WebIdentityGroupResponse(**group)
+
+
+@router.post(
+    "/web/group/{group_token}/identities/rename",
+    response_model=WebRenameResponse,
+    summary="Rename a member or guest in this group (requires web-admin identity)",
+)
+async def web_rename_identity(
+    body: WebRenameRequest,
+    group_token: str = Path(...),
+) -> WebRenameResponse:
+    chat_id, actor_user_id = await _require_web_admin(group_token, body.id_token)
+    actor_name = await _actor_display_name(chat_id, actor_user_id)
+    from services import rename as rename_svc
+    return WebRenameResponse(**await rename_svc.rename(
+        chat_id, body.new_name, user_id=body.user_id, guest=body.guest,
+        admin_user_id=actor_user_id, admin_name=actor_name))
 
 
 @router.post(

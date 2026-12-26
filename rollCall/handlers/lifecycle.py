@@ -305,8 +305,10 @@ async def _post_cancel_cleanup(cid: int, ended_number: int, result: dict, retire
         await _redraw_renumbered_panels(cid, result)
 
 
-def _group_web_url(cid: int) -> str:
-    """Return the permanent group web URL for the keyboard button, or empty string."""
+def _group_web_url(cid: int, rc_id=None, go: str = "") -> str:
+    """The permanent group web URL for a keyboard button, or empty string.
+    rc_id opens the page on that game; go="teams" also scrolls to its teams
+    (app.js, _arrival)."""
     base = os.environ.get("WEB_BASE_URL", "").rstrip("/")
     if not base:
         return ""
@@ -314,7 +316,10 @@ def _group_web_url(cid: int) -> str:
         from db import get_or_create_chat
         chat = get_or_create_chat(cid)
         token = chat.get("group_web_token")
-        return f"{base}/web/group/{token}" if token else ""
+        if not token:
+            return ""
+        query = "&".join([f"rc={rc_id}"] * bool(rc_id) + [f"go={go}"] * bool(go))
+        return f"{base}/web/group/{token}" + (f"?{query}" if query else "")
     except Exception:
         return ""
 
@@ -350,9 +355,9 @@ async def get_status_keyboard(rc_number: int, chat_id: int) -> InlineKeyboardMar
     the chat id instead means there is nothing left to omit. The rollcall's
     db id (stamped into every button) is derived here for the same reason.
     """
-    web_url = _group_web_url(chat_id)
     rc = manager.get_rollcall(chat_id, rc_number - 1)
     rc_id = _rc_db_id(rc) if rc is not None else None
+    web_url = _group_web_url(chat_id, rc_id)
     markup = InlineKeyboardMarkup(row_width=3)
     markup.add(
         InlineKeyboardButton("✅ IN",       callback_data=_btn("in", rc_number, rc_id)),

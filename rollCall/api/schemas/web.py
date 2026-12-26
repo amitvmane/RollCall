@@ -583,6 +583,7 @@ class WebIdentityItem(BaseModel):
     proxy_count: Optional[int] = None
     proxy_last_seen: Optional[str] = None
     standalone: bool = False  # confirmed real person, out of the review queue but still a merge target
+    account_name: Optional[str] = None  # a member an admin renamed: their own account's name
 
 
 class WebIdentityGroupResponse(BaseModel):
@@ -636,6 +637,19 @@ class WebMergeIdentityRequest(BaseModel):
     alias_proxy_name: str = Field(..., max_length=40, description="Proxy name being folded in")
     canonical_user_id: Optional[int] = Field(None, description="Merge target: a real Telegram user")
     canonical_proxy_name: Optional[str] = Field(None, max_length=40, description="Merge target: another proxy name")
+
+
+class WebRenameRequest(BaseModel):
+    id_token: str = Field(..., description="Signed identity token of the acting web admin", max_length=4096)
+    user_id: Optional[int] = Field(None, description="A member")
+    guest: Optional[str] = Field(None, max_length=64, description="Or a guest, by name")
+    new_name: Optional[str] = Field(None, max_length=64, description="null: a member's own account name again")
+
+
+class WebRenameResponse(BaseModel):
+    old: str
+    new: str
+    changed: bool
 
 
 class WebUnmergeIdentityRequest(BaseModel):

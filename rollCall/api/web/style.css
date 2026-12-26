@@ -1156,3 +1156,10 @@ body.tg-mode .brand-group-sel{background:rgba(127,127,127,.16);color:var(--text)
 .linklike{min-height:40px;min-width:40px}
 #settle-fee,#close-subsidy{font-size:16px}
 .dues-subsidy-row input{min-height:40px}
+
+/* Rename people (Admin) and the buttons under a game's title */
+.rename-row{flex-wrap:wrap;gap:8px}
+.rename-row .add-guest-input{flex:1 0 100%;min-width:0}
+.rename-btns{display:flex;flex-wrap:wrap;gap:6px}
+.rename-btns .btn{width:auto;padding:8px 12px;font-size:.82rem}
+.rc-card-btns{margin-top:10px;display:flex;flex-wrap:wrap;gap:8px}

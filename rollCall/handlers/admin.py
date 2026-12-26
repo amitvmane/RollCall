@@ -39,6 +39,7 @@ _AUDIT_LABELS = {
     "smf":                   "➡️ Set MAYBE For",
     "delete_user":           "🗑️ Delete User",
     "set_status":            "🔄 Set Status",
+    "rename_user":           "✏️ Rename",
     "toggle_ghost_tracking": "👻 Ghost Tracking",
     "buzz":                  "📢 Buzz",
     "shh_on":                "🤫 Quiet Mode ON",
@@ -210,6 +211,58 @@ async def api_usage_command(message):
         await reply_error(message, e)
     except Exception as e:
         await reply_error(message, e)
+
+
+_RENAME_HELP = ("Who, and what name? Reply to their message with /rename New Name, or type "
+                "/rename @username New Name, or /rename Old Name = New Name.")
+
+
+def _parse_rename(message) -> tuple[dict, str]:
+    """(who, new name) from a /rename command. who: {"user_id"} or {"guest"}."""
+    from services import rename as rename_svc
+    cid = message.chat.id
+    rest = message.text.partition(" ")[2].strip()
+    # A member without a username, picked from Telegram's @ list.
+    for e in getattr(message, "entities", None) or []:
+        if e.type == "text_mention" and e.user:
+            raw = message.text.encode("utf-16-le")   # Telegram counts in UTF-16
+            return {"user_id": e.user.id}, raw[(e.offset + e.length) * 2:].decode("utf-16-le").strip(" =")
+    if "=" in rest:
+        old, _, new = rest.partition("=")
+        return rename_svc.find(cid, old.strip(' "“”')), new.strip(' "“”')
+    if rest.startswith("@"):
+        who, _, new = rest.partition(" ")
+        return rename_svc.find(cid, who), new.strip()
+    replied = getattr(message, "reply_to_message", None)
+    # In a forum topic every message "replies" to the topic's first one.
+    if (replied is not None and getattr(replied, "content_type", "") != "forum_topic_created"
+            and replied.from_user and not replied.from_user.is_bot):
+        return {"user_id": replied.from_user.id}, rest
+    parts = rest.split()
+    if len(parts) == 2:
+        return rename_svc.find(cid, parts[0]), parts[1]
+    raise parameterMissing(_RENAME_HELP)
+
+
+@bot.message_handler(func=lambda message: message.text.split("@")[0].split(" ")[0].lower() == "/rename")
+@guarded
+async def rename_user(message):
+    if message.chat.id > 0:
+        raise incorrectParameter("Use /rename in the group.")
+    if await admin_rights(message, manager) is False:
+        raise insufficientPermissions("Only an admin can do that.")
+    from services import rename as rename_svc
+    who, new = _parse_rename(message)
+    if not new:
+        raise parameterMissing(_RENAME_HELP)
+    off = "user_id" in who and new.lower() in ("off", "reset")
+    done = await rename_svc.rename(message.chat.id, None if off else new, **who,
+                                   admin_user_id=message.from_user.id,
+                                   admin_name=message.from_user.first_name or "Admin")
+    if not done["changed"]:
+        await bot.send_message(message.chat.id, f"ℹ️ Already called {done['new']}.")
+        return
+    await bot.send_message(message.chat.id, f"✏️ {done['old']} is now shown as {done['new']} in this group.")
 
 
 @bot.message_handler(func=lambda message: message.text.split("@")[0].split(" ")[0].lower() == "/set_status")

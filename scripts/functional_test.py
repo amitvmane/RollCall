@@ -809,6 +809,17 @@ async def phase_remaining_surface():
     out = await feed("/set_status Bob out", ALICE)
     record("/set_status changes a member's vote", bool(out))
 
+    out = await feed("/rename Carol = Caz", ALICE)
+    record("/rename confirms the new name", "Caz" in text_of(out))
+    bot_state._rate_limits.clear()
+    out = await feed("/out", CAROL)
+    record("a renamed member's own vote is announced under the new name",
+           "Caz" in text_of(out) and "Carol" not in text_of(out))
+    out = await feed("/rename Caz off", ALICE)
+    record("/rename … off brings the Telegram name back", "Carol" in text_of(out))
+    bot_state._rate_limits.clear()
+    await feed("/in", CAROL)
+
     out = await feed("/delete_user Carol", ALICE)
     record("/delete_user removes a member from the list", bool(out))
 

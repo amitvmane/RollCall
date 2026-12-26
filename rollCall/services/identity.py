@@ -409,8 +409,10 @@ def list_all_identities(chat_id: int) -> list[dict]:
     standalone_lower = {n.lower() for n in list_standalone(chat_id)}
     activity = db.get_proxy_name_activity(chat_id)  # {name: {"count", "last_seen"}}, one grouped query
     result = []
+    own_names = db.get_renamed_members(chat_id)
     for m in db.get_active_members(chat_id):
         result.append({
+            "account_name": own_names.get(m["user_id"], (None, None))[1],   # set = renamed by an admin
             "kind": "user", "user_id": m["user_id"], "proxy_name": None,
             "display_name": m.get("first_name") or m.get("username") or str(m["user_id"]),
             "merged_into": None,  # real users are always canonical, never an alias
@@ -418,7 +420,11 @@ def list_all_identities(chat_id: int) -> list[dict]:
             "standalone": False,  # only meaningful for proxy names
         })
     links = get_canonical_map(chat_id)
-    for name in db.get_all_proxy_names(chat_id):
+    names = list(db.get_all_proxy_names(chat_id))
+    # A renamed guest's new name leads their history but may not have played
+    # under it yet: still a person to show, merge into and suggest.
+    names += sorted({c["proxy_name"] for c in links.values() if c["kind"] == "proxy"} - set(names))
+    for name in names:
         if name.lower() in discarded_lower:
             continue
         canonical = links.get(name.lower()) or {"kind": "proxy", "user_id": None, "proxy_name": name}

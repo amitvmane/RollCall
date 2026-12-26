@@ -2244,6 +2244,123 @@ const WIDTHS = [
     await page.close();
   }
 
+  // ── Rename people ─────────────────────────────────────────────────────────
+  {
+    const page = await browser.newPage();
+    await page.setViewport({ width: 320, height: 700 });
+    await page.evaluateOnNewDocument(() => { localStorage.setItem("rc_identity_token", "tok"); });
+    const people = [
+      { kind: "user", user_id: 7, proxy_name: null, display_name: 'Amit "K" <b>', account_name: "Amit", merged_into: null },
+      { kind: "proxy", user_id: null, proxy_name: "Mohn", display_name: "Mohn", merged_into: null },
+      { kind: "proxy", user_id: null, proxy_name: "Ajya", display_name: "Ajya", merged_into: { kind: "user", user_id: 7, proxy_name: null } },
+    ];
+    const sent = [];
+    await page.setRequestInterception(true);
+    page.on("request", req => {
+      const u = req.url();
+      const json = b => req.respond({ status: 200, contentType: "application/json", body: JSON.stringify(b) });
+      if (!u.startsWith(BASE)) return req.respond({ status: 200, contentType: "text/plain", body: "" });
+      if (/\/identities\/rename$/.test(u)) {
+        const b = JSON.parse(req.postData()); sent.push(b);
+        people[1].proxy_name = people[1].display_name = b.new_name || "x";
+        return json({ old: "Mohn", new: b.new_name || "Amit", changed: true });
+      }
+      if (/\/identities$/.test(u)) return json({ identities: people, groups: [], discarded: [], standalone: [] });
+      if (/\/admin-status/.test(u)) return json({ is_admin: true });
+      req.continue();
+    });
+    const errs = [];
+    page.on("pageerror", e => errs.push(String(e.message)));
+    await page.goto(`${BASE}/web/group/testtoken123`, { waitUntil: "load" });
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+    for (let i = 0; i < 40 && !(await page.evaluate(() => !document.getElementById("vn-admin").classList.contains("hidden"))); i++) await wait(100);
+    await page.evaluate(() => { showView("admin"); return openAdminSection("rename"); });
+    await wait(200);
+    const rows = () => page.evaluate(() => [...document.querySelectorAll("#rename-body .gr-row")].map(r => r.innerText.replace(/\s+/g, " ")));
+    let r = await rows();
+    if (r.length !== 2 || !r[0].includes('Amit "K" <b>') || !/really Amit/.test(r[0]) || !/guest/.test(r[1]))
+      failures.push(`rename people: rows ${JSON.stringify(r)}`);
+    await page.evaluate(() => document.querySelectorAll("#rename-body button")[1].click());
+    await page.evaluate(() => { document.getElementById("rename-input").value = ""; });
+    await page.type("#rename-input", "Mohan");
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/rename.png` });
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth);
+    const box = await page.evaluate(() => document.getElementById("rename-input").offsetWidth);
+    if (box < 180) failures.push(`rename people: the name box is only ${box}px wide`);
+    if (wide > 320) failures.push(`rename people: page is ${wide}px wide at 320px`);
+    await page.keyboard.press("Enter"); await wait(300);
+    if (sent.length !== 1 || sent[0].guest !== "Mohn" || sent[0].user_id !== null || sent[0].new_name !== "Mohan")
+      failures.push(`rename people: sent ${JSON.stringify(sent)}`);
+    r = await rows();
+    if (!/Mohan/.test(r[1] || "")) failures.push(`rename people: list still shows ${JSON.stringify(r)}`);
+    await page.evaluate(() => document.querySelectorAll("#rename-body button")[0].click());
+    await page.evaluate(() => [...document.querySelectorAll("#rename-body button")].find(b => /own name/.test(b.innerText)).click());
+    await wait(300);
+    if (sent.length !== 2 || sent[1].user_id !== 7 || sent[1].new_name !== null) failures.push(`rename people: own name sent ${JSON.stringify(sent[1])}`);
+    if (errs.length) failures.push(`rename people: JS error — ${errs[0]}`);
+    console.log("  rename people: list, rename, back to own name, 320px");
+    await page.close();
+  }
+
+  // ── Buttons in Telegram that mean one game ────────────────────────────────
+  // "?rc=2&go=teams" opens the second game with its teams on screen, also
+  // when cards above them load in later; a game that ended says so.
+  for (const width of [390, 1280]) for (const ended of [false, true]) {
+    const page = await browser.newPage();
+    await page.setViewport({ width, height: 700 });
+    const players = Array.from({ length: 14 }, (_, i) => ({ name: "Player " + i, is_proxy: true, user_id: null }));
+    const mk = (id, title) => ({ rollcall_id: id, id, title, web_token: "tok" + id, status: "open",
+      in: players, out: [], maybe: [], waiting: [],
+      teams: { formed: true, locked: false, count: 2, players_in: 14, versions: [], teams: [1, 2].map(n => ({
+        no: n, label: "AB"[n - 1], emoji: "🔴", players: players.slice((n - 1) * 7, n * 7).map((p, i) => ({ key: `p${n}${i}`, name: p.name })) })) } });
+    await page.setRequestInterception(true);
+    page.on("request", req => {
+      const u = req.url();
+      if (!u.startsWith(BASE)) return req.respond({ status: 200, contentType: "text/plain", body: "" });
+      if (u.replace(BASE, "").split("?")[0] === "/api/v1/web/group/testtoken123")
+        return req.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ group_name: "Test FC",
+          bot_username: "TestBot", rollcalls: ended ? [mk(1, "Alpha")] : [mk(1, "Alpha"), mk(2, "Bravo")], upcoming: [] }) });
+      req.continue();
+    });
+    const errs = [];
+    page.on("pageerror", e => errs.push(String(e.message)));
+    await page.goto(`${BASE}/web/group/testtoken123?rc=2&go=teams`, { waitUntil: "load" });
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+    await wait(500);
+    await page.evaluate(() => {                    // a card above arrives late
+      const d = document.createElement("div"); d.style.height = "300px";
+      document.getElementById("rc-card").before(d);
+    });
+    await wait(300);
+    const s = await page.evaluate(() => {
+      const card = document.getElementById("teams-card").getBoundingClientRect();
+      return { title: document.getElementById("rc-title").textContent, top: card.top, y: window.scrollY,
+               bar: document.querySelector("#app .brand-bar").offsetHeight, search: location.search,
+               room: document.documentElement.scrollHeight - innerHeight - window.scrollY,
+               jump: !document.getElementById("jump-teams").classList.contains("hidden"), text: document.body.innerText };
+    });
+    const at = `telegram link (${width}px${ended ? ", ended" : ""})`;
+    if (s.search) failures.push(`${at}: "${s.search}" stayed in the address`);
+    if (ended) {
+      if (!/Alpha/.test(s.title) || s.y > 0) failures.push(`${at}: should open plainly at the top — "${s.title}", ${s.y}`);
+      if (!/has ended/.test(s.text)) failures.push(`${at}: doesn't say the game has ended`);
+    } else {
+      if (!/Bravo/.test(s.title)) failures.push(`${at}: opened "${s.title}", not Bravo`);
+      if (s.top < s.bar || (s.top > s.bar + 30 && s.room > 2)) failures.push(`${at}: teams at ${s.top}px (header ${s.bar}px)`);
+      if (s.top > 600) failures.push(`${at}: teams are off screen`);
+      if (!s.jump) failures.push(`${at}: no "Go to teams" button`);
+      await page.mouse.wheel({ deltaY: -400 }); await wait(200);
+      const y1 = await page.evaluate(() => window.scrollY);
+      await page.evaluate(() => { document.getElementById("lists-card").style.paddingBottom = "50px"; }); await wait(200);
+      const y2 = await page.evaluate(() => window.scrollY);
+      if (y1 >= s.y || Math.abs(y2 - y1) > 60) failures.push(`${at}: the page fights the reader's own scrolling (${s.y} → ${y1} → ${y2})`);
+    }
+    if (errs.length) failures.push(`${at}: JS error — ${errs[0]}`);
+    if (process.env.SHOT && !ended) { await page.evaluate(() => window.jumpToTeams()); await wait(200); await page.screenshot({ path: `${process.env.SHOT}/teams${width}.png` }); }
+    await page.close();
+  }
+  console.log("  telegram link: opens the named game at its teams, or says it ended");
+
   await browser.close();
   server.close();
 

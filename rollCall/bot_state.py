@@ -94,7 +94,11 @@ try:
                     return
                 from db import upsert_chat_member, update_chat_group_name
                 first_name = (getattr(user, 'first_name', None) or '').strip() or str(uid)
-                upsert_chat_member(chat.id, uid, first_name, user.username or None)
+                shown = upsert_chat_member(chat.id, uid, first_name, user.username or None)
+                if isinstance(shown, str) and shown != first_name:
+                    # Renamed by an admin (services/rename): every handler
+                    # below — votes, "by …", announcements — uses that name.
+                    user.first_name = shown
                 title = getattr(chat, 'title', None)
                 if title:
                     update_chat_group_name(chat.id, title)

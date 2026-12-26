@@ -26,6 +26,7 @@ _ACTIONS = {
     "event_fee": "💰 {who} set the fee{rc}: {details}",
     "set_limit": "👥 {who} set the limit{rc}: {details}",
     "set_rollcall_time": "🗓 {who} set the time{rc}: {details}",
+    "rename_user": "✏️ {who} renamed {target} to {details}",
     "set_title": "✏️ {who} renamed a game to {target}",
     "cancel_rollcall": "❌ {who} cancelled {target}",
     # Team changes (services/teams._log): "reshuffled the teams",
@@ -141,7 +142,9 @@ def feed(chat_id: int, days: int = WINDOW_DAYS, limit: int = LIMIT) -> list[dict
                 rc = f" for {_title(title)}" if title else ""
                 out.append({"at": _iso(at), "kind": "change",
                             "text": _ACTIONS[action].format(who=who or "An admin", rc=rc,
-                                                            details=details or "—", target=_title(target))})
+                                                            details=details or "—",
+                                                            target=(target or "someone") if action == "rename_user"
+                                                            else _title(target))})
     except Exception:
         logging.exception("activity.feed chat=%s", chat_id)
         return []

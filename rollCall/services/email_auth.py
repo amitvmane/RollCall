@@ -319,7 +319,7 @@ def telegram_name(tg_user_id: int) -> Optional[str]:
     try:
         with db._cursor() as cursor:
             cursor.execute(
-                f"SELECT first_name FROM chat_members WHERE user_id={_ph()} AND first_name IS NOT NULL "
+                f"SELECT CASE WHEN custom_name IS NULL THEN first_name ELSE COALESCE(tg_name, first_name) END AS first_name FROM chat_members WHERE user_id={_ph()} AND first_name IS NOT NULL "
                 f"ORDER BY last_seen DESC LIMIT 1", (tg_user_id,))
             row = cursor.fetchone()
             if row is None:

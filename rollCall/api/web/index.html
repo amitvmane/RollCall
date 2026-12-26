@@ -302,8 +302,9 @@
         <div class="cap-bar"><div id="cap-fill" class="cap-fill" style="width:0%"></div></div>
         <span id="cap-text" class="cap-text"></span>
       </div>
-      <div style="margin-top:10px">
+      <div class="rc-card-btns">
         <button class="copy-btn" data-on-click="copyPageLink">🔗 Copy link to share</button>
+        <button class="copy-btn hidden" id="jump-teams" data-on-click="jumpToTeams">👥 Go to teams ↓</button>
       </div>
     </div>
 
@@ -663,6 +664,12 @@
             <span class="adm-mi-sub">Fold guest names into real members</span></span>
           <span class="adm-mi-chev" id="adm-merge-badge">›</span>
         </button>
+        <button class="adm-menu-item" role="menuitem" data-on-click="openAdminSection" data-args='["rename"]'>
+          <span class="adm-mi-icon">✏️</span>
+          <span class="adm-mi-text"><span class="adm-mi-title">Rename people</span>
+            <span class="adm-mi-sub">Change how a member or guest is shown here</span></span>
+          <span class="adm-mi-chev">›</span>
+        </button>
         <!-- Dues lives in its own card (it has a member-facing half too); the
              menu still points at it so "where is dues admin" has one answer. -->
         <button class="adm-menu-item" id="adm-mi-dues" role="menuitem" style="display:none" data-on-click="jumpToDuesAdmin">
@@ -880,6 +887,16 @@
           <span class="adm-panel-title">👻 Review no-shows</span>
         </div>
         <div id="ghost-review-body"></div>
+      </div>
+
+      <div class="adm-panel hidden" id="adm-panel-rename">
+        <div class="adm-panel-hdr">
+          <button class="adm-back" data-on-click="closeAdminSection">‹ Back</button>
+          <span class="adm-panel-title">✏️ Rename people</span>
+        </div>
+        <div class="adm-row-s" style="margin-bottom:8px">Changes the name shown in this group only. Votes, games and balances stay with the person.</div>
+        <input id="rename-search" class="add-guest-input" type="text" placeholder="Find a name" aria-label="Find a name" autocomplete="off" data-on-input="renderRenameList"/>
+        <div id="rename-body" style="margin-top:8px"></div>
       </div>
 
       <div class="adm-panel hidden" id="adm-panel-merge">

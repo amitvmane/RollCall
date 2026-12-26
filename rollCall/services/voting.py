@@ -28,6 +28,7 @@ from exceptions import (
 from models import User
 from rollcall_manager import manager
 from db import (
+    get_member_names,
     increment_rollcall_stat,
     increment_user_stat,
     upsert_chat_member,
@@ -175,6 +176,16 @@ async def vote_in(
                               rc_number, rollcall_id)
 
 
+def _shown_name(chat_id, user_id, first_name) -> str:
+    """The name an admin gave this member (services/rename), whatever name
+    the caller has for them."""
+    if not isinstance(user_id, int):
+        return first_name
+    names = get_member_names(chat_id, user_id)
+    custom = names.get("custom_name") if isinstance(names, dict) else None
+    return custom or first_name
+
+
 def _note_for(user, comment, lists) -> str:
     """The note to save with this vote. A typed command always sends one
     ("" clears it); a panel button tap sends none (None) — that keeps the
@@ -196,6 +207,7 @@ def vote_in_locked(chat_id, user_id, first_name, username=None, comment=None,
     (asyncio locks aren't re-entrant) and must do more under the same hold —
     the web vote replacing a stale guest entry with the verified member."""
     rc_number, rc = resolve_rollcall_ref(chat_id, rc_number, rollcall_id)
+    first_name = _shown_name(chat_id, user_id, first_name)
     user = User(first_name, username, user_id, rc.allNames)
     user.comment = _note_for(user, comment, (rc.inList, rc.waitList))
 
@@ -270,6 +282,7 @@ def vote_out_locked(chat_id, user_id, first_name, username=None, comment=None,
                     rc_number: int = 0, rollcall_id: int | None = None) -> dict:
     """vote_out's body for a caller already holding the write lock."""
     rc_number, rc = resolve_rollcall_ref(chat_id, rc_number, rollcall_id)
+    first_name = _shown_name(chat_id, user_id, first_name)
     user = User(first_name, username, user_id, rc.allNames)
     user.comment = _note_for(user, comment, (rc.outList,))
 
@@ -350,6 +363,7 @@ def vote_maybe_locked(chat_id, user_id, first_name, username=None, comment=None,
                       rc_number: int = 0, rollcall_id: int | None = None) -> dict:
     """vote_maybe's body for a caller already holding the write lock."""
     rc_number, rc = resolve_rollcall_ref(chat_id, rc_number, rollcall_id)
+    first_name = _shown_name(chat_id, user_id, first_name)
     user = User(first_name, username, user_id, rc.allNames)
     user.comment = _note_for(user, comment, (rc.maybeList,))
 

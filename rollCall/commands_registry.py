@@ -607,6 +607,20 @@ COMMANDS = [
         "details": "Removes a member or proxy from any list. Asks for confirmation. Use @username to disambiguate if two users share a first name.",
     },
     {
+        "name": "rename", "aliases": [], "scope": "admin", "category": "User Management",
+        "args": "<who> <new name>", "sample": "/rename @alex Alex K",
+        "summary": "Change a member's or guest's name in this group",
+        "details": (
+            "• Reply to someone's message with /rename New Name\n"
+            "• /rename @username New Name\n"
+            "• /rename Old Name = New Name (guests too)\n"
+            "• /rename @username off — back to their Telegram name\n\n"
+            "The new name shows on lists, teams, stats and dues, in this group only; votes, "
+            "games and balances stay with the person. Also on the web page: Admin → Rename people."
+        ),
+        "menu": False,
+    },
+    {
         "name": "set_status", "aliases": [], "scope": "admin", "category": "User Management",
         "args": "name <in|out|maybe> [::N]", "sample": "/set_status Alex in",
         "summary": "Override a user's status",

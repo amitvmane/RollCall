@@ -284,6 +284,24 @@ audit compares each person's no-shows on /stats with the 👻 board.
 No-shows sit under every name a person has: clear and forgive go through
 `services/ghost` (`_person_resolver`), never straight to `db.*_ghost_count`.
 
+## Renaming people
+
+`services/rename.rename` is the only way (`/rename`, web Admin → Rename
+people). A member's `chat_members.first_name` is ALWAYS the name to show;
+`custom_name` marks an admin's rename and `tg_name` keeps the account's own.
+`db.upsert_chat_member` never overwrites a custom name and returns the shown
+one; the member middleware puts it on `from_user`, and `services/voting` applies
+it to every vote. A guest rename is an `identity_links` row with `renamed = 1`
+(history is not rewritten; only open rollcalls are re-filed), and typing the old
+name means the new one. A new table that stores a copy of a member's name joins
+`db.set_member_name` — never `dues_entries`.
+
+## Links from Telegram to the web page
+
+`lifecycle._group_web_url(cid, rc_id, go="teams")` builds them: a button about
+one game carries its id, one about teams also `go=teams`. app.js `_arrival`
+reads both once and drops them from the address.
+
 ## When a schedule opens next
 
 `services/templates.next_open(t, tz)` is the only answer (the scheduler's own

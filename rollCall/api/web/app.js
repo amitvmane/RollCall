@@ -1453,6 +1453,45 @@ function _rollcallChanged(updated){
   }
   renderRollcall(updated);
 }
+// ?rc=<id>&go=teams — a button in Telegram that means one game (and its team
+// sheet): open there, not at the top of whichever game is first. Dropped from
+// the address so a reload or a shared link is the plain page again.
+let _arrival=null;
+(function(){
+  try{
+    const p=new URLSearchParams(window.location.search);
+    const rc=Number(p.get("rc"))||null, go=p.get("go");
+    if(!p.has("rc")&&!p.has("go"))return;
+    p.delete("rc");p.delete("go");
+    const qs=p.toString();
+    history.replaceState(null,"",window.location.pathname+(qs?"?"+qs:""));
+    if(IS_GROUP&&(rc||go))_arrival={rc,go};
+  }catch(_){}
+})();
+function _finishArrival(){
+  const a=_arrival;_arrival=null;
+  if(!a)return;
+  if(a.rc&&!(groupData&&(groupData.rollcalls||[]).some(r=>r.rollcall_id===a.rc))){
+    toast("That game has ended",3500);return;
+  }
+  if(a.go==="teams")_holdInView($("teams-card"));
+}
+// Scroll to a card and keep it there while cards above it are still loading
+// in — until the reader scrolls themselves.
+function _holdInView(el){
+  if(!el||el.classList.contains("hidden"))return;
+  const bar=document.querySelector("#app .brand-bar"), gap=(bar?bar.offsetHeight:0)+8;
+  const go=()=>window.scrollTo(0,Math.max(0,el.getBoundingClientRect().top+window.scrollY-gap));
+  go();
+  if(!window.ResizeObserver)return;
+  const ro=new ResizeObserver(go), ev=["wheel","touchstart","keydown","pointerdown"];
+  const stop=()=>{ro.disconnect();ev.forEach(e=>window.removeEventListener(e,stop));};
+  ro.observe(document.body);
+  ev.forEach(e=>window.addEventListener(e,stop,{passive:true}));
+  setTimeout(stop,4000);
+}
+window.jumpToTeams=function(){_holdInView($("teams-card"));};
+
 // Fresh group data: stay on the game being looked at. Tabs are numbered, and
 // an earlier game ending shifts every number after it.
 function _adoptGroupData(d){
@@ -1460,7 +1499,9 @@ function _adoptGroupData(d){
   groupData=d;
   _setCurrency(d.currency);
   const rcs=d.rollcalls||[];
-  const i=cur?rcs.findIndex(r=>r.rollcall_id===cur):-1;
+  // The first data after a "?rc=" link: open on that game.
+  const want=cur||(_arrival&&_arrival.rc);
+  const i=want?rcs.findIndex(r=>r.rollcall_id===want):-1;
   if(i>=0)activeTabIdx=i;
   else if(cur||activeTabIdx>=rcs.length)activeTabIdx=0;
 }
@@ -1499,6 +1540,7 @@ function renderTeams(rc){
   const card=$("teams-card");
   if(!card)return;
   const t=rc&&rc.teams;
+  $("jump-teams")?.classList.toggle("hidden",!(IS_GROUP&&t&&t.formed));
   if(!IS_GROUP||!t){_tgSwipes(true);card.classList.add("hidden");return;}
   card.classList.remove("hidden");
   const canEdit=!!_idToken&&!t.locked;
@@ -1980,6 +2022,7 @@ async function load(attempt){
   $("loading").classList.add("hidden");
   $("main").classList.remove("hidden");
   renderIdentity();scheduleRefresh();
+  _finishArrival();
   if(IS_GROUP){fetchPresence();_checkWebAdmin().catch(()=>{});}
 }
 
@@ -3896,6 +3939,7 @@ const ADMIN_SECTIONS={
   templates:{load:()=>_ensureTemplatesLoaded()},
   scheduled:{load:()=>_ensureScheduledOnceLoaded()},
   merge:{load:()=>_ensureIdentityMergeLoaded()},
+  rename:{load:()=>loadRenamePeople()},
   ghost:{load:()=>loadGhostReview()},
   admins:{load:()=>loadAdminsPanel()},
   joins:{load:()=>loadJoinRequests()},
@@ -6185,6 +6229,69 @@ window.toggleIdentityUnmatched=function(){
 };
 
 // Called when the Merge identities panel is opened from the admin menu.
+// ── Rename people (services/rename.py; /rename in Telegram) ────────────────
+let _renameList=[], _renameOpen=null;
+async function loadRenamePeople(){
+  const body=$("rename-body");
+  if(!body||!_idToken)return;
+  if(!_renameList.length)body.innerHTML='<div class="sched-empty">Loading…</div>';
+  try{
+    const res=await fetch(`${API_GROUP}/identities`,{headers:{"X-Identity-Token":_idToken},signal:AbortSignal.timeout(8000)});
+    const d=await res.json().catch(()=>({}));
+    if(!res.ok)throw new Error(d.detail||"Couldn't load names");
+    // A name merged into someone is that person: rename them instead.
+    _renameList=(d.identities||[]).filter(i=>i.kind==="user"||!i.merged_into);
+    renderRenameList();
+  }catch(e){body.innerHTML=`<div class="sched-empty">${esc(e.message||"Couldn't load names")}</div>`;}
+}
+const _renameKey=i=>i.kind==="user"?"u"+i.user_id:"p"+i.proxy_name;
+window.renderRenameList=function(){
+  const body=$("rename-body");
+  if(!body)return;
+  const q=($("rename-search").value||"").trim().toLowerCase();
+  const rows=_renameList.filter(i=>!q||(i.display_name+" "+(i.account_name||"")).toLowerCase().includes(q));
+  body.innerHTML=rows.map(i=>{
+    const key=_renameKey(i);
+    const tag=i.kind==="proxy"?"guest":i.account_name?`really ${i.account_name}`:"";
+    if(key===_renameOpen)return `<div class="gr-row rename-row" style="cursor:default">
+      <input id="rename-input" class="add-guest-input" type="text" maxlength="40" value="${esc(i.display_name)}" aria-label="New name for ${esc(i.display_name)}" autocomplete="off" data-on-keydown="renameKeydown" data-args='[{"$":"event"}]'/>
+      <div class="rename-btns"><button class="btn btn-secondary" data-on-click="saveRename">Save</button>
+      ${i.account_name?`<button class="btn btn-secondary" data-on-click="saveRename" data-args="[true]">Use their own name</button>`:""}
+      <button class="btn btn-secondary" data-on-click="openRename" data-args="[null]">Cancel</button></div></div>`;
+    return `<div class="gr-row" style="cursor:default"><span class="gr-name">${esc(i.display_name)}${tag?` <span class="gr-tag">${esc(tag)}</span>`:""}</span>
+      <button class="btn btn-secondary" style="padding:6px 10px;font-size:.78rem" aria-label="Rename ${esc(i.display_name)}" data-on-click="openRename" data-args="${rcArgs(key)}">Rename</button></div>`;
+  }).join("")||'<div class="sched-empty">No one by that name.</div>';
+};
+window.openRename=function(key){
+  _renameOpen=key;renderRenameList();
+  const inp=$("rename-input");
+  if(inp){inp.focus();inp.select();}
+};
+window.renameKeydown=function(e){
+  if(e.key==="Enter"&&!e.isComposing){e.preventDefault();saveRename();}
+  else if(e.key==="Escape")openRename(null);
+};
+let _renameBusy=false;
+window.saveRename=async function(own){
+  const i=_renameList.find(x=>_renameKey(x)===_renameOpen);
+  if(!i||_renameBusy)return;
+  const name=$("rename-input").value.trim();
+  if(!own&&!name){toast("Type the new name",2500);return;}
+  _renameBusy=true;
+  try{
+    const res=await fetch(`${API_GROUP}/identities/rename`,{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({id_token:_idToken,user_id:i.user_id,guest:i.kind==="proxy"?i.proxy_name:null,new_name:own===true?null:name}),
+      signal:AbortSignal.timeout(10000)});
+    const d=await res.json().catch(()=>({}));
+    if(!res.ok)throw new Error(d.detail||"Couldn't rename them");
+    toast(d.changed?`✏️ ${d.old} is now ${d.new}`:`Already called ${d.new}`,3000);
+    _renameOpen=null;_identitiesCache=null;
+    await loadRenamePeople();
+    loadGroup().catch(()=>{});
+  }catch(e){toast(e.message||"Couldn't rename them",4500);}
+  finally{_renameBusy=false;}
+};
+
 async function _ensureIdentityMergeLoaded(){
   _identityMergeOpen=true;
   if(!_identitiesCache)await loadIdentityMerge();

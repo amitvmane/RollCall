@@ -367,6 +367,7 @@ mark no-shows on it, so raise the window if your group reviews late, or set it t
 | Command | Description |
 |---|---|
 | `/delete_user name [::N]` | Remove a user (shows confirmation prompt) |
+| `/rename @user New Name` · `/rename Old = New` | ⭐ Change how a member or guest is shown in this group (or reply to them; `off` restores a member's own name) |
 | `/set_status name <in\|out\|maybe> [::N]` | ⭐ Move a user to a different status (shows confirmation prompt) |
 | `/buzz [message] [::N]` | Ping members who haven't voted; 30s rate-limited; pings all known members if no rollcall is active |
 | `/audit_log [N]` | ⭐ Show last N admin actions for this chat (default 20) |

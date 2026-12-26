@@ -1542,6 +1542,17 @@ _RECONCILE_COLUMNS = {
         ("recurrence_type",     "recurrence_type TEXT DEFAULT 'weekly'", "recurrence_type TEXT DEFAULT 'weekly'"),
         ("schedule_expires_at", "schedule_expires_at TEXT DEFAULT NULL", "schedule_expires_at TEXT DEFAULT NULL"),
     ],
+    # An admin's name for a member in this group (services/rename): first_name
+    # is always the one to show, tg_name the account's own while renamed.
+    "chat_members": [
+        ("custom_name", "custom_name TEXT DEFAULT NULL", "custom_name TEXT DEFAULT NULL"),
+        ("tg_name", "tg_name TEXT DEFAULT NULL", "tg_name TEXT DEFAULT NULL"),
+    ],
+    # 1 = this guest was renamed (services/rename), not merged by hand: the
+    # old name, typed again, means the new one.
+    "identity_links": [
+        ("renamed", "renamed INTEGER DEFAULT 0", "renamed INTEGER DEFAULT 0"),
+    ],
     "ghost_events": [
         ("proxy_name", "proxy_name TEXT", "proxy_name TEXT"),
     ],
@@ -4193,7 +4204,7 @@ def get_ghost_leaderboard(chat_id: int) -> List[Dict]:
 
         result = list(collapsed.values())
         for bucket in result:
-            if not bucket['user_name']:
+            if bucket['proxy_name'] or not bucket['user_name']:   # a guest is their leading name
                 bucket['user_name'] = (bucket['proxy_name'] if bucket['proxy_name']
                                         else _member_display_name(chat_id, bucket['user_id']))
         result.sort(key=lambda r: (r['ghost_count'] or 0, r['last_ghosted_at'] or ''), reverse=True)
@@ -6059,8 +6070,10 @@ def count_admin_audit_log(chat_id: int) -> int:
 _MEMBER_SEEN_EVERY = timedelta(minutes=10)
 
 
-def upsert_chat_member(chat_id: int, user_id: int, first_name: str, username: str = None) -> None:
-    """Insert or update a chat member record.
+def upsert_chat_member(chat_id: int, user_id: int, first_name: str, username: str = None) -> str:
+    """Insert or update a chat member record. Returns the name this group
+    shows for them: first_name, or the name an admin gave them, which their
+    account's own name never overwrites (services/rename).
 
     Called every time a real Telegram user votes so that display names stay
     fresh and the member is (re-)marked active.
@@ -6073,10 +6086,16 @@ def upsert_chat_member(chat_id: int, user_id: int, first_name: str, username: st
         # write is a disk flush, and it resets every group's cached state).
         with _cursor() as cursor:
             cursor.execute(
-                f"SELECT first_name, username, is_active, last_seen FROM chat_members "
+                f"SELECT first_name, username, is_active, last_seen, custom_name, tg_name FROM chat_members "
                 f"WHERE chat_id = {ph} AND user_id = {ph}", (chat_id, user_id))
             row = cursor.fetchone()
-        if row and bool(row[2]) and (row[0], row[1]) == (first_name, username):
+        custom = row[4] if row else None
+        own = first_name
+        if custom:
+            # Callers that looked the member up here pass the custom name back.
+            own = row[5] if first_name == custom else first_name
+            first_name = custom
+        if row and bool(row[2]) and (row[0], row[1]) == (first_name, username) and (not custom or row[5] == own):
             seen = row[3]
             if isinstance(seen, str):
                 try:
@@ -6084,7 +6103,7 @@ def upsert_chat_member(chat_id: int, user_id: int, first_name: str, username: st
                 except ValueError:
                     seen = None
             if seen is not None and timedelta(0) <= now - seen < _MEMBER_SEEN_EVERY:
-                return
+                return first_name
         with _cursor(commit=True) as cursor:
             if db_type == 'postgresql':
                 cursor.execute(f"""
@@ -6106,8 +6125,94 @@ def upsert_chat_member(chat_id: int, user_id: int, first_name: str, username: st
                         is_active  = 1,
                         last_seen  = excluded.last_seen
                 """, (chat_id, user_id, first_name, username, now))
+            if custom and own != row[5]:
+                cursor.execute(f"UPDATE chat_members SET tg_name = {ph} WHERE chat_id = {ph} AND user_id = {ph}",
+                               (own, chat_id, user_id))
     except Exception as e:
         logging.exception(f"Error upserting chat member: {e}")
+    return first_name
+
+
+def get_member_names(chat_id: int, user_id: int) -> Optional[Dict]:
+    """{first_name (shown), custom_name, tg_name} or None if not known here."""
+    with _cursor() as cursor:
+        cursor.execute(f"SELECT first_name, custom_name, tg_name FROM chat_members "
+                       f"WHERE chat_id = {ph()} AND user_id = {ph()}", (chat_id, user_id))
+        row = cursor.fetchone()
+        return dict(row) if row else None
+
+
+def get_renamed_members(chat_id: int) -> Dict[int, tuple]:
+    """{user_id: (name here, the account's own name)} of members who were
+    renamed, also the ones since put back to their own name."""
+    with _cursor() as cursor:
+        cursor.execute(f"SELECT user_id, first_name, tg_name, custom_name FROM chat_members "
+                       f"WHERE chat_id = {ph()} AND tg_name IS NOT NULL", (chat_id,))
+        return {int(r[0]): (r[1], r[2] if r[3] else None) for r in cursor.fetchall()}
+
+
+def set_member_name(chat_id: int, user_id: int, name: str, *, custom: bool) -> None:
+    """Show this member as `name` in this group, also where a copy of the name
+    is stored with their games. custom=False: it is their account's own name
+    again. dues_entries is append-only and is not among these."""
+    p = ph()
+    with _cursor(commit=True) as cursor:
+        # tg_name stays set after a reset: "was renamed once" (get_renamed_members).
+        cursor.execute(f"UPDATE chat_members SET tg_name = CASE WHEN custom_name IS NULL THEN first_name "
+                       f"ELSE COALESCE(tg_name, first_name) END, custom_name = {p}, first_name = {p} "
+                       f"WHERE chat_id = {p} AND user_id = {p}",
+                       (name if custom else None, name, chat_id, user_id))
+        mine = f"rollcall_id IN (SELECT id FROM rollcalls WHERE chat_id = {p})"
+        cursor.execute(f"UPDATE users SET first_name = {p} WHERE user_id = {p} AND {mine}", (name, user_id, chat_id))
+        cursor.execute(f"UPDATE rollcall_teams SET name = {p} WHERE who_key = {p} AND {mine}",
+                       (name, f"u{user_id}", chat_id))
+        for table, col, who in (("ghost_records", "user_name", "user_id"), ("late_drops", "user_name", "user_id"),
+                                ("rollcalls", "collector_name", "collector_uid"),
+                                ("game_closures", "collector_name", "collector_uid"),
+                                ("web_admins", "tg_name", "tg_user_id")):
+            cursor.execute(f"UPDATE {table} SET {col} = {p} WHERE chat_id = {p} AND {who} = {p}",
+                           (name, chat_id, user_id))
+
+
+def rename_push_guest(chat_id: int, old: str, new: str) -> None:
+    """A guest's own browser keeps getting their notices under the new name."""
+    token = (get_or_create_chat(chat_id) or {}).get("group_web_token")
+    if token:
+        with _cursor(commit=True) as cursor:
+            cursor.execute(f"UPDATE push_subscriptions SET guest_name = {ph()} WHERE group_token = {ph()} "
+                           f"AND tg_user_id IS NULL AND LOWER(guest_name) = LOWER({ph()})", (new, token, old))
+
+
+def mark_link_renamed(chat_id: int, alias_proxy_name: str) -> None:
+    with _cursor(commit=True) as cursor:
+        cursor.execute(f"UPDATE identity_links SET renamed = 1 WHERE chat_id = {ph()} AND status = 'linked' "
+                       f"AND alias_proxy_name = {ph()}", (chat_id, alias_proxy_name))
+
+
+def rename_guest_on_rollcall(rollcall_id: int, old: str, new: str, rekey) -> None:
+    """Re-file a guest under a new name on one open rollcall: their entry and
+    their place on the team sheet. rekey(json, old_key, new_key, name)."""
+    p = ph()
+    old_key, new_key = "p" + old.strip().lower(), "p" + new.strip().lower()
+    with _cursor(commit=True) as cursor:
+        cursor.execute(f"SELECT name FROM proxy_users WHERE rollcall_id = {p}", (rollcall_id,))
+        for name in [r[0] for r in cursor.fetchall() if r[0].casefold() == old.casefold()]:
+            cursor.execute(f"UPDATE proxy_users SET name = {p} WHERE rollcall_id = {p} AND name = {p}",
+                           (new, rollcall_id, name))
+        cursor.execute(f"UPDATE rollcall_teams SET who_key = {p}, name = {p} "
+                       f"WHERE rollcall_id = {p} AND who_key = {p}", (new_key, new, rollcall_id, old_key))
+        cursor.execute(f"SELECT lineup FROM rollcalls WHERE id = {p}", (rollcall_id,))
+        row = cursor.fetchone()
+        if row and row[0]:
+            cursor.execute(f"UPDATE rollcalls SET lineup = {p} WHERE id = {p}",
+                           (rekey(row[0], old_key, new_key, new), rollcall_id))
+        cursor.execute(f"SELECT version_no, sheet, lineup FROM rollcall_team_versions WHERE rollcall_id = {p}",
+                       (rollcall_id,))
+        for no, sheet, lineup in [tuple(r) for r in cursor.fetchall()]:
+            cursor.execute(f"UPDATE rollcall_team_versions SET sheet = {p}, lineup = {p} "
+                           f"WHERE rollcall_id = {p} AND version_no = {p}",
+                           (rekey(sheet, old_key, new_key, new), rekey(lineup, old_key, new_key, new),
+                            rollcall_id, no))
 
 
 def mark_member_inactive(chat_id: int, user_id: int) -> None:
@@ -7537,6 +7642,8 @@ def get_all_dues_balances(chat_id: int, nonzero_only: bool = False) -> List[Dict
                     "user_id": canonical["user_id"], "member_name": None,
                     "balance": 0,
                 }
+                if canonical["kind"] == "proxy" and (mname or "").lower() in canonical_map:
+                    existing["_lead"] = canonical["proxy_name"]
             existing["balance"] = (existing["balance"] or 0) + (row.get("balance") or 0)
             # Prefer the canonical identity's OWN raw row's stored
             # member_name over an alias's — a real user's actual ledger
@@ -7553,6 +7660,14 @@ def get_all_dues_balances(chat_id: int, nonzero_only: bool = False) -> List[Dict
                 existing["member_name"] = mname
 
         result = list(merged.values())
+        # Renamed people (services/rename): the ledger keeps the name each
+        # entry was written under, lists show the one they have now.
+        renamed = get_renamed_members(chat_id)
+        for (kind, _), row in merged.items():
+            if kind == "user" and row["user_id"] in renamed:
+                row["member_name"] = renamed[row["user_id"]][0]
+            elif kind == "proxy":
+                row["member_name"] = row.pop("_lead", None) or row["member_name"]
         for row in result:
             if not row["member_name"]:
                 row["member_name"] = _member_display_name(chat_id, row["user_id"])

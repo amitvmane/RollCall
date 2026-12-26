@@ -80,6 +80,11 @@ def _known_spelling(chat_id: int, rc, name: str) -> str:
     except Exception:
         logging.exception("guest spelling lookup failed")
         return name
+    link = db.get_identity_link(chat_id, name)
+    if isinstance(link, dict) and link.get("renamed") and link.get("canonical_proxy_name"):
+        new = link["canonical_proxy_name"]      # renamed (services/rename): the old name is them
+        return next((u.user_id for u in rc.allNames
+                     if isinstance(u.user_id, str) and u.user_id.casefold() == new.casefold()), new)
     if name in activity:
         return name
     variants = [(v.get("count") or 0, str(v.get("last_seen") or ""), n)

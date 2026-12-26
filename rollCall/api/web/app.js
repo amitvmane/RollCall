@@ -345,7 +345,7 @@ function renderIdentity(){
     }else{
       badge.className="id-badge guest";
       if(_verifiedUserId){
-        badge.innerHTML=`✅ ${esc(currentName)} <span style="font-size:.72rem;font-weight:500;opacity:.75">Telegram verified</span>`;
+        badge.innerHTML=`✅ ${esc(currentName)} <span style="font-size:.72rem;font-weight:500;opacity:.75">${_isLocalUid(_verifiedUserId)?"Signed in with email":"Telegram verified"}</span>`;
       }else{
         badge.innerHTML=`👤 ${esc(currentName)}`;
       }
@@ -844,23 +844,14 @@ async function _offerMerge(data){
   }catch(e){toast(e.message||"Couldn't merge the accounts",5000);}
 }
 
+// Signed in by email on this device, then with Telegram: offer to make them
+// one, through the same approval in Telegram as Account → Connect Telegram.
 async function _offerMergeLocal(localTok){
-  try{
-    const pre=await fetch("/api/v1/auth/account/merge-local/preview",{method:"POST",
-      headers:{"Content-Type":"application/json","X-Identity-Token":_idToken},
-      body:JSON.stringify({local_id_token:localTok}),signal:AbortSignal.timeout(8000)});
-    if(!pre.ok)return;
-    const p=await pre.json();
-    const what=p.votes?`${p.votes} vote${p.votes===1?"":"s"} in ${p.groups} group${p.groups===1?"":"s"}`:"no votes yet";
-    if(!await _confirmAction(`You were signed in by email on this device (${what}).\n\nMerge that account into your Telegram account? Its votes, stats, dues and groups move to you, and your email then signs in as you. This can't be undone.`))return;
-    const r=await fetch("/api/v1/auth/account/merge-local",{method:"POST",
-      headers:{"Content-Type":"application/json","X-Identity-Token":_idToken},
-      body:JSON.stringify({local_id_token:localTok}),signal:AbortSignal.timeout(20000)});
-    const d=await r.json().catch(()=>({}));
-    if(!r.ok)throw new Error(d.detail||"Couldn't merge the accounts");
-    toast("✅ Merged — it's all one account now.",5000);
-    if(IS_GROUP)loadWebStats();
-  }catch(e){toast(e.message||"Couldn't merge the accounts",5000);}
+  if(!await _confirmAction("You were signed in by email on this device.\n\nMake that account and your Telegram account one? You'll approve it in Telegram and see both accounts first."))return;
+  $("account-modal").classList.remove("hidden");document.body.classList.add("modal-open");
+  _connectFrom=localTok;
+  _connectNote(`<p class="acct-note">Your email account can join this Telegram account. Votes, stats and dues from both are kept.</p>
+    <button class="btn acct-btn-wide main" data-on-click="acctConnectTelegram">Continue in Telegram</button>`);
 }
 
 // Owners: fold an email-only account (whose whole history is in this group)
@@ -933,9 +924,10 @@ window.acctEmail=async function(){
 // ── Account sheet (services/account.py) ───────────────────────────────────
 // What Telegram does for its members, for everyone: the sign-in email, when
 // emails go out, ending other sessions, and (email-only) deleting the account.
-const _NOTIFY_LABELS={auto:"Only when notifications are off here (recommended)",always:"Always",off:"Never"};
+const _NOTIFY_LABELS={auto:"Only if notifications are off here",always:"Always",off:"Never"};
 window.openAccount=async function(){
   if(!_idToken){openSignIn();return;}
+  _stopConnect();_connectFrom=null;
   const modal=$("account-modal"),body=$("account-body");
   body.innerHTML='<div class="sched-empty">Loading…</div>';
   modal.classList.remove("hidden");document.body.classList.add("modal-open");
@@ -943,24 +935,127 @@ window.openAccount=async function(){
     const r=await fetch("/api/v1/auth/account",{headers:{"X-Identity-Token":_idToken},signal:AbortSignal.timeout(8000)});
     const a=await r.json().catch(()=>({}));
     if(!r.ok)throw new Error(a.detail||"Couldn't load your account");
-    let h=`<div class="acct-row"><div class="acct-row-k">Signed in as</div><div class="acct-row-v">${esc(a.name||"")}${a.has_telegram?" · Telegram":""}</div></div>`;
+    let h=`<div class="acct-row"><div class="acct-row-k">Signed in as</div><div class="acct-row-v">${esc(a.name||"")}</div></div>`;
     h+=`<div class="acct-row"><div class="acct-row-k">Sign-in email</div><div class="acct-row-v">${a.email?esc(a.email):"None"}</div></div>`;
+    h+=`<div class="acct-row"><div class="acct-row-k">Telegram</div><div class="acct-row-v">${a.email_only?"Not connected":"Connected"}</div></div>`;
+    if(a.email_only)h+=`<button class="btn acct-btn-wide main" data-on-click="acctConnectTelegram">Connect Telegram</button>
+      <p class="acct-note">Use Telegram too? Make both accounts one: votes, stats and dues from both are kept.</p>`;
     if(a.email_enabled){
-      if(a.email)h+=`<button class="btn acct-btn-wide" data-on-click="acctChangeEmail">✉️ Change email</button>`;
-      else if(!a.email_only)h+=`<button class="btn acct-btn-wide" data-on-click="closeAccount acctEmail">✉️ Add email sign-in</button>`;
+      if(a.email)h+=`<button class="btn acct-btn-wide" data-on-click="acctChangeEmail">Change email</button>`;
+      else if(!a.email_only)h+=`<button class="btn acct-btn-wide main" data-on-click="closeAccount acctEmail">Add email sign-in</button>
+        <p class="acct-note">Already used an email here? Add the same one: we'll offer to join the two accounts, keeping votes, stats and dues from both.</p>`;
       if(a.email&&a.has_telegram)h+=`<button class="btn acct-btn-wide" data-on-click="closeAccount acctEmail">Remove email sign-in</button>`;
     }
     if(a.email_notify){
       h+=`<label class="acct-row-k" for="acct-notify" style="display:block;margin-top:14px">Email me about games, waitlist, reminders and dues</label>
         <select id="acct-notify" data-on-change="acctSetNotify">${Object.entries(_NOTIFY_LABELS).map(([k,v])=>`<option value="${k}"${a.email_notify===k?" selected":""}>${esc(v)}</option>`).join("")}</select>`;
     }
-    h+=`<button class="btn acct-btn-wide" data-on-click="acctSignOutEverywhere">⏻ Sign out on all other devices</button>`;
+    h+=`<button class="btn acct-btn-wide" data-on-click="acctSignOutEverywhere">Sign out on all other devices</button>`;
     if(a.can_delete)h+=`<button class="btn acct-btn-wide danger" data-on-click="acctDelete">Delete account</button>`;
     body.innerHTML=h;
   }catch(e){body.innerHTML=`<div class="sched-empty">${esc(e.message)}</div>`;}
 };
 window.closeAccount=function(){
+  _stopConnect();_connectFrom=null;
   $("account-modal").classList.add("hidden");document.body.classList.remove("modal-open");
+};
+// ── Connect Telegram (an email account joins the person's Telegram one) ────
+// A handshake (services/email_auth.connect): the page asks as the email
+// account, Telegram names it and asks to approve, and "Merge accounts" here
+// is the last word. Until then nothing changes and this device stays signed
+// in as it was — the approval signs nobody in.
+let _connect=null;       // {code, timer, stop, tg}
+let _connectFrom=null;   // the email sign-in asking, when it's no longer this page's own
+const _connectHdrs=()=>({"Content-Type":"application/json","X-Identity-Token":_connectFrom||_idToken});
+function _stopConnect(){
+  if(_connect){clearInterval(_connect.timer);clearTimeout(_connect.stop);}
+  _connect=null;
+}
+const _games=(v,g)=>v?`${v} game${v===1?"":"s"} in ${g} group${g===1?"":"s"}`:"No games yet";
+function _connectNote(html,again){
+  $("account-body").innerHTML=html+(again?`<button class="btn acct-btn-wide main" data-on-click="acctConnectTelegram">Try again</button>`:"")
+    +`<button class="btn acct-btn-wide" data-on-click="openAccount">Back</button>`;
+}
+window.acctConnectTelegram=async function(){
+  _stopConnect();
+  // Claim the tab while the tap still counts (see startTgVerify).
+  let win=null;
+  try{win=window.open("","_blank");}catch(_){}
+  _connectNote(`<p class="acct-note">Opening Telegram…</p>`);
+  try{
+    const r=await fetch("/api/v1/auth/account/connect/start",{method:"POST",
+      headers:_connectHdrs(),signal:AbortSignal.timeout(8000)});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(d.detail||"Couldn't reach Telegram. Try again in a minute.");
+    if($("account-modal").classList.contains("hidden")){if(win)win.close();return;}
+    if(win){try{win.location.href=d.deep_link;}catch(_){win=null;}}
+    _connectNote(`<p class="acct-note">In Telegram, tap <b>Start</b>, then <b>Yes, connect</b>. Then come back here: you'll see both accounts before anything changes.</p>
+      <a class="btn acct-btn-wide main" href="${esc(d.deep_link)}" target="_blank" rel="noopener">Open Telegram</a>
+      <p class="acct-note" role="status">Waiting for Telegram…</p>`);
+    _connect={code:d.code,timer:setInterval(_pollConnect,2000),
+      stop:setTimeout(()=>{_stopConnect();_connectNote(`<p class="acct-note">That took too long, so the link expired. Nothing was changed.</p>`,true);},600000)};
+  }catch(e){
+    if(win){try{win.close();}catch(_){}}
+    _connectNote(`<p class="acct-note warn">${esc(e.message||"Something went wrong")}</p>`,true);
+  }
+};
+async function _pollConnect(){
+  const c=_connect;
+  if(!c||c.busy)return;
+  c.busy=true;
+  try{
+    const r=await fetch(`/api/v1/auth/tg-verify/status/${c.code}`,{signal:AbortSignal.timeout(5000)});
+    if(_connect!==c)return;
+    if(r.status===404||r.status===410){
+      _stopConnect();_connectNote(`<p class="acct-note">Cancelled in Telegram, or the link expired. Nothing was changed.</p>`,true);return;
+    }
+    if(!r.ok)return;
+    const tg=await r.json();
+    if(!tg.verified||!tg.approval)return;
+    clearInterval(c.timer);clearTimeout(c.stop);c.tg=tg;
+    await _reviewConnect(c);
+  }catch(_){/* a hiccup: the next poll asks again */}
+  finally{c.busy=false;}
+}
+async function _reviewConnect(c){
+  try{
+    const r=await fetch("/api/v1/auth/account/connect/preview",{method:"POST",
+      headers:_connectHdrs(),body:JSON.stringify({approval:c.tg.approval}),signal:AbortSignal.timeout(10000)});
+    const p=await r.json().catch(()=>({}));
+    if(_connect!==c)return;
+    if(!r.ok)throw new Error(p.detail||"Couldn't compare the two accounts");
+    const who=esc(c.tg.name||p.into_name||"Telegram")+(c.tg.username?` (@${esc(c.tg.username)})`:"");
+    const rows=`<div class="acct-row"><div class="acct-row-k">Email account</div><div class="acct-row-v">${esc(p.email||"")}<br/>${_games(p.votes,p.groups)}</div></div>
+      <div class="acct-row"><div class="acct-row-k">Telegram account</div><div class="acct-row-v">${who}<br/>${_games(p.into_votes,p.into_groups)}</div></div>`;
+    const stuck=p.problems||[];
+    $("account-body").innerHTML=rows+(stuck.length
+      ?stuck.map(t=>`<p class="acct-note warn">${esc(t)}</p>`).join("")+`<button class="btn acct-btn-wide main" data-on-click="acctRecheck">Check again</button>`
+      :`<p class="acct-note">They become one account: votes, stats, dues, groups and admin roles from both are kept. If both answered the same game, the one you played counts. You can then sign in with either.</p>
+        <p class="acct-note">This can't be undone.</p>
+        <button class="btn acct-btn-wide main" id="acct-merge-btn" data-on-click="acctMerge">Merge accounts</button>`)
+      +`<button class="btn acct-btn-wide" data-on-click="openAccount">Not now</button>`;
+  }catch(e){if(_connect===c)_connectNote(`<p class="acct-note warn">${esc(e.message)}</p>`,true);}
+}
+window.acctRecheck=function(){if(_connect&&_connect.tg)_reviewConnect(_connect);};
+window.acctMerge=async function(){
+  const c=_connect,btn=$("acct-merge-btn");
+  if(!c||!c.tg||!btn)return;
+  btn.disabled=true;btn.textContent="Merging…";
+  try{
+    const r=await fetch("/api/v1/auth/account/connect/merge",{method:"POST",
+      headers:_connectHdrs(),body:JSON.stringify({approval:c.tg.approval}),signal:AbortSignal.timeout(30000)});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(d.detail||"Couldn't merge the accounts. Nothing was changed.");
+    const tg={user_id:d.user_id,name:c.tg.name||d.name,username:c.tg.username,id_token:d.id_token};
+    closeAccount();
+    _idToken=null;_verifiedUserId=null;     // or adopting would offer the merge again
+    _adoptVerifiedIdentity(tg);
+    toast("Accounts merged. Sign in with Telegram or your email.",5000);
+    if(IS_GROUP)loadWebStats();
+  }catch(e){
+    btn.disabled=false;btn.textContent="Merge accounts";
+    toast(e.message||"Couldn't merge the accounts",6000);
+  }
 };
 window.acctSetNotify=async function(){
   const pref=$("acct-notify").value;

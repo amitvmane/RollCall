@@ -73,6 +73,7 @@ SHOWN = {
 }
 
 NOT_SHOWN = {
+    "account_merges": "a saved copy of two accounts before they were merged; no page reads it",
     "api_hits": "rate-limit buckets",
     "api_idempotency": "replay store",
     "api_key_usage": "usage dashboard counts every call — reloading on each would never stop",

@@ -155,34 +155,59 @@ async def email_unlink(id_token: Optional[str] = Depends(identity_from_header)) 
     email_auth.unlink(uid)
 
 
-class MergeSignedInRequest(BaseModel):
-    local_id_token: str = Field(..., max_length=300, description="The email sign-in this device had before")
+# ── Connect Telegram (a handshake: see services/email_auth.connect) ──
+# The caller is the EMAIL account throughout; Telegram's side is the approval.
+
+class ConnectStartResponse(BaseModel):
+    code: str
+    deep_link: str
+    expires_in: int
 
 
-class MergePreviewResponse(BaseModel):
+class ConnectRequest(BaseModel):
+    approval: str = Field(..., max_length=300, description="From /auth/tg-verify/status, once approved in Telegram")
+
+
+class ConnectPreviewResponse(BaseModel):
     from_user_id: int
-    votes: int
+    email: Optional[str] = None
+    votes: int = Field(..., description="Games answered with the email account")
     groups: int
+    into_votes: int = Field(0, description="Games answered with the Telegram account")
+    into_groups: int = 0
+    into_name: str = ""
+    problems: list[str] = Field(default_factory=list, description="To sort out first; empty = ready to merge")
 
 
-@router.post("/auth/account/merge-local/preview", response_model=MergePreviewResponse,
-             summary="What merging this device's earlier email sign-in would move")
-async def merge_local_preview(body: MergeSignedInRequest,
-                              id_token: Optional[str] = Depends(identity_from_header)) -> MergePreviewResponse:
-    require_identity(id_token, detail="Sign in with Telegram on this device first.")
-    from api.identity import verify_identity_token_unfollowed
-    from identity_space import is_local_user
-    from services.account_merge import summary
-    local_uid = verify_identity_token_unfollowed(body.local_id_token)
-    if local_uid is None or not is_local_user(local_uid):
-        raise HTTPException(status_code=403, detail="That email sign-in has expired.")
-    return MergePreviewResponse(from_user_id=local_uid, **summary(local_uid))
+class ConnectResponse(BaseModel):
+    groups: int
+    dues_groups: int
+    email: Optional[str] = None
+    user_id: int
+    name: str
+    id_token: str = Field(..., description="Signs this device in as the merged account")
 
 
-@router.post("/auth/account/merge-local", response_model=EmailMergeResponse,
-             summary="Merge this device's earlier email sign-in into the Telegram account now signed in")
-async def merge_local(body: MergeSignedInRequest,
-                      id_token: Optional[str] = Depends(identity_from_header)) -> EmailMergeResponse:
-    uid = require_identity(id_token, detail="Sign in with Telegram on this device first.")
-    return EmailMergeResponse(**await email_auth.merge_signed_in(
-        uid, body.local_id_token, email_auth.telegram_name(uid) or "member"))
+@router.post("/auth/account/connect/start", response_model=ConnectStartResponse, status_code=201,
+             summary="Email accounts: ask Telegram to approve joining this account to yours there")
+async def connect_start(request: Request,
+                        id_token: Optional[str] = Depends(identity_from_header)) -> ConnectStartResponse:
+    from api.routes.tg_verify import start_code
+    code, link, ttl = start_code(request, merge_from_uid=email_auth.local_account(id_token))
+    return ConnectStartResponse(code=code, deep_link=link, expires_in=ttl)
+
+
+@router.post("/auth/account/connect/preview", response_model=ConnectPreviewResponse,
+             summary="Both accounts side by side, before anything changes")
+async def connect_preview(body: ConnectRequest,
+                          id_token: Optional[str] = Depends(identity_from_header)) -> ConnectPreviewResponse:
+    local = email_auth.local_account(id_token)
+    return ConnectPreviewResponse(**email_auth.merge_preview(local, email_auth.approved_by(local, body.approval)))
+
+
+@router.post("/auth/account/connect/merge", response_model=ConnectResponse,
+             summary="Join the email account to the Telegram account that approved it")
+async def connect_merge(body: ConnectRequest,
+                        id_token: Optional[str] = Depends(identity_from_header)) -> ConnectResponse:
+    result = await email_auth.connect(email_auth.local_account(id_token), body.approval)
+    return ConnectResponse(id_token=issue_identity_token(result["user_id"]), **result)

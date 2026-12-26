@@ -1279,6 +1279,18 @@ def create_tables():
             )
         """)
 
+        # What two accounts held just before they were merged
+        # (services/account_merge): never read by the app, never pruned.
+        cursor.execute(f"""
+            CREATE TABLE IF NOT EXISTS account_merges (
+                id            {serial},
+                from_user_id  {big} NOT NULL,
+                into_user_id  {big} NOT NULL,
+                merged_at     {big} NOT NULL,
+                snapshot      TEXT NOT NULL
+            )
+        """)
+
         if db_type == 'postgresql':
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS identity_links (
@@ -1579,6 +1591,9 @@ _RECONCILE_COLUMNS = {
     ],
     "web_verify_tokens": [
         ("tg_username", "tg_username TEXT DEFAULT NULL", "tg_username TEXT DEFAULT NULL"),
+        # The email account asking to be joined to whoever approves the code
+        # (services/email_auth.start_connect); NULL = an ordinary sign-in.
+        ("merge_from_uid", "merge_from_uid INTEGER DEFAULT NULL", "merge_from_uid BIGINT DEFAULT NULL"),
     ],
     # 1 = a partner app key made from the web page (services/partner_api):
     # may vote on behalf of members, unlike a member's own Mini App token.
@@ -6714,14 +6729,15 @@ def delete_push_subscription(endpoint: str, group_token: Optional[str] = None) -
         return False
 
 
-def create_web_verify_token(code: str, expires_at: "datetime") -> None:
-    """Store a new one-time verification code."""
+def create_web_verify_token(code: str, expires_at: "datetime", merge_from_uid: Optional[int] = None) -> None:
+    """Store a new one-time verification code. `merge_from_uid`: the email
+    account asking to be joined to whoever approves it (not a sign-in)."""
     try:
         with _cursor(commit=True) as cursor:
             ph = '%s' if db_type == 'postgresql' else '?'
             cursor.execute(
-                f"INSERT INTO web_verify_tokens (code, expires_at) VALUES ({ph}, {ph})",
-                (code, expires_at.isoformat()),
+                f"INSERT INTO web_verify_tokens (code, expires_at, merge_from_uid) VALUES ({ph}, {ph}, {ph})",
+                (code, expires_at.isoformat(), merge_from_uid),
             )
     except Exception:
         logging.exception("create_web_verify_token failed")
@@ -6745,6 +6761,17 @@ def mark_web_verify_token(code: str, tg_user_id: int, tg_name: str, tg_username:
         return False
 
 
+def refuse_web_verify_token(code: str) -> None:
+    """They tapped No: the code is dead, so the waiting page can say so."""
+    try:
+        with _cursor(commit=True) as cursor:
+            ph = '%s' if db_type == 'postgresql' else '?'
+            cursor.execute(f"UPDATE web_verify_tokens SET used_at={ph} WHERE code={ph} AND tg_user_id IS NULL "
+                           f"AND used_at IS NULL", (_utcnow_naive().isoformat(), code))
+    except Exception:
+        logging.exception("refuse_web_verify_token failed")
+
+
 def get_web_verify_token(code: str) -> Optional[Dict]:
     """Return the token row if it exists and is not expired, else None."""
     try:
@@ -6752,7 +6779,7 @@ def get_web_verify_token(code: str) -> Optional[Dict]:
             ph = '%s' if db_type == 'postgresql' else '?'
             now = _utcnow_naive().isoformat()
             cursor.execute(
-                f"SELECT code, tg_user_id, tg_name, tg_username, used_at FROM web_verify_tokens "
+                f"SELECT code, tg_user_id, tg_name, tg_username, used_at, merge_from_uid FROM web_verify_tokens "
                 f"WHERE code={ph} AND expires_at > {ph}",
                 (code, now),
             )
@@ -6761,7 +6788,8 @@ def get_web_verify_token(code: str) -> Optional[Dict]:
                 return None
             if isinstance(row, dict):
                 return dict(row)
-            return {'code': row[0], 'tg_user_id': row[1], 'tg_name': row[2], 'tg_username': row[3], 'used_at': row[4]}
+            return {'code': row[0], 'tg_user_id': row[1], 'tg_name': row[2], 'tg_username': row[3], 'used_at': row[4],
+                    'merge_from_uid': row[5]}
     except Exception:
         logging.exception("get_web_verify_token failed")
         return None

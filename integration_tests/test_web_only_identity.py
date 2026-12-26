@@ -118,6 +118,45 @@ class _Base(unittest.TestCase):
     def code(self):
         return re.search(r"email_code=([\w-]+)", self.mails[-1][2]).group(1)
 
+    # ── Connect Telegram: ask on the page, answer in Telegram ──
+    def ask(self, local_uid):
+        from api.routes.tg_verify import _verify_buckets
+        _verify_buckets.clear()
+        with patch("api.routes.tg_verify._bot_username", return_value="rollcall_bot"):
+            r = self.client.post("/api/v1/auth/account/connect/start", headers=self.h(local_uid))
+        self.assertEqual(r.status_code, 201, r.text)
+        return r.json()["code"]
+
+    def in_telegram(self, code, answer="Yes", uid=TG_MEMBER, name="Ravi"):
+        """Open the link and tap an answer through the real handlers.
+        Returns what Telegram showed: (question, answer)."""
+        from types import SimpleNamespace as NS
+        from handlers import core
+        chat = NS(id=uid, type="private")
+        user = NS(id=uid, first_name=name, username="ravi_t")
+        bot = NS(send_message=AsyncMock(), edit_message_text=AsyncMock(), answer_callback_query=AsyncMock())
+        with patch.object(core, "bot", bot):
+            open_ = getattr(core.handle_tg_verify, "__wrapped__", core.handle_tg_verify)
+            asyncio.run(open_(NS(chat=chat, from_user=user, text=f"/start v_{code}")))
+            asked = bot.send_message.call_args
+            kb = asked.kwargs.get("reply_markup")
+            if kb is None:
+                return asked.args[1], None
+            data = f"tgv_ok:{code}" if answer == "Yes" else f"tgv_no:{code}"
+            asyncio.run(core.handle_tg_verify_confirm(
+                NS(id="1", data=data, from_user=user, message=NS(chat=chat, message_id=5))))
+        return asked.args[1], bot.edit_message_text.call_args.args[0]
+
+    def answer_of(self, code):
+        return self.client.get(f"/api/v1/auth/tg-verify/status/{code}")
+
+    def approve(self, local_uid, uid=TG_MEMBER):
+        code = self.ask(local_uid)
+        self.in_telegram(code, uid=uid)
+        body = self.answer_of(code).json()
+        self.assertTrue(body["verified"], body)
+        return body["approval"]
+
     def email_login(self, email, name=None, group_token=None):
         r = self.client.post("/api/v1/auth/email/start",
                              json={"email": email, "name": name, "group_token": group_token})
@@ -561,10 +600,9 @@ class TestJoinApproval(_Base):
 
 
 class TestMergeFromEmailSession(_Base):
-    """Signed in by email, then Telegram on the same device: the page holds
-    both tokens and can merge without another email."""
+    """Signed in by email, approved in Telegram: merged without another email."""
 
-    def test_merge_with_both_sign_ins(self):
+    def test_merge_after_telegram_approves(self):
         from rollcall_manager import manager
         from services.web import vote_by_token, _ensure_web_token
         from services import rollcalls as rc_svc
@@ -573,18 +611,201 @@ class TestMergeFromEmailSession(_Base):
         local = self.email_login("ravi@example.com", name="Ravi E")
         asyncio.run(vote_by_token(_ensure_web_token(manager.get_rollcall(TG_CHAT, 0)), "Ravi E", "in",
                                   tg_user_id=local["user_id"]))
-        body = {"local_id_token": local["id_token"]}
-        pre = self.client.post("/api/v1/auth/account/merge-local/preview", json=body, headers=self.h(TG_MEMBER))
-        self.assertEqual((pre.status_code, pre.json()["votes"]), (200, 1), pre.text)
-        r = self.client.post("/api/v1/auth/account/merge-local", json=body, headers=self.h(TG_MEMBER))
+        approval = self.approve(local["user_id"])
+        r = self.client.post("/api/v1/auth/account/connect/merge", json={"approval": approval},
+                             headers=self.h(local["user_id"]))
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual([u.user_id for u in manager.get_rollcall(TG_CHAT, 0).inList], [TG_MEMBER])
         self.assertEqual(self.email_login("ravi@example.com")["user_id"], TG_MEMBER)
-        # Without a Telegram sign-in — an email account presenting itself — refused.
-        other = self.email_login("someone@example.com", name="Someone")
-        r = self.client.post("/api/v1/auth/account/merge-local", headers=self.h(other["user_id"]),
-                             json={"local_id_token": other["id_token"]})
-        self.assertEqual(r.status_code, 403)
+
+
+class TestMergeLosesNothing(_Base):
+    """Connect Telegram from an email account: both accounts' history survives."""
+
+    def _two(self):
+        self.db.upsert_chat_member(TG_CHAT, TG_MEMBER, "Ravi")
+        self.local = self.email_login("ravi@example.com", name="Ravi E")
+        self.L = self.local["user_id"]
+        self.db.upsert_chat_member(TG_CHAT, self.L, "Ravi E")
+
+    def _game(self, title, local=None, tg=None, end=True):
+        from rollcall_manager import manager
+        from services import rollcalls as rc_svc
+        from services.web import vote_by_token, _ensure_web_token
+        asyncio.run(rc_svc.start_rollcall(TG_CHAT, title, TG_MEMBER, "Ravi"))
+        rcs = manager.get_rollcalls(TG_CHAT)
+        rc = rcs[-1]
+        tok = _ensure_web_token(rc)
+        for uid, name, status in ((self.L, "Ravi E", local), (TG_MEMBER, "Ravi", tg)):
+            if status:
+                asyncio.run(vote_by_token(tok, name, status, tg_user_id=uid))
+        if end:
+            asyncio.run(rc_svc.end_rollcall(TG_CHAT, len(rcs) - 1, TG_MEMBER, "Ravi"))
+        return rc.id
+
+    def _merge(self, path="/merge"):
+        if not getattr(self, "approval", None):
+            self.approval = self.approve(self.L)
+        return self.client.post(f"/api/v1/auth/account/connect{path}",
+                                headers={"X-Identity-Token": self.local["id_token"]},
+                                json={"approval": self.approval})
+
+    def _rows(self, sql, *args):
+        with self.db._cursor() as c:
+            c.execute(sql.replace("?", self.db.ph()), args)
+            names = [d[0] for d in c.description]
+            return [dict(r) if isinstance(r, dict) else dict(zip(names, tuple(r))) for r in c.fetchall()]
+
+    def _mine(self, uid):
+        g = self.client.get("/api/v1/portal/groups", headers=self.h(uid)).json()["groups"]
+        return next(x for x in g if x["chat_id"] == TG_CHAT)
+
+    def test_a_game_played_with_either_account_stays_played(self):
+        self._two()
+        a = self._game("Email only", local="in")
+        b = self._game("Telegram only", tg="in")
+        c = self._game("Email played, Telegram said out", local="in", tg="out")
+        d = self._game("Telegram played, email said out", local="out", tg="in")
+        pre = self._merge("/preview").json()
+        self.assertEqual((pre["votes"], pre["into_votes"], pre["problems"]), (3, 3, []), pre)
+        self.assertEqual(self._merge().status_code, 200)
+        rows = {r["rollcall_id"]: r for r in self._rows(
+            "SELECT rollcall_id, status, first_name FROM users WHERE user_id = ?", TG_MEMBER)}
+        self.assertEqual({k: v["status"] for k, v in rows.items()}, {a: "in", b: "in", c: "in", d: "in"})
+        self.assertEqual(rows[c]["first_name"], "Ravi")
+        self.assertEqual(self._rows("SELECT id FROM users WHERE user_id = ?", self.L), [])
+        me = self._mine(TG_MEMBER)
+        self.assertEqual((me["sessions_attended"], me["total_voted"]), (4, 4))
+
+    def test_either_sign_in_opens_the_same_account_afterwards(self):
+        self._two()
+        self._game("Friday", local="in")
+        self._merge()
+        self.assertEqual(self.email_login("ravi@example.com")["user_id"], TG_MEMBER)
+        from api.identity import verify_identity_token
+        self.assertEqual(verify_identity_token(self.local["id_token"]), TG_MEMBER)
+        self.assertEqual(self._merge("/preview").status_code, 422)      # already one account
+
+    def test_both_in_an_open_game_waits_for_one_to_drop_out(self):
+        self._two()
+        self._game("Sunday", local="in", tg="in", end=False)
+        self.assertIn("Sunday", self._merge("/preview").json()["problems"][0])
+        r = self._merge()
+        self.assertEqual(r.status_code, 422, r.text)
+        self.assertEqual(len(self._rows("SELECT id FROM users")), 2)
+
+    def test_a_copy_of_both_accounts_is_kept(self):
+        import json
+        self._two()
+        self._game("Clash", local="in", tg="out")
+        self._merge()
+        saved = self._rows("SELECT * FROM account_merges")
+        self.assertEqual([(s["from_user_id"], s["into_user_id"]) for s in saved], [(self.L, TG_MEMBER)])
+        data = json.loads(saved[0]["snapshot"])
+        self.assertEqual([data[w]["users"][0]["status"] for w in ("from", "into")], ["in", "out"])
+
+    def test_a_failure_part_way_changes_nothing(self):
+        self._two()
+        self._game("Friday", local="in")
+        self.db.add_dues_entry(TG_CHAT, None, self.L, "Ravi E", "game_charge", 150, "Fri", TG_MEMBER, "Ravi")
+        with patch("services.principals.link", return_value=False), self.assertRaises(Exception):
+            self._merge()
+        self.assertEqual(len(self._rows("SELECT id FROM users WHERE user_id = ?", self.L)), 1)
+        self.assertEqual(self.db.get_dues_balance(TG_CHAT, user_id=self.L), 150)
+        self.assertEqual(self._rows("SELECT id FROM account_merges"), [])
+        self.assertEqual(self.email_login("ravi@example.com")["user_id"], self.L)
+        self.assertEqual(self._merge().status_code, 200)          # and it can be tried again
+        self.assertEqual(self.db.get_dues_balance(TG_CHAT, user_id=TG_MEMBER), 150)
+
+    def test_a_telegram_account_with_another_email_is_told_first(self):
+        self._two()
+        from services import principals
+        principals.link(principals.for_telegram(TG_MEMBER), principals.EMAIL, "old@example.com")
+        self.assertIn("old@example.com", self._merge("/preview").json()["problems"][0])
+        self.assertEqual(self._merge().status_code, 422)
+
+    def test_a_waiting_join_request_moves_too(self):
+        self._two()
+        other = self.email_login("asha@example.com", name="Asha")["user_id"]
+        g = self.client.post("/api/v1/web/groups", json={"name": "Turf"}, headers=self.h(other)).json()
+        self.client.post(f"/api/v1/web/group/{g['group_token']}/join", json={}, headers=self.h(self.L))
+        self._merge()
+        self.assertEqual([r["user_id"] for r in self._rows("SELECT user_id FROM join_requests")], [TG_MEMBER])
+
+
+class TestMergeHandshake(_Base):
+    """One side asks, the OTHER side approves knowing the impact, and only
+    then can the merge be confirmed."""
+
+    def setUp(self):
+        super().setUp()
+        self.db.upsert_chat_member(TG_CHAT, TG_MEMBER, "Ravi")
+        self.L = self.email_login("ravi@example.com", name="Ravi E")["user_id"]
+
+    def _post(self, path, approval, uid=None):
+        return self.client.post(f"/api/v1/auth/account/connect{path}", headers=self.h(uid or self.L),
+                                json={"approval": approval})
+
+    def test_telegram_is_asked_about_the_merge_and_its_impact(self):
+        code = self.ask(self.L)
+        self.assertFalse(self.answer_of(code).json()["verified"])       # nothing until they answer
+        question, answer = self.in_telegram(code)
+        for said in ("ravi@example.com", "What changes", "stats, dues", "can't be undone"):
+            self.assertIn(said, question)
+        self.assertNotIn("sign in to RollCall as you", question)
+        self.assertIn("nothing changes until", answer)
+        body = self.answer_of(code).json()
+        self.assertIsNone(body["id_token"])                             # an approval signs nobody in
+        from services.account_merge import merged_into
+        self.assertIsNone(merged_into(self.L))                          # approved, still separate
+        r = self._post("/merge", body["approval"])
+        self.assertEqual((r.status_code, r.json()["user_id"]), (200, TG_MEMBER), r.text)
+        from api.identity import verify_identity_token
+        self.assertEqual(verify_identity_token(r.json()["id_token"]), TG_MEMBER)
+
+    def test_no_means_no(self):
+        code = self.ask(self.L)
+        _, answer = self.in_telegram(code, answer="No")
+        self.assertIn("nothing was changed", answer)
+        self.assertEqual(self.answer_of(code).status_code, 410)
+        self.assertIn("expired", self.in_telegram(code)[0])             # the code is dead
+
+    def test_an_approval_fits_only_the_account_that_asked(self):
+        approval = self.approve(self.L)
+        thief = self.email_login("thief@example.com", name="Thief")["user_id"]
+        self.assertEqual(self._post("/merge", approval, thief).status_code, 403)
+        self.assertEqual(self._post("/merge", "7001.9999999999.bad").status_code, 403)
+        # An ordinary Telegram sign-in is not an approval either.
+        self.assertEqual(self._post("/merge", self.issue(TG_MEMBER)).status_code, 403)
+        self.assertEqual(self._post("/merge", approval).status_code, 200)
+
+    def test_an_approval_expires(self):
+        approval = self.approve(self.L)
+        with patch("api.identity.time.time", return_value=time.time() + 16 * 60):
+            self.assertEqual(self._post("/merge", approval).status_code, 403)
+
+    def test_only_an_email_account_can_ask(self):
+        with patch("api.routes.tg_verify._bot_username", return_value="rollcall_bot"):
+            self.assertEqual(self.client.post("/api/v1/auth/account/connect/start").status_code, 403)
+            r = self.client.post("/api/v1/auth/account/connect/start", headers=self.h(TG_MEMBER))
+        self.assertEqual(r.status_code, 422)
+
+    def test_from_telegram_the_email_is_asked_with_the_impact(self):
+        self.client.post("/api/v1/auth/email/link", json={"email": "ravi@example.com"}, headers=self.h(TG_MEMBER))
+        _, subject, text = self.mails[-1]
+        self.assertIn("Approve", subject)
+        for said in ("Ravi", "What changes", "can't be undone", "email_code="):
+            self.assertIn(said, text)
+        self.client.post("/api/v1/auth/email/link", json={"email": "new@example.com"}, headers=self.h(TG_MEMBER))
+        self.assertNotIn("What changes", self.mails[-1][2])             # nothing to merge there
+
+    def test_the_address_is_told_afterwards(self):
+        self._post("/merge", self.approve(self.L))
+        with self.db._cursor() as c:
+            c.execute("SELECT email, subject FROM email_outbox")
+            row = c.fetchone()
+        row = tuple(row.values()) if isinstance(row, dict) else tuple(row)
+        self.assertEqual(row, ("ravi@example.com", "Your RollCall accounts are now one"))
 
 
 class TestOwnerMergeTool(_Base):

@@ -1602,7 +1602,7 @@ const WIDTHS = [
     });
     if (!a.open) failures.push("account: sheet did not open");
     if (!/asha@example\.com/.test(a.text)) failures.push(`account: email not shown — "${a.text.slice(0, 80)}"`);
-    for (const label of ["Change email", "Sign out on all other devices", "Delete account"])
+    for (const label of ["Connect Telegram", "Change email", "Sign out on all other devices", "Delete account"])
       if (!a.text.includes(label)) failures.push(`account: no "${label}" button`);
     if (!a.sel) failures.push("account: no email-notification setting for an email-only account");
     if (a.wide) failures.push("account: sheet overflows a 320px screen");
@@ -1623,6 +1623,92 @@ const WIDTHS = [
     await page.evaluate(() => localStorage.clear());
     console.log("  account: menu + ?account=1, email setting saved, sign out everywhere keeps this device, 320px");
     await page.close();
+  }
+
+  // Connect Telegram from an email account: the panel opens OVER the page (it
+  // once had no position and pushed the page down), nothing changes before
+  // "Merge accounts", and "Not now" leaves the email sign-in as it was.
+  {
+    const TG = { verified: true, user_id: 168415137, name: "Asha T", username: "ashat", id_token: null, approval: "168415137.9999999999.ok" };
+    const preview = { from_user_id: EMAIL_USER.user_id, email: "asha@example.com", votes: 5, groups: 1,
+                      into_votes: 78, into_groups: 2, into_name: "Asha T", problems: [] };
+    const extra = [
+      [/\/auth\/account\/connect\/start$/, { code: "c1", deep_link: "https://t.me/TestBot?start=v_c1", expires_in: 600 }],
+      [/\/auth\/tg-verify\/status\/c1$/, TG],
+      [/\/auth\/account\/connect\/preview$/, preview],
+      [/\/auth\/account\/connect\/merge$/, { groups: 1, dues_groups: 0, email: "asha@example.com", user_id: 168415137, name: "Asha T", id_token: "168415137.9999999999.tg" }],
+    ];
+    ROUTES.unshift(...extra);
+    for (const width of [320, 1280]) {
+      const page = await browser.newPage();
+      await page.setViewport({ width, height: 760 });
+      await page.setRequestInterception(true);
+      const posts = [];
+      page.on("request", req => {
+        if (req.method() === "POST") posts.push([req.url().replace(BASE, ""), req.headers()["x-identity-token"], req.postData() || ""]);
+        return req.url().startsWith(BASE) ? req.continue() : req.respond({ status: 200, contentType: "text/plain", body: "" });
+      });
+      const errs = [];
+      page.on("pageerror", e => errs.push(String(e.message)));
+      await page.goto(`${BASE}/web/group/testtoken123`, { waitUntil: "load" });
+      await page.evaluate(u => {
+        localStorage.clear();
+        localStorage.setItem("rc_verified_tg_user_id", String(u.user_id));
+        localStorage.setItem("rc_verified_tg_name", u.name);
+        localStorage.setItem("rc_identity_token", u.id_token);
+        window.open = () => null;
+      }, EMAIL_USER);
+      await page.reload({ waitUntil: "load" });
+      await page.evaluate(() => { window.open = () => null; });
+      await new Promise(r => setTimeout(r, 500));
+      const until = async (fn, what) => {
+        for (let i = 0; i < 40; i++) { if (await page.evaluate(fn)) return true; await new Promise(r => setTimeout(r, 150)); }
+        failures.push(`connect telegram @${width}: ${what}`); return false;
+      };
+      const click = sel => page.evaluate(q => { const b = document.querySelector(q); if (b) b.click(); return !!b; }, sel);
+      const token = () => page.evaluate(() => localStorage.getItem("rc_identity_token"));
+      const toReview = async () => {
+        await page.evaluate(() => { openAccount(); });
+        if (!await until(() => !!document.querySelector('[data-on-click="acctConnectTelegram"]'), "no Connect Telegram button")) return false;
+        await click('[data-on-click="acctConnectTelegram"]');
+        return until(() => /78 games in 2 groups/.test(document.getElementById("account-body").innerText), "both accounts were not shown");
+      };
+
+      if (await toReview()) {
+        const box = await page.evaluate(() => {
+          const m = document.getElementById("account-modal"), r = m.querySelector(".signin-sheet").getBoundingClientRect();
+          return { pos: getComputedStyle(m).position, mid: Math.abs(r.left + r.width / 2 - innerWidth / 2), in: r.top >= 0 && r.bottom <= innerHeight + 1,
+                   wide: document.documentElement.scrollWidth > innerWidth };
+        });
+        if (box.pos !== "fixed" || box.mid > 10 || !box.in) failures.push(`account @${width}: the panel is not over the page (${JSON.stringify(box)})`);
+        if (box.wide) failures.push(`connect telegram @${width}: scrolls sideways`);
+        if (await token() !== EMAIL_USER.id_token) failures.push(`connect telegram @${width}: signed in as Telegram before anyone agreed`);
+        await click('#account-body [data-on-click="openAccount"]');            // Not now
+        await new Promise(r => setTimeout(r, 300));
+        if (posts.some(x => /connect\/merge$/.test(x[0])) || await token() !== EMAIL_USER.id_token)
+          failures.push(`connect telegram @${width}: "Not now" changed something`);
+
+        preview.problems = ["You're on 'Sunday' with both accounts. Vote OUT with one of them first."];
+        if (await toReview()) {
+          if (await click("#acct-merge-btn")) failures.push(`connect telegram @${width}: merge offered with a problem open`);
+          preview.problems = [];
+          await click('[data-on-click="acctRecheck"]');
+          if (await until(() => !!document.getElementById("acct-merge-btn"), "Check again did not offer the merge")) {
+            await click("#acct-merge-btn");
+            await until(() => localStorage.getItem("rc_identity_token") === "168415137.9999999999.tg", "not signed in as the merged account");
+            const sent = posts.filter(x => /connect\/merge$/.test(x[0]));
+            if (sent.length !== 1 || sent[0][1] !== EMAIL_USER.id_token || !sent[0][2].includes(TG.approval))
+              failures.push(`connect telegram @${width}: merge was not posted once with the email sign-in and Telegram's approval`);
+          }
+        }
+        preview.problems = [];
+      }
+      if (errs.length) failures.push(`connect telegram @${width}: JS error — ${errs[0]}`);
+      await page.evaluate(() => localStorage.clear());
+      await page.close();
+    }
+    extra.forEach(r => ROUTES.splice(ROUTES.indexOf(r), 1));
+    console.log("  connect telegram: panel over the page, both accounts shown, Not now, problem, merge, 320 + 1280px");
   }
 
   // Membership card for someone without Telegram who isn't in the group yet:

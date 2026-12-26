@@ -100,7 +100,7 @@ def reset_db():
         # Postgres deleting the parent first inside one transaction is the
         # kind of ordering that bites only on the other dialect.
         "principal_bindings", "principals",
-        "identity_links", "email_login_codes", "join_requests",
+        "identity_links", "email_login_codes", "join_requests", "account_merges",
         "webhook_deliveries", "webhook_endpoints", "api_hits", "api_tokens", "buzz_log", "email_outbox", "push_subscriptions",
         "api_idempotency", "api_key_usage", "app_usage_daily",
     ]:

@@ -237,6 +237,25 @@ async def handle_tg_verify(message):
             "⚠️ This verification link has expired or already been used. Go back to the web page and try again.",
         )
         return
+    if row.get("merge_from_uid"):
+        # An email account asking to be joined to this Telegram one. Says so,
+        # and which — "sign me in?" would hide what is being agreed to.
+        from services.account_merge import impact
+        from services.email_auth import connect_label
+        local = int(row["merge_from_uid"])
+        label = connect_label(local)
+        kb = InlineKeyboardMarkup()
+        kb.add(InlineKeyboardButton("✅ Yes, connect", callback_data=f"tgv_ok:{code}"))
+        kb.add(InlineKeyboardButton("✖️ No, cancel", callback_data=f"tgv_no:{code}"))
+        await bot.send_message(
+            message.chat.id,
+            f"🔗 Approve joining two accounts?\n\nThe RollCall email account {label} asks to become "
+            f"one with this Telegram account.\n\n{impact(local, label)}\n\n"
+            "Only tap Yes if you started this on the RollCall page just now and that email is yours. "
+            "You'll see both accounts there and confirm before anything changes.",
+            reply_markup=kb,
+        )
+        return
     kb = InlineKeyboardMarkup()
     kb.add(InlineKeyboardButton("✅ Yes, sign me in", callback_data=f"tgv_ok:{code}"))
     kb.add(InlineKeyboardButton("✖️ No, cancel", callback_data="tgv_no"))
@@ -251,7 +270,7 @@ async def handle_tg_verify(message):
 
 
 @bot.callback_query_handler(func=lambda call: call.data and (
-    call.data.startswith("tgv_ok:") or call.data == "tgv_no"
+    call.data.startswith(("tgv_ok:", "tgv_no:")) or call.data == "tgv_no"
 ))
 async def handle_tg_verify_confirm(call):
     """The Confirm/Cancel tap on the /start v_{code} prompt."""
@@ -264,6 +283,11 @@ async def handle_tg_verify_confirm(call):
     # Private chat only: in a DM the only person who can tap is its owner.
     if chat is None or chat.type != "private":
         return
+    if call.data.startswith("tgv_no:"):
+        _db.refuse_web_verify_token(call.data.split(":", 1)[1])
+        await bot.edit_message_text("✖️ Cancelled. Your accounts stay separate and nothing was changed.",
+                                    chat.id, call.message.message_id)
+        return
     if call.data == "tgv_no":
         await bot.edit_message_text(
             "✖️ Sign-in cancelled. Nothing was shared with the browser.",
@@ -273,8 +297,15 @@ async def handle_tg_verify_confirm(call):
     code = call.data.split(":", 1)[1]
     user = call.from_user
     tg_name = user.first_name or (f"@{user.username}" if user.username else str(user.id))
+    merging = (_db.get_web_verify_token(code) or {}).get("merge_from_uid")
     success = _db.mark_web_verify_token(code, user.id, tg_name, tg_username=user.username or None)
-    if success:
+    if success and merging:
+        await bot.edit_message_text(
+            "✅ Approved. Go back to the RollCall page: it shows both accounts, and nothing "
+            "changes until you tap Merge accounts there.",
+            chat.id, call.message.message_id,
+        )
+    elif success:
         await bot.edit_message_text(
             f"✅ *{_esc_md(tg_name)}*, your browser has been verified.\n\nReturn to the web page — it will update automatically.",
             chat.id, call.message.message_id,

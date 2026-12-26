@@ -448,10 +448,13 @@ class TestAccountEdges(_Base):
         old = self.email_login("asha@example.com")
         r = self.client.post("/api/v1/auth/account/sign-out-everywhere", headers=self.h(old["id_token"]))
         self.assertEqual(r.status_code, 200)
-        body = {"local_id_token": old["id_token"]}
-        r = self.client.post("/api/v1/auth/account/merge-local/preview", headers=self.h(MEMBER), json=body)
-        self.assertEqual(r.status_code, 403)
-        r = self.client.post("/api/v1/auth/account/merge-local", headers=self.h(MEMBER), json=body)
+        # Even with a real approval from Telegram in hand.
+        from services.email_auth import issue_approval
+        body = {"approval": issue_approval(168415137, old["user_id"])}
+        for step in ("preview", "merge"):
+            r = self.client.post(f"/api/v1/auth/account/connect/{step}", headers=self.h(old["id_token"]), json=body)
+            self.assertEqual(r.status_code, 403, step)
+        r = self.client.post("/api/v1/auth/account/connect/start", headers=self.h(old["id_token"]))
         self.assertEqual(r.status_code, 403)
 
     def test_deleting_an_account_revokes_the_keys_it_issued(self):

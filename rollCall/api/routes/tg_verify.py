@@ -28,6 +28,7 @@ import secrets
 import time
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
+from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Path, Request, status
 
@@ -125,6 +126,13 @@ def _login_widget_enabled() -> bool:
     summary="Generate a one-time Telegram deep-link to verify browser identity",
 )
 async def tg_verify_start(request: Request) -> TgVerifyStartResponse:
+    code, deep_link, ttl = start_code(request)
+    return TgVerifyStartResponse(code=code, deep_link=deep_link, expires_in=ttl)
+
+
+def start_code(request: Request, merge_from_uid: Optional[int] = None) -> tuple:
+    """(code, deep link, seconds it lasts). merge_from_uid: the email account
+    asking to be joined — Telegram then asks about that, not about signing in."""
     _check_verify_rate(request)
     username = _bot_username()
     if not username:
@@ -135,14 +143,8 @@ async def tg_verify_start(request: Request) -> TgVerifyStartResponse:
 
     code = secrets.token_hex(16)
     expires_at = datetime.now(timezone.utc) + timedelta(seconds=_CODE_TTL_SECONDS)
-    _db.create_web_verify_token(code, expires_at)
-
-    deep_link = f"https://t.me/{username}?start=v_{code}"
-    return TgVerifyStartResponse(
-        code=code,
-        deep_link=deep_link,
-        expires_in=_CODE_TTL_SECONDS,
-    )
+    _db.create_web_verify_token(code, expires_at, merge_from_uid)
+    return code, f"https://t.me/{username}?start=v_{code}", _CODE_TTL_SECONDS
 
 
 @router.get(
@@ -169,6 +171,13 @@ async def tg_verify_status(
         # Race condition: another poll consumed it between the get and consume.
         # Return not-verified; client will get a 410 on next poll.
         return TgVerifyStatusResponse(verified=False)
+
+    if row.get("merge_from_uid"):
+        from services.email_auth import issue_approval
+        return TgVerifyStatusResponse(
+            verified=True, user_id=result["tg_user_id"], name=result["tg_name"],
+            username=result.get("tg_username"),
+            approval=issue_approval(int(result["tg_user_id"]), int(row["merge_from_uid"])))
 
     # Identity is now cryptographically established (the user proved control of
     # the Telegram account via the deep link). Mint a signed token the client

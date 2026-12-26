@@ -42,6 +42,9 @@ class MemberTokenLoginRequest(BaseModel):
 
 class TgVerifyStatusResponse(BaseModel):
     verified: bool
+    # An email account's request to connect (services/email_auth.connect):
+    # proof of the approval, INSTEAD of id_token — it signs nobody in.
+    approval: Optional[str] = None
     user_id: Optional[int] = None
     name: Optional[str] = None
     # Telegram @handle (without the @) — passed to the vote so the model can

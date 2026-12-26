@@ -232,6 +232,20 @@ async def start_link(tg_user_id: int, email: str, group_token: Optional[str] = N
     _take_send_slot(client_ip)
     group = _valid_group(group_token)
     code = _store_code(email, LINK, tg_user_id=tg_user_id, return_group=group)
+    # The address may already have an account of its own: then this email is
+    # the other side's approval of a merge, so it says what that changes.
+    owner = principals.resolve(principals.EMAIL, email)
+    if owner is not None and owner != pid and principals.binding_for(owner, principals.TELEGRAM) is None:
+        from services.account_merge import impact
+        name = telegram_name(tg_user_id) or "a Telegram member"
+        await send_mail(email, "Approve joining your RollCall accounts",
+                        f"The Telegram account \"{name}\" asks to become one with the RollCall account "
+                        f"for this address.\n\n{impact(principals.acting_user_id(owner), email)}\n\n"
+                        f"To approve, open this link on the device where you asked for it:\n\n"
+                        f"{_link_url(code, group)}\n\n"
+                        "You'll be asked once more before anything changes. The link works once and "
+                        "expires in 15 minutes. If you didn't ask for this, ignore this email — nothing changes.")
+        return
     await send_mail(email, "Confirm your email for RollCall",
                     "Tap to add this email as a way to sign in to your RollCall account:\n\n"
                     f"{_link_url(code, group)}\n\n"
@@ -449,34 +463,93 @@ async def merge_accounts(tg_user_id: int, local_uid: int, merge_token: str, acto
         raise insufficientPermissions("That merge offer has expired — add the email again.")
     pid_local = principals.principal_of_local(local_uid)
     email = principals.binding_for(pid_local, principals.EMAIL) if pid_local else None
-    result = await merge(local_uid, tg_user_id, actor_name)
-    if email:
-        principals.unlink(principals.EMAIL, email)
-        principals.link(principals.for_telegram(tg_user_id), principals.EMAIL, email)
+    result = await merge(local_uid, tg_user_id, actor_name, email=email)
     return {**result, "email": email}
 
 
-async def merge_signed_in(tg_user_id: int, local_token: str, actor_name: str) -> dict:
-    """Merge from an email session: the person signed in by email, then signed
-    in with Telegram on the same device, so the page holds proof of BOTH —
-    the old email token and the new Telegram one."""
-    from api.identity import verify_identity_token_unfollowed
-    from identity_space import is_local_user
-    from services.account_merge import merge
-    # Not followed through merges, but refused after sign-out-everywhere/delete.
-    local_uid = verify_identity_token_unfollowed(local_token)
-    if local_uid is None or not is_local_user(local_uid):
-        raise insufficientPermissions("That email sign-in has expired — sign in by email again.")
-    if is_local_user(tg_user_id):
-        raise insufficientPermissions("Sign in with Telegram to merge into your Telegram account.")
+def _email_clash(local_uid: int, tg_user_id: int) -> tuple:
+    """(the email account's address, why it can't move to that Telegram
+    account or None) — one Telegram account signs in with one address."""
     pid_local = principals.principal_of_local(local_uid)
     email = principals.binding_for(pid_local, principals.EMAIL) if pid_local else None
     owner_tg = principals.binding_for(principals.for_telegram(tg_user_id), principals.EMAIL)
     if email and owner_tg and owner_tg != email:
-        raise incorrectParameter(
-            f"Your Telegram account already signs in with {owner_tg}. Remove it first to use {email} instead.")
-    result = await merge(local_uid, tg_user_id, actor_name)
+        return email, (f"Your Telegram account already signs in with {owner_tg}. "
+                       f"Remove it first to use {email} instead.")
+    return email, None
+
+
+def merge_preview(local_uid: int, tg_user_id: int) -> dict:
+    """Both accounts side by side, and anything to sort out first — what the
+    page shows before the person says yes. Changes nothing."""
+    from services.account_merge import problems, summary
+    email, clash = _email_clash(local_uid, tg_user_id)
+    into = summary(tg_user_id)
+    return {"from_user_id": local_uid, "email": email, **summary(local_uid),
+            "into_votes": into["votes"], "into_groups": into["groups"],
+            "into_name": telegram_name(tg_user_id) or "",
+            "problems": ([clash] if clash else []) + problems(local_uid, tg_user_id)}
+
+
+# ── Connect Telegram: an email account asks to join a Telegram one ──────────
+# A handshake, so neither side alone can do it:
+#   1. the page, signed in by email, asks (start_connect): a one-time code
+#      that remembers WHICH email account asked;
+#   2. Telegram names that email account and asks to approve — the answer is
+#      for this merge only, it doesn't sign the page in (handlers/core);
+#   3. the page shows both accounts and the person confirms (connect). It
+#      needs the email sign-in AND the approval, each bound to the other.
+# The address is told afterwards.
+
+def local_account(id_token: Optional[str]) -> int:
+    """The email-only account behind this sign-in, or refuse."""
+    from api.identity import verify_identity_token_unfollowed
+    from identity_space import is_local_user
+    from services.account_merge import merged_into
+    # Not followed through merges, but refused after sign-out-everywhere/delete.
+    uid = verify_identity_token_unfollowed(id_token) if id_token else None
+    if uid is None:
+        raise insufficientPermissions("Your sign-in has expired. Sign in by email again.")
+    if not is_local_user(uid) or merged_into(uid):
+        raise incorrectParameter("This account is already connected to Telegram.")
+    return uid
+
+
+def connect_label(local_uid: int) -> str:
+    """How Telegram's question names the email account."""
+    pid = principals.principal_of_local(local_uid)
+    email = principals.binding_for(pid, principals.EMAIL) if pid else None
+    return email or (principals.display_name(pid) if pid else None) or "an email account"
+
+
+def issue_approval(tg_user_id: int, local_uid: int) -> str:
+    """Proof that this Telegram account approved THIS email account's request."""
+    from api.identity import issue_scoped_token
+    return issue_scoped_token(tg_user_id, _merge_scope(local_uid), MERGE_TTL_SECONDS)
+
+
+def approved_by(local_uid: int, approval: str) -> int:
+    from api.identity import verify_scoped_token
+    tg = verify_scoped_token(approval, _merge_scope(local_uid))
+    if not tg:
+        raise insufficientPermissions("That approval has expired. Connect Telegram again.")
+    return tg
+
+
+async def connect(local_uid: int, approval: str) -> dict:
+    from services import email_notify
+    from services.account_merge import merge
+    tg = approved_by(local_uid, approval)
+    email, clash = _email_clash(local_uid, tg)
+    if clash:
+        raise incorrectParameter(clash)
+    name = telegram_name(tg) or "member"
+    result = await merge(local_uid, tg, name, email=email)
     if email:
-        principals.unlink(principals.EMAIL, email)
-        principals.link(principals.for_telegram(tg_user_id), principals.EMAIL, email)
-    return {**result, "email": email}
+        email_notify.queue_raw(
+            principals.for_telegram(tg), email, "Your RollCall accounts are now one",
+            f"The RollCall account for this address was joined to the Telegram account \"{name}\", as "
+            "approved in Telegram. Votes, stats and dues from both were kept, and this address "
+            "still signs you in.\n\nIf this wasn't you, ask your group's admin for help.",
+            email_notify.SECURITY)
+    return {**result, "email": email, "user_id": tg, "name": name}

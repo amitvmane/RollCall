@@ -328,6 +328,7 @@ function renderAcctMenu(){
        <div class="acct-menu-sub">✅ ${_userId>=2**52?"Signed in by email":"Telegram verified"}</div>
      </div>`:"")+
     `<button class="acct-menu-item" role="menuitem" id="acct-groups-item">🗓 My groups</button>`+
+    `<a class="acct-menu-item" role="menuitem" id="acct-account-item" href="/web/?account=1" style="text-decoration:none">👤 Account</a>`+
     `<button class="acct-menu-item danger" role="menuitem" id="acct-signout-item">⏻ Sign out</button>`+
     _themeRow();
   const g=$id("acct-groups-item");if(g)g.addEventListener("click",()=>{closeAcctMenu();window.scrollTo({top:0,behavior:"smooth"});});

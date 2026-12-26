@@ -178,8 +178,8 @@ html.dark .brand-bar{background:linear-gradient(180deg,#0b1222 0%,#000 220%)}
 /* ── Sign-in dialog ──────────────────────────────────────────────────────── */
 /* One dialog, reached from the header chip and from the vote prompt. Bottom
    sheet on phones (thumb reach), centred card from tablet up. */
-#signin-modal,#install-modal,#release-modal{position:fixed;inset:0;z-index:400;display:flex;align-items:flex-end;justify-content:center}
-#signin-modal.hidden,#install-modal.hidden,#release-modal.hidden{display:none}
+#signin-modal,#install-modal,#release-modal,#account-modal,#form-modal{position:fixed;inset:0;z-index:400;display:flex;align-items:flex-end;justify-content:center}
+#signin-modal.hidden,#install-modal.hidden,#release-modal.hidden,#account-modal.hidden,#form-modal.hidden{display:none}
 .signin-backdrop{position:absolute;inset:0;background:rgba(0,0,0,.5)}
 .signin-sheet{
   position:relative;width:100%;max-width:420px;background:var(--card);
@@ -202,7 +202,7 @@ html.dark .brand-bar{background:linear-gradient(180deg,#0b1222 0%,#000 220%)}
 .signin-sheet .id-prompt-label{display:none}
 body.modal-open{overflow:hidden}
 @media(min-width:600px){
-  #signin-modal,#install-modal,#release-modal{align-items:center}
+  #signin-modal,#install-modal,#release-modal,#account-modal,#form-modal{align-items:center}
   .signin-sheet{border-radius:16px;padding-bottom:24px;box-shadow:0 12px 48px rgba(0,0,0,.3)}
 }
 
@@ -1048,8 +1048,13 @@ body.tg-mode .brand-group-sel{background:rgba(127,127,127,.16);color:var(--text)
 #account-body .acct-row-k{font-size:.78rem;font-weight:600;color:var(--sub)}
 #account-body .acct-row-v{font-size:.9rem;text-align:right;overflow-wrap:anywhere;min-width:0}
 #account-body select{width:100%;box-sizing:border-box;padding:10px 12px;border:1.5px solid var(--border);border-radius:8px;font-size:.95rem;background:var(--card);color:var(--text);margin-top:6px}
-#account-body .acct-btn-wide{display:block;width:100%;margin-top:10px;padding:11px;min-height:44px}
-#account-body .acct-btn-wide.danger{color:var(--danger,#c0392b);border-color:var(--danger,#c0392b)}
+#account-body .acct-btn-wide{display:block;width:100%;margin-top:10px;padding:11px;min-height:44px;border:1px solid var(--border);border-radius:8px;background:transparent;color:var(--text);font-weight:600;text-align:center;text-decoration:none;box-sizing:border-box}
+#account-body .acct-btn-wide:hover{background:var(--border)}
+#account-body .acct-btn-wide.main{background:var(--accent);border-color:var(--accent);color:#fff}
+#account-body .acct-btn-wide.main:hover{opacity:.92}
+#account-body .acct-btn-wide.danger{color:var(--danger,#c0392b)}
+#account-body .acct-note{margin:10px 0 0;font-size:.82rem;line-height:1.5;color:var(--sub)}
+#account-body .acct-note.warn{color:var(--text);border-left:3px solid var(--warn,#d97706);padding-left:10px}
 
 /* Membership card (people without Telegram): join / waiting / not approved */
 #membership-card{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border:1.5px solid var(--accent)}

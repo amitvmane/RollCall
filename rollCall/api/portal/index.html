@@ -85,7 +85,7 @@
     <div id="groups-empty" style="display:none;text-align:center;padding:48px;color:var(--sub)">
       <div style="font-size:2rem;margin-bottom:12px">🗓</div>
       <p style="font-weight:600">No groups yet</p>
-      <p style="font-size:.85rem;margin-top:4px">You'll appear here after voting in your first rollcall.</p>
+      <p style="font-size:.85rem;margin-top:4px">Groups are private: open the link your organiser shared, or create your own.</p>
     </div>
 
     <!-- Cross-group summary -->
@@ -106,6 +106,16 @@
     </div>
 
     <div id="groups-list"></div>
+
+    <!-- Groups are reached by link or created, never browsed. -->
+    <section class="add-group" id="add-group" aria-labelledby="add-group-title">
+      <h2 id="add-group-title">Add a group</h2>
+      <div class="add-group-row">
+        <input id="group-link-input" type="text" inputmode="url" autocomplete="off" placeholder="Paste a group link" aria-label="Group link"/>
+        <button class="signin-btn signin-btn-main" data-on-click="openGroupLink">Open</button>
+      </div>
+      <a class="signin-btn" id="create-group-btn" href="/web/?create=1">Create a group</a>
+    </section>
   </div>
 </div>
 
@@ -129,7 +139,7 @@
     <button class="rc-help-close" aria-label="Close" data-on-click="rcCloseHelp"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="5" y1="5" x2="19" y2="19"/><line x1="19" y1="5" x2="5" y2="19"/></svg></button>
   </div>
   <div class="rc-help-body">
-    <p>This portal shows your attendance across every RollCall group you've voted in — signed in with Telegram or, where this server offers it, your email.</p>
+    <p>This portal shows your attendance across your own RollCall groups, and only you see this list — signed in with Telegram or, where this server offers it, your email.</p>
     <h3>Groups list</h3>
     <p>Each card is one group. The badge shows whether a rollcall is <span class="emoji">🟢</span> open right now. Tap a card to open its detail drawer.</p>
     <h3>Attendance &amp; streaks</h3>

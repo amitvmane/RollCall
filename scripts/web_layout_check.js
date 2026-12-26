@@ -1509,6 +1509,33 @@ const WIDTHS = [
       if (s.at !== "/portal/") failures.push(`portal email: signed in but not back on the portal, at ${s.at}`);
       if (!s.tok) failures.push("portal email: not signed in after the link");
       if (s.want) failures.push("portal email: the way back was left behind for the next sign-in");
+
+      // Join by link or create one: the only two ways to a new group.
+      // (This static server has no page at /portal/ itself.)
+      await page.goto(`${BASE}/portal/index.html`, { waitUntil: "load" });
+      await wait(500);
+      s = await page.evaluate(() => {
+        const inp = document.getElementById("group-link-input");
+        const btn = document.querySelector('[data-on-click="openGroupLink"]');
+        const r = { menuClosed: document.getElementById("acct-menu").offsetHeight === 0, shown: inp.offsetHeight > 0, create: document.getElementById("create-group-btn").getAttribute("href"),
+                    wide: document.documentElement.scrollWidth > window.innerWidth };
+        inp.value = "https://evil.example/login"; btn.click();
+        r.stayed = document.getElementById("toast").classList.contains("show");
+        return r;
+      });
+      if (!s.shown || s.create !== "/web/?create=1") failures.push("my groups: no way to join by link or create a group");
+      if (!s.menuClosed) failures.push("my groups: the closed account menu shows as an empty box");
+      if (!s.stayed) failures.push("my groups: a link to another site was not refused");
+      if (s.wide) failures.push("my groups: scrolls sideways at 320px");
+      await Promise.all([
+        page.waitForNavigation({ timeout: 5000 }).catch(() => null),
+        page.evaluate(() => {
+          document.getElementById("group-link-input").value = "https://elsewhere.example/web/group/testtoken123?x=1";
+          document.querySelector('[data-on-click="openGroupLink"]').click();
+        }),
+      ]);
+      const to = await page.evaluate(() => location.href);
+      if (to !== `${BASE}/web/group/testtoken123`) failures.push(`my groups: pasted link opened ${to}`);
     }
 
     // A browser that saw email off an hour ago asks again; one that saw it on doesn't.

@@ -127,6 +127,46 @@ class _Base(unittest.TestCase):
         return r.json()
 
 
+class TestGroupsStayPrivate(_Base):
+    """Signing in shows your own groups and nobody else's. A group is reached
+    by its link (or by creating one), never by browsing."""
+
+    OTHER_CHAT = -1001777000222
+
+    def _groups(self, uid):
+        r = self.client.get("/api/v1/portal/groups", headers=self.h(uid))
+        self.assertEqual(r.status_code, 200, r.text)
+        return {g["chat_id"] for g in r.json()["groups"]}
+
+    def test_only_your_own_groups_are_listed(self):
+        for chat in (TG_CHAT, self.OTHER_CHAT):
+            self.db.get_or_create_chat(chat)
+        self.db.upsert_chat_member(TG_CHAT, TG_MEMBER, "Ravi")
+        self.db.upsert_chat_member(self.OTHER_CHAT, 7002, "Other")
+        stranger = self.email_login("stranger@example.com", name="Stranger")["user_id"]
+        self.assertEqual(self._groups(stranger), set())
+        self.assertEqual(self._groups(TG_MEMBER), {TG_CHAT})
+        self.assertEqual(self._groups(7002), {self.OTHER_CHAT})
+
+    def test_a_stranger_is_refused_everywhere_else(self):
+        self.db.get_or_create_chat(TG_CHAT)
+        h = self.h(self.email_login("stranger@example.com", name="Stranger")["user_id"])
+        get = lambda path: self.client.get(f"/api/v1{path}", headers=h)
+        self.assertEqual(get("/auth/admin/groups").json()["groups"], [])
+        self.assertEqual(get("/portal/upcoming").json()["items"], [])
+        self.assertEqual(get(f"/portal/groups/{TG_CHAT}/history").status_code, 403)
+        self.assertEqual(get("/web/owner/app-usage").status_code, 403)
+        self.assertIn(get("/groups").status_code, (401, 403, 404))
+
+    def test_joining_by_link_adds_that_group_only(self):
+        token = self.db.get_or_create_chat(TG_CHAT)["group_web_token"]
+        self.db.get_or_create_chat(self.OTHER_CHAT)
+        uid = self.email_login("new@example.com", name="Nila")["user_id"]
+        r = self.client.post(f"/api/v1/web/group/{token}/join", json={"name": "Nila"}, headers=self.h(uid))
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self._groups(uid), {TG_CHAT} if r.json()["joined"] else set())
+
+
 class TestEmailSignIn(_Base):
 
     def test_new_address_gets_a_local_identity(self):

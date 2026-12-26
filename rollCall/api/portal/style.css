@@ -274,3 +274,10 @@ code.dues-upi{
 .signin-foot a,.signin-foot button{min-height:44px;display:inline-flex;align-items:center;padding:0 6px;border:0;background:none;color:var(--sub);font:400 var(--text-xs) var(--font-body);text-decoration:none;cursor:pointer}
 .signin-foot a:hover,.signin-foot button:hover{color:var(--text);text-decoration:underline}
 @media(max-width:480px){.signin-card{padding:32px 20px 20px}}
+
+/* ── Add a group (My Groups) ── */
+.add-group{margin-top:24px;padding:18px;background:var(--card);border:1px solid var(--border);border-radius:var(--radius)}
+.add-group h2{margin:0 0 12px;font:600 var(--text-base)/1.3 var(--font-body)}
+.add-group-row{display:flex;gap:8px;margin-bottom:10px}
+.add-group-row input{flex:1;min-width:0;min-height:46px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg);color:var(--text);font:400 1rem var(--font-body)}
+.add-group-row .signin-btn{width:auto}

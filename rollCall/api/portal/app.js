@@ -206,6 +206,16 @@ window.openTelegramWidget=function(){
   },250);
 };
 
+// Only the group's own token is taken from what was pasted, so a link to
+// somewhere else can't send anyone off this site.
+window.openGroupLink=function(){
+  const inp=$id("group-link-input");
+  const v=(inp.value||"").trim();
+  const m=v.match(/\/web\/group\/([A-Za-z0-9_-]+)/)||v.match(/^([A-Za-z0-9_-]{8,})$/);
+  if(!m){toast("That isn't a group link. It looks like …/web/group/…");inp.focus();return;}
+  window.location.href="/web/group/"+m[1];
+};
+
 window.toggleMemberCode=function(){
   if(_toggleMore("member-code-open","member-code-wrap"))$id("member-code-input").focus();
 };

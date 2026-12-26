@@ -43,6 +43,13 @@
            leaving instructional text pointing at nothing. -->
       <p class="sub" style="font-size:.72rem;text-align:center;margin-top:6px;opacity:.75">Nothing above? This login method isn't set up for this domain yet — use one of the options below instead.</p>
     </div>
+    <!-- Shown only where the server can send mail (_loadEmailOption). The form
+         itself is on /web/; both pages share the signed-in identity. -->
+    <div id="email-signin-wrap" style="display:none">
+      <div class="login-divider"><span>or</span></div>
+      <a class="btn" id="email-signin-btn" href="/web/?signin=email" style="width:100%;padding:12px;justify-content:center;text-decoration:none;border:1.5px solid var(--border);color:var(--text)">✉ Sign in with email</a>
+      <p class="sub" style="font-size:.72rem;text-align:center;margin-top:6px">Already vote in Telegram? Verify with Telegram instead, then add your email from the account menu on a group's page, so both are the same you.</p>
+    </div>
     <div class="login-divider"><span>or</span></div>
     <p class="sub" style="font-size:.8rem;text-align:center">Have a login code from the bot? (Get one anytime with <b>/mytoken</b> — works even when Telegram is down.)</p>
     <div style="display:flex;gap:8px;margin-top:8px">
@@ -125,7 +132,7 @@
     <button class="rc-help-close" aria-label="Close" data-on-click="rcCloseHelp"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="5" y1="5" x2="19" y2="19"/><line x1="19" y1="5" x2="5" y2="19"/></svg></button>
   </div>
   <div class="rc-help-body">
-    <p>This portal shows your attendance across every RollCall group you've voted in — no separate login, just your verified Telegram identity.</p>
+    <p>This portal shows your attendance across every RollCall group you've voted in — signed in with Telegram or, where this server offers it, your email.</p>
     <h3>Groups list</h3>
     <p>Each card is one group. The badge shows whether a rollcall is <span class="emoji">🟢</span> open right now. Tap a card to open its detail drawer.</p>
     <h3>Attendance &amp; streaks</h3>

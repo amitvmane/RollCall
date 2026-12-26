@@ -1426,6 +1426,83 @@ const WIDTHS = [
     await page.close();
   }
 
+  // Email sign-in on My Groups: offered when the server can send mail (and
+  // only then), opens the email form on /web/, and the emailed link brings
+  // you back to the portal, signed in. "Off" isn't remembered for a day.
+  {
+    const cfg = ROUTES.find(([re]) => re.test("/auth/email/config"))[1];
+    const page = await browser.newPage();
+    await page.setViewport({ width: 320, height: 700 });
+    await page.setRequestInterception(true);
+    page.on("request", req => req.url().startsWith(BASE) ? req.continue()
+      : req.respond({ status: 200, contentType: "text/plain", body: "" }));
+    const errs = [];
+    page.on("pageerror", e => errs.push(String(e.message)));
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+    const emailShown = () => page.evaluate(() => {
+      const b = document.getElementById("email-signin-btn");
+      return { on: !!b && b.offsetHeight > 0, wide: document.documentElement.scrollWidth > window.innerWidth };
+    });
+
+    cfg.enabled = false;
+    await page.goto(`${BASE}/portal/index.html`, { waitUntil: "load" });
+    await page.evaluate(() => localStorage.clear());
+    await page.reload({ waitUntil: "load" });
+    await wait(400);
+    if ((await emailShown()).on) failures.push("portal email: offered though the server can't send mail");
+
+    cfg.enabled = true;
+    await page.reload({ waitUntil: "load" });
+    await wait(400);
+    let s = await emailShown();
+    if (!s.on) failures.push("portal email: hidden though the server offers it");
+    if (s.wide) failures.push("portal email: page scrolls sideways at 320px");
+
+    if (s.on) {
+      await Promise.all([
+        page.waitForNavigation({ timeout: 5000 }).catch(() => null),
+        page.evaluate(() => document.getElementById("email-signin-btn").click()),
+      ]);
+      await wait(800);
+      s = await page.evaluate(() => {
+        const row = document.getElementById("email-input-row");
+        return { at: location.pathname + location.search, form: !!row && row.offsetHeight > 0 };
+      });
+      if (s.at !== "/web/") failures.push(`portal email: expected /web/, at ${s.at}`);
+      if (!s.form) failures.push("portal email: the email form did not open");
+
+      // The emailed link, opened in the same browser.
+      await page.goto(`${BASE}/web/?email_code=abc123`, { waitUntil: "load" }).catch(() => null);
+      await wait(1200);
+      s = await page.evaluate(() => ({ at: location.pathname, tok: localStorage.getItem("rc_identity_token"),
+        want: localStorage.getItem("rc_after_signin") }));
+      if (s.at !== "/portal/") failures.push(`portal email: signed in but not back on the portal, at ${s.at}`);
+      if (!s.tok) failures.push("portal email: not signed in after the link");
+      if (s.want) failures.push("portal email: the way back was left behind for the next sign-in");
+    }
+
+    // A browser that saw email off an hour ago asks again; one that saw it on doesn't.
+    for (const [on, hidden] of [[false, false], [true, false]]) {
+      await page.goto(`${BASE}/web/group/testtoken123`, { waitUntil: "load" });
+      await page.evaluate(v => {
+        localStorage.clear();
+        localStorage.setItem("rc_email_cfg", JSON.stringify({ on: v, at: Date.now() - 3600000 }));
+      }, on);
+      await page.reload({ waitUntil: "load" });
+      await wait(500);
+      const isHidden = await page.evaluate(() => {
+        window.openSignIn();
+        return document.getElementById("picker-email-btn").classList.contains("hidden");
+      });
+      if (isHidden !== hidden) failures.push(`sign-in: Email option hidden=${isHidden} with "${on ? "on" : "off"}" remembered an hour ago`);
+    }
+
+    if (errs.length) failures.push(`portal email: JS error — ${errs[0]}`);
+    await page.evaluate(() => localStorage.clear());
+    console.log("  email sign-in on My Groups: offered, form opens, back to the portal, stale setting");
+    await page.close();
+  }
+
   // Account sheet: from the menu and from ?account=1 (the link in emails);
   // the email setting saves, "sign out everywhere" keeps THIS device signed
   // in with the fresh token, and it fits a 320px phone.

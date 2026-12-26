@@ -140,6 +140,16 @@ function showVerifyScreen(){
   // function added twice is still one listener.)
   $id("verify-btn").addEventListener("click",startVerify);
   _loadLoginWidget();
+  _loadEmailOption();
+}
+
+// Email sign-in, offered only where the server can send mail. Asked each time
+// this screen shows: it is one small call, and it follows the server's setting.
+async function _loadEmailOption(){
+  try{
+    const cfg=await apiFetch("/auth/email/config");
+    $id("email-signin-wrap").style.display=cfg.enabled?"":"none";
+  }catch(e){/* not offered; the other ways still work */}
 }
 
 // ── Telegram Login Widget (works without the Telegram app) ──────────────────

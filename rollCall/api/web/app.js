@@ -739,8 +739,10 @@ async function _humanFetch(url,opts={}){
 function _isLocalUid(uid){return typeof uid==="number"&&uid>=4503599627370496;}
 
 // Whether email sign-in is offered is deployment config: it changes only when
-// the server's mail settings do. Remembered for a day, so not every page load
-// asks again (a page load is a dozen calls against a shared rate limit).
+// the server's mail settings do. "On" is remembered for a day, so not every
+// page load asks again (a page load is a dozen calls against a shared rate
+// limit); "off" only for ten minutes, or the button would stay hidden for a
+// day after the operator turns email on.
 let _emailEnabled=false;
 function _applyEmailConfig(on){
   _emailEnabled=!!on;
@@ -748,10 +750,10 @@ function _applyEmailConfig(on){
   renderAcctMenu();
 }
 (function(){
-  const KEY="rc_email_cfg",DAY=86400000;
+  const KEY="rc_email_cfg",DAY=86400000,TEN_MIN=600000;
   try{
     const c=JSON.parse(localStorage.getItem(KEY)||"null");
-    if(c&&Date.now()-c.at<DAY){_applyEmailConfig(c.on);return;}
+    if(c&&Date.now()-c.at<(c.on?DAY:TEN_MIN)){_applyEmailConfig(c.on);return;}
   }catch(_){}
   fetch("/api/v1/auth/email/config",{signal:AbortSignal.timeout(5000)})
     .then(r=>r.ok?r.json():null)
@@ -1045,6 +1047,21 @@ window.acctDelete=async function(){
   }catch(_){}
 })();
 
+// ?signin=email — "Sign in with email" on My Groups (/portal/), which has no
+// form of its own. Goes back there once signed in (_resumeAfterSignIn).
+(function(){
+  try{
+    const p=new URLSearchParams(window.location.search);
+    if(p.get("signin")!=="email")return;
+    p.delete("signin");
+    const qs=p.toString();
+    history.replaceState(null,"",window.location.pathname+(qs?"?"+qs:""));
+    if(_idToken){window.location.replace("/portal/");return;}
+    localStorage.setItem(LS_AFTER_SIGNIN,"portal");
+    setTimeout(()=>{openSignIn();if(_signinHome)showEmailInput();},400);
+  }catch(_){}
+})();
+
 // ── Create a group (no Telegram chat needed) ──────────────────────────────
 // Something the visitor asked for that needed a sign-in first: done once
 // they're signed in (the email link reopens the page, so it's remembered).
@@ -1052,6 +1069,7 @@ function _resumeAfterSignIn(){
   let want=null;
   try{want=localStorage.getItem(LS_AFTER_SIGNIN);localStorage.removeItem(LS_AFTER_SIGNIN);}catch(_){}
   if(want==="create_group"&&!URL_TOKEN&&_idToken)setTimeout(()=>openCreateGroup(),300);
+  if(want==="portal"&&!URL_TOKEN&&_idToken)window.location.href="/portal/";
 }
 window.openCreateGroup=function(){
   if(!_idToken){

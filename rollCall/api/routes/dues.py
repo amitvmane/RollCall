@@ -44,6 +44,7 @@ from api.schemas.dues import (
     DuesFundTopupRequest,
     DuesImportRequest,
     DuesMarkPaidRequest,
+    DuesPayBackRequest,
     DuesMarkPenaltyRequest,
     DuesMemberBalance,
     DuesMyResponse,
@@ -138,7 +139,9 @@ async def _announce(chat_id: int, text: Optional[str]) -> None:
         return
     try:
         from bot_state import send_md_fallback
-        await send_md_fallback(chat_id, text)
+        # On record in the chat, without buzzing everyone's phone: what the
+        # group must act on (a settled game, the reminder) is sent elsewhere.
+        await send_md_fallback(chat_id, text, disable_notification=True)
     except Exception:
         log.exception(
             "ledger announcement failed for chat %s — group history is missing this mutation",
@@ -237,6 +240,7 @@ async def get_my_dues(
     dest = dues_svc.pay_to(chat_id, user_id)
     return DuesMyResponse(
         balance=result["balance"],
+        why=dues_svc.credit_reason(chat_id, user_id) or None,
         entries=[DuesEntry(**e) for e in result["entries"]],
         upi_vpa=dest["handle"],
         collector_name=dest["collector_name"],
@@ -266,8 +270,9 @@ async def get_dues_summary(
     result = dues_svc.all_dues(chat_id, nonzero_only=nonzero_only)
     fund = dues_svc.fund_summary(chat_id)
 
+    why = {(b["user_id"], b["member_name"]): b["why"] for b in dues_svc.credits(chat_id, result["balances"])}
     return DuesSummaryResponse(
-        balances=[DuesMemberBalance(**b) for b in result["balances"]],
+        balances=[DuesMemberBalance(**b, why=why.get((b["user_id"], b["member_name"]))) for b in result["balances"]],
         fund_balance=fund["fund_balance"],
     )
 
@@ -420,7 +425,12 @@ async def close_game(
 
     async with _mgr.get_chat_write_lock(chat_id):
         if body.rollcall_id is not None:
-            dues_svc.game_preview(chat_id, body.rollcall_id)   # this group's, ended, unsettled
+            now = dues_svc.game_preview(chat_id, body.rollcall_id, body.subsidy)   # this group's, ended, unsettled
+            # The share the page showed (as Telegram's Settle button carries):
+            # changed since — another admin, a corrected cost — nobody agreed to it.
+            if body.per_head is not None and (now["per_head"], now["subsidy"]) != (body.per_head, body.subsidy):
+                raise HTTPException(status_code=409, detail="The amounts changed since you checked them. "
+                                                            "Look again, then settle.")
         result = await dues_svc.close_game(
             chat_id,
             subsidy=body.subsidy,
@@ -546,7 +556,30 @@ async def mark_paid(
         result = dues_svc.mark_paid(
             chat_id, body.member_name, actor_uid, actor_name,
             amount=body.amount, is_admin=is_admin, known_identity=known, receiver=body.receiver,
+            allow_extra=body.allow_extra,
         )
+    await _post_payment(chat_id, result)
+    return result
+
+
+@router.post(
+    "/web/group/{group_token}/dues/pay-back",
+    summary="Someone in credit got their money back (admin only)",
+)
+async def pay_back(
+    body: DuesPayBackRequest,
+    group_token: str = Path(...),
+) -> dict:
+    chat = _resolve_chat(group_token)
+    _require_dues(chat)
+    chat_id = int(chat["chat_id"])
+    actor_uid = await _require_admin(chat_id, body.id_token)
+    if body.user_id is None and not body.proxy_name:
+        raise HTTPException(status_code=422, detail="Say who was paid back.")
+    async with _mgr.get_chat_write_lock(chat_id):
+        result = dues_svc.pay_back(
+            chat_id, body.proxy_name or str(body.user_id), actor_uid, _actor_name(chat_id, actor_uid),
+            known_identity=_ledger_identity(chat_id, body.user_id, body.proxy_name), amount=body.amount)
     await _post_payment(chat_id, result)
     return result
 
@@ -751,11 +784,14 @@ async def game_penalties(
                     "member_name": p.proxy_name or str(p.user_id)})
             wanted.append((who, p.tier_name))
         res = dues_svc.save_penalties(chat_id, rollcall_id, wanted, actor_uid, _actor_name(chat_id, actor_uid))
+    from handlers.penalty_panel import error_lines, post_penalties
     if res["announcement"]:
-        await _announce(chat_id, res["announcement"])
+        try:        # one post per game, added to when it's corrected
+            await post_penalties(chat_id, rollcall_id, res["announcement"])
+        except Exception:
+            log.exception("penalties post failed for chat %s — group history is missing it", chat_id)
     elif res["errors"]:
         raise res["errors"][0][1]
-    from handlers.penalty_panel import error_lines
     return {"charged": sum(len(names) for _t, names in res["added"]), "removed": len(res["removed"]),
             "no_shows": len(res["no_shows"]), "errors": error_lines(chat_id, res["errors"])}
 
@@ -1081,7 +1117,7 @@ async def update_settings(
 
 @router.post(
     "/web/group/{group_token}/dues/remind",
-    summary="Remind everyone who owes, now: the group post and a message each (admin only)",
+    summary="Remind everyone who owes, now: one group post that tags them (admin only)",
 )
 async def remind_now(
     body: DuesEnableRequest,
@@ -1091,14 +1127,11 @@ async def remind_now(
     _require_dues(chat)
     chat_id = int(chat["chat_id"])
     await _require_admin(chat_id, body.id_token)
-    result = dues_svc.remind_dues(chat_id)
-    owed = len(result["members_owed"])
-    if owed:
-        await _announce(chat_id, result["announcement"])
-        from handlers.dues import _send_dues_dms
-        from utils.tasks import spawn
-        spawn(_send_dues_dms(chat_id, result))
-    return {"reminded": owed}
+    from handlers.dues import reminded_text, send_dues_reminder
+    r = await send_dues_reminder(chat_id)
+    if r["hours_ago"] is not None:
+        raise HTTPException(status_code=409, detail=reminded_text(r["hours_ago"]))
+    return {"reminded": r["owed"] if r["sent"] else 0}
 
 
 @router.get(
@@ -1194,19 +1227,17 @@ async def self_paid(
             detail="Self-reported payments are disabled for this group. Ask an admin to record your payment.",
         )
 
-    # Resolve the member's own balance by user_id
-    my = dues_svc.my_dues(chat_id, actor_uid)
-    outstanding = my["balance"]
-    if outstanding <= 0:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="You have no outstanding dues.",
-        )
-
     actor_name = _actor_name(chat_id, actor_uid)
-    result = dues_svc.self_paid(
-        chat_id, actor_uid, actor_name, amount=body.amount,
-    )
+    async with _mgr.get_chat_write_lock(chat_id):
+        # Resolve the member's own balance by user_id
+        if dues_svc.my_dues(chat_id, actor_uid)["balance"] <= 0:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="You have no outstanding dues.",
+            )
+        result = dues_svc.self_paid(
+            chat_id, actor_uid, actor_name, amount=body.amount,
+        )
     await _post_payment(chat_id, result)
     return result
 

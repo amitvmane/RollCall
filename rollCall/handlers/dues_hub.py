@@ -96,13 +96,15 @@ def money_lines(cid: int, pay_to: dict, collector: str | None = None) -> list[st
 
 def _home(cid: int, _arg):
     games = dues_svc.unsettled_games(cid)
-    owed = [b for b in dues_svc.all_dues(cid, nonzero_only=True)["balances"] if b["balance"] > 0]
+    rows = dues_svc.all_dues(cid, nonzero_only=True)["balances"]
+    owed = [b for b in rows if b["balance"] > 0]
     lines = ["💰 *Dues*"]
     if games:
         lines.append(f"⏳ To settle: {', '.join(_esc_md(g['title'][:40]) for g in games[:3])}"
                      + (f" +{len(games) - 3} more" if len(games) > 3 else ""))
     lines.append(f"🔴 {len(owed)} owe{'s' if len(owed) == 1 else ''} "
                  f"{_money.fmt(cid, sum(b['balance'] for b in owed))}" if owed else "✅ Nobody owes anything")
+    lines += _credit_lines(cid, rows)
     lines.append(f"🏦 Fund: {_money.fmt(cid, dues_svc.fund_summary(cid)['fund_balance'])}")
     if not dues_svc.pay_addresses(cid)["game"]:
         lines.append("⚠️ No payment address yet — add one in ⚙️ Settings")
@@ -112,6 +114,15 @@ def _home(cid: int, _arg):
     kb.row(_btn(f"💵 Who owes{f' ({len(owed)})' if owed else ''}", "dueshub:owe"))
     kb.row(_btn("📒 Money", "dueshub:money"), _btn("⚙️ Settings", "dueshub:settings"))
     return "\n".join(lines), kb
+
+
+def _credit_lines(cid: int, rows: list) -> list[str]:
+    """Who the group owes, so nobody the web page lists is missing here."""
+    ahead = [b for b in rows if b["balance"] < 0]
+    if not ahead:
+        return []
+    who = ", ".join(f"{_esc_md(b.get('label') or b['member_name'])} {_money.fmt(cid, -b['balance'])}" for b in ahead[:4])
+    return [f"🟢 In credit: {who}" + (f" +{len(ahead) - 4} more" if len(ahead) > 4 else "")]
 
 
 def _pick(cid: int, _arg):
@@ -257,11 +268,13 @@ def _ledger(cid: int, page):
     rows = dues_svc.all_dues(cid, nonzero_only=False)["balances"]
     pages = max(1, -(-len(rows) // _LEDGER_PAGE))
     page = max(0, min(int(page or 0), pages - 1))
+    why = {(b["user_id"], b["member_name"]): b["why"]
+           for b in dues_svc.credits(cid, rows[page * _LEDGER_PAGE:(page + 1) * _LEDGER_PAGE])}
     lines = ["📋 *Everyone's balance*" + (f" ({page + 1}/{pages})" if pages > 1 else "")]
     for b in rows[page * _LEDGER_PAGE:(page + 1) * _LEDGER_PAGE]:
         bal, name = b["balance"], _esc_md(b.get("label") or b["member_name"])
         lines.append(f"🔴 {name} owes {_money.fmt(cid, bal)}" if bal > 0 else
-                     f"🟢 {name} is owed {_money.fmt(cid, -bal)}" if bal < 0 else f"⚪ {name}: settled")
+                     f"🟢 {name}: {_money.fmt(cid, -bal)} in credit ({_esc_md(why[(b['user_id'], b['member_name'])])})" if bal < 0 else f"⚪ {name}: settled")
     if not rows:
         lines.append("No dues recorded yet.")
     kb = InlineKeyboardMarkup(row_width=2)
@@ -309,6 +322,7 @@ def _game(cid: int, rc_id):
                      + (" (paid the ground)" if c.get("collector_paid_ground") else ""))
     lines += money_lines(cid, dues_svc.pay_addresses(cid, c.get("collector_upi") or None), c.get("collector_name"))
     kb = InlineKeyboardMarkup(row_width=2)
+    kb.row(_btn("🖼 Post the balance sheet", f"dueshub:pic:{c['rollcall_id']}"))
     kb.row(_btn("↩️ Reverse this settlement", f"dueshub:undo:{c['rollcall_id']}"))
     _home_row(kb, ("◀ Settled games", "dueshub:games"))
     return "\n".join(lines), kb
@@ -382,11 +396,16 @@ def _penalties(cid: int, _arg):
 def _remind(cid: int, _arg):
     owed = [b for b in dues_svc.all_dues(cid, nonzero_only=True)["balances"] if b["balance"] > 0]
     kb = InlineKeyboardMarkup(row_width=2)
+    ago = dues_svc.reminded_hours_ago(cid)
+    if owed and ago is not None and 0 <= ago < dues_svc.REMIND_GAP_HOURS:
+        from handlers.dues import reminded_text
+        _home_row(kb, ("◀ Settings", "dueshub:settings"))
+        return f"🔕 {reminded_text(ago)}", kb
     if owed:
         kb.row(_btn("🔔 Send it", "dueshub:remind_go"), _btn("◀ Back", "dueshub:settings"))
         return (f"🔔 Remind {len(owed)} {'person' if len(owed) == 1 else 'people'} who "
                 f"owe{'s' if len(owed) == 1 else ''} {_money.fmt(cid, sum(b['balance'] for b in owed))}?\n"
-                "One post here, and a private message to each."), kb
+                "One post here that tags each of them once."), kb
     _home_row(kb, ("◀ Settings", "dueshub:settings"))
     return "✅ Nobody owes anything, so there's nobody to remind.", kb
 
@@ -526,14 +545,18 @@ async def dues_hub_callback(call):
             _pending_upi_input[(cid, call.from_user.id)] = {
                 "which": arg, "mid": mid, "_ts": datetime.now().timestamp()}
         elif view == "remind_go":
-            result = dues_svc.remind_dues(cid)
-            await bot.answer_callback_query(call.id, "🔔 Sent" if result["members_owed"] else "Nobody owes anything")
+            from handlers.dues import reminded_text, send_dues_reminder
+            r = await send_dues_reminder(cid)
+            await bot.answer_callback_query(
+                call.id, "🔔 Sent" if r["sent"] else reminded_text(r["hours_ago"]) if r["owed"] else "Nobody owes anything",
+                show_alert=not r["sent"])
             await show(cid, mid, "home")
-            if result["members_owed"]:
-                from handlers.dues import _send_dues_dms
-                from utils.tasks import spawn
-                await send_md_fallback(cid, result["announcement"])
-                spawn(_send_dues_dms(cid, result))
+        elif view == "pic" and (arg or "").isdigit():
+            c = db.get_game_closure(int(arg))
+            await bot.answer_callback_query(call.id)
+            if c is not None and c.get("chat_id") == cid:
+                from handlers.dues import _send_close_receipt
+                await _send_close_receipt(cid, {**c, "fund_balance_after": dues_svc.fund_summary(cid)["fund_balance"]})
         elif view in _OPEN and (arg is None or arg.isdigit()):
             await bot.answer_callback_query(call.id)
             await show(cid, mid, view, arg)

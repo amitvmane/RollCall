@@ -24,6 +24,7 @@ class _Hub(_Base):
         from handlers import dues as h, dues_hub, payment_panel, penalty_panel
         self.h, self.hub, self.pay, self.pen = h, dues_hub, payment_panel, penalty_panel
         for d in (dues_hub._views, dues_hub._drafts, payment_panel._sessions, penalty_panel._sessions,
+                  penalty_panel._posts, payment_panel._receipts, payment_panel._confirming, payment_panel._qr_sent,
                   h._pending_upi_input, self.bs._pending_subsidy_input):
             d.clear()
 
@@ -31,7 +32,7 @@ class _Hub(_Base):
         """Tap through the handler the real bot would pick."""
         h = self.h
         table = (("dueshub:", self.hub.dues_hub_callback), ("pen_", self.pen.penalty_panel_callback),
-                 ("pay_", self.pay.payment_panel_callback), ("setcol", h.settle_collector_callback),
+                 ("pay_", self.pay.payment_panel_callback), ("duespay:", self.pay.member_button), ("setcol", h.settle_collector_callback),
                  ("settle_confirm:", h.settle_confirm_callback), ("settle_pick:", h.settle_pick_callback),
                  ("settle_fee:", h.settle_fee_callback), ("settle_custom:", h.settle_custom_callback),
                  ("settle_fund:", h.settle_fund_callback), ("settle_sub:", h.settle_fund_callback),
@@ -78,8 +79,9 @@ class TestOneMessage(_Hub):
         self.assertIn("is settled", self.screen()[0])
         posted = self.sent_texts()
         self.assertEqual(sum("Game closed" in t for t in posted), 1, posted)
-        self.assertEqual(sum("Who still owes" in t for t in posted), 1, posted)
-        self.assertEqual(len(posted), 2, posted)
+        self.assertIn("Who still owes", posted[0])
+        self.assertEqual(len(posted), 1, posted)            # sums and list in ONE post
+        self.assertEqual(get_mock_bot().send_photo.call_count, 0)
         self.assertIsNotNone(db.get_game_closure(rc))
 
     async def test_every_screen_opens_in_the_same_message(self):

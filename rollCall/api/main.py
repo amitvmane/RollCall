@@ -26,6 +26,7 @@ from exceptions import (
     amountOfRollCallsReached,
     duesGameAlreadyClosed,
     duesNothingToClose,
+    duesTooMuch,
     incorrectParameter,
     insufficientPermissions,
     parameterMissing,
@@ -119,6 +120,7 @@ def create_app() -> FastAPI:
         timeError: 422,
         duesNothingToClose: 404,
         duesGameAlreadyClosed: 409,
+        duesTooMuch: 409,
     }
 
     @app.exception_handler(rollCallNotStarted)
@@ -131,6 +133,7 @@ def create_app() -> FastAPI:
     @app.exception_handler(timeError)
     @app.exception_handler(duesNothingToClose)
     @app.exception_handler(duesGameAlreadyClosed)
+    @app.exception_handler(duesTooMuch)
     async def _curated_exception_handler(request: Request, exc: Exception):
         status = _exception_map.get(type(exc), 400)
         return JSONResponse(

@@ -151,8 +151,9 @@ class TestSameAmountEverywhere(_Base):
         _setup()
         await settled(self)
         text = dues_svc.remind_dues(CHAT_ID)["announcement"]
-        self.assertIn("₹40 → `a@upi`", text)
-        self.assertIn("₹50 → `fund@upi`", text)
+        ground, fines = text.split("`a@upi`")[1].split("`fund@upi`")
+        self.assertIn("₹40", ground)
+        self.assertIn("₹50", fines)
         self.assertNotIn("group@upi", text)
         await self.dues_my_dues(self.msg("/my_dues", user=B))
         mine = self.sent_texts()[-1]

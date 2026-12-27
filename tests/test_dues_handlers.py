@@ -289,8 +289,11 @@ class TestDuesHandlers(unittest.IsolatedAsyncioTestCase):
         with _admin_ok(), \
              patch("handlers.dues.manager", self.mgr), \
              patch("handlers.dues.dues_svc.remind_dues", return_value={
-                 "announcement": "📢 Outstanding dues:\n• Alice: ₹90"
-             }):
+                 "members_owed": [{"member_name": "Alice", "balance": 90}], "reach": [],
+                 "announcement": "🔔 Dues reminder\nAlice ₹90"
+             }), patch("handlers.dues.dues_svc.reminded_hours_ago", return_value=None), \
+             patch("handlers.dues.dues_svc.stamp_reminded"), \
+             patch("handlers.payment_panel.member_buttons"):
             await remind_dues(_msg("/remind_dues"))
         self.assertIn("Alice", self._sent_text())
 

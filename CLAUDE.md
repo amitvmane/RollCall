@@ -347,9 +347,15 @@ the late-arrival record), `set_collector(rollcall_id=…)`, then
 the dues card. Where a member pays is `pay_to` (collector of the latest game
 they played, else the group handle). `/dues` is the hub (next section); most dues commands
 are typed-only. After a settle — Telegram or web, one
-`handlers.dues._finish_settle_dues` — the announcement, QR, receipt, the settle
-reminder unpinned and the "Who still owes" payment panel are posted (admins
-and past collectors can use it). Penalties are filed under their game
+`handlers.dues._finish_settle_dues` — the settle reminder is unpinned and ONE
+message is posted: the sums (`dues.closed_text`, from the closure row) with the
+"Who still owes" list under them (`payment_panel`, `session.game`; admins and
+past collectors mark payments there). Everyone has "I've paid" (own balance
+only, asks once), "What I owe" and "Show QR code" (`duespay:*`, pop-up
+answers); the picture is under Settled games. Settling the next game cuts the
+older post down to its sums. A panel a restart forgot is rebuilt from its
+buttons (`_rebuild`). The web sends the share it showed (`per_head`): 409 if it
+changed. Penalties are filed under their game
 (`charge_tier` passes `rollcall_id`; a game reversal leaves them standing).
 The no-show penalty is also the no-show while the game's review is open, on
 both surfaces; `services/ghost.recorded(rollcall_id)` is who already is one —
@@ -363,6 +369,23 @@ tier); `dues.drop_penalty` is the only way one comes off — opposite dues and
 fund rows, plus the late mark, and the no-show while its review is open.
 Payments go through `payment_panel.post_payment` on every surface: one silent
 message per chat, edited for 12 h; if it can't be edited a new one is sent.
+A game's penalties are one silent post too (`penalty_panel.post_penalties`).
+
+## Credits and reminders
+
+Recording or waiving more than someone owes is refused (`duesTooMuch`, 409)
+unless `allow_extra` (`/mark_paid X 300 extra`, "Record anyway", a second
+Confirm on the web): it was nearly always one payment entered twice. A balance
+below zero is "in credit" on every surface, always with why
+(`dues.credit_reason`), never left out of a list. `dues.pay_back` records money
+returned (at most the credit; the collector's `received` rows follow).
+
+Every dues reminder — weekly, `/remind_dues`, `/dues`, web — is
+`handlers.dues.send_dues_reminder`: one group post tagging each person once
+under who they pay, no private messages; push/email only for people a tag can't
+reach. Not twice in `REMIND_GAP_HOURS` (12), and the Sunday one is skipped
+within 48 h of any other (`system_config dues_reminded:<chat>`). Dues switched
+on for the first time comes with the Sunday reminder on.
 
 ## /dues is one message (Telegram)
 

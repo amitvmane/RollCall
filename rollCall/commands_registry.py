@@ -832,14 +832,15 @@ COMMANDS = [
     },
     {
         "name": "mark_paid", "aliases": ["paid"], "scope": "user", "category": "Dues & Fund",
-        "args": "[name] [amount] [fund]", "sample": "/paid Alice",
+        "args": "[name] [amount] [fund] [extra]", "sample": "/paid Alice",
         "summary": "Record a payment received from a member",
         "details": (
             "Records a payment, clearing dues.\n\n"
             "• Admin: can record payment for anyone.\n"
             "• Designated collector (set via /set_collector): can record payment too.\n"
             "• Amount defaults to the member's full outstanding balance.\n"
-            "  Overpayments are accepted and appear as negative balance (credit).\n\n"
+            "• More than they owe is refused, so a payment isn't recorded twice.\n"
+            "  Paid in advance? Add 'extra': it comes off their next game.\n\n"
             "• The game's cost counts as paid to that game's collector, penalties\n"
             "  as paid to the fund. Add 'fund' if the fund got all of it.\n\n"
             "Example: /paid Alice 90 · /paid Alice 90 fund\n\n"
@@ -1061,7 +1062,12 @@ COMMANDS = [
         "name": "remind_dues", "aliases": [], "scope": "admin", "category": "Dues & Fund",
         "args": "", "sample": "/remind_dues",
         "summary": "Post a dues reminder for all members with outstanding balances",
-        "details": "Lists everyone who owes money with a UPI pay link if configured.",
+        "details": (
+            "One post that tags everyone who owes, with how much and where to pay, and "
+            "buttons to see your own part or say you've paid. Nobody gets a private message "
+            "too, and a second reminder within 12 hours is refused.\n\n"
+            "Every Sunday by itself: /dues_nudges on."
+        ),
     },
     {
         "name": "set_upi", "aliases": [], "scope": "admin", "category": "Dues & Fund",
@@ -1198,10 +1204,10 @@ COMMANDS = [
         "args": "[on | off]", "sample": "/dues_nudges on",
         "summary": "Weekly automatic dues reminders",
         "details": (
-            "When on, every Sunday evening members with outstanding dues get a "
-            "group summary and an individual DM with the amount and UPI details "
-            "— the same output as a manual /remind_dues. Nothing is sent on weeks "
-            "when everyone is settled. Off by default. "
+            "When on, one post every Sunday evening tags everyone who owes, with the "
+            "amount and where to pay — the same as /remind_dues. Nothing is sent when "
+            "everyone is settled, or when you reminded them in the last two days. "
+            "On for groups that turn dues on for the first time. "
             "/dues_nudges alone shows current status."
         ),
     },

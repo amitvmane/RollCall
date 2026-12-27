@@ -76,16 +76,19 @@ class TestPerMemberPush(IntegrationBase):
         nu.assert_awaited_once()
         self.assertEqual(nu.await_args.args[1], [ALICE, "Guest"])   # notify_users drops the non-int
 
-    async def test_dues_reminder_pushes_each_debtor(self):
-        from handlers.dues import _send_dues_dms
-        result = {"dm_targets": [
-            {"user_id": ALICE, "member_name": "Alice", "balance": 300, "is_proxy": False},
-            {"user_id": BOB, "member_name": "Ravi", "balance": 150, "is_proxy": True},
-        ]}
+    async def test_dues_reminder_pushes_only_who_a_tag_cannot_reach(self):
+        # Alice is tagged in the group post: a push too would be a second ping.
+        import asyncio
+        from handlers.dues import send_dues_reminder
+        from identity_space import local_user_id
+        web_only = local_user_id(7)
+        for uid, name in ((ALICE, "Alice"), (web_only, "Wen")):
+            db.add_dues_entry(CHAT_ID, None, uid, name, "adjustment", 300, "old", 1, "Admin")
+        db.set_system_config(f"dues_reminded:{CHAT_ID}", "")
         with patch("services.push.notify_users", new=AsyncMock()) as nu:
-            await _send_dues_dms(CHAT_ID, result)
-        self.assertEqual([c.args[1] for c in nu.await_args_list], [[ALICE], [BOB]])
-        self.assertIn("Ravi", nu.await_args_list[1].args[3])        # proxy owner told whose debt
+            await send_dues_reminder(CHAT_ID)
+            await asyncio.sleep(0.05)
+        self.assertEqual([c.args[1] for c in nu.await_args_list], [[web_only]])
         self.assertTrue(all(c.kwargs["tag"] == "dues" for c in nu.await_args_list))
 
 
@@ -162,18 +165,17 @@ class TestGuestDuesPush(IntegrationBase):
 
     async def test_guest_debtors_are_pushed_by_name(self):
         # Owned or not, a debt under a guest's name reaches the guest's own
-        # device; members are still reached by id only.
+        # device; members are tagged in the group instead.
+        import asyncio
         import db
-        from handlers.dues import _send_dues_dms
+        from handlers.dues import send_dues_reminder
         db.get_or_create_chat(CHAT_ID)
         db.update_chat_settings(CHAT_ID, upi_vpa="club@upi")
         db.add_dues_entry(CHAT_ID, None, None, "Ravi", "adjustment", 150, "old", 1, "Admin")
-        result = {"upi_vpa": "club@upi",
-                  "dm_targets": [{"user_id": ALICE, "member_name": "Alice", "balance": 300, "is_proxy": False}],
-                  "members_owed": [{"user_id": ALICE, "member_name": "Alice", "balance": 300},
-                                   {"user_id": None, "member_name": "Ravi", "balance": 150}]}
+        db.set_system_config(f"dues_reminded:{CHAT_ID}", "")
         with patch("services.push.notify_users", new=AsyncMock()) as nu:
-            await _send_dues_dms(CHAT_ID, result)
-        self.assertEqual([c.args[1] for c in nu.await_args_list], [[ALICE], ["Ravi"]])
-        self.assertIn("₹150", nu.await_args_list[1].args[3])
-        self.assertIn("club@upi", nu.await_args_list[1].args[3])
+            await send_dues_reminder(CHAT_ID)
+            await asyncio.sleep(0.05)
+        self.assertEqual([c.args[1] for c in nu.await_args_list], [["Ravi"]])
+        self.assertIn("₹150", nu.await_args_list[0].args[3])
+        self.assertIn("club@upi", nu.await_args_list[0].args[3])

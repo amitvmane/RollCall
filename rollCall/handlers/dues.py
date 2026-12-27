@@ -39,7 +39,7 @@ from bot_state import (
     _pending_live, is_chat_admin,
 )
 from exceptions import (
-    duesGameAlreadyClosed, duesNothingToClose,
+    duesGameAlreadyClosed, duesNothingToClose, duesTooMuch,
     incorrectParameter, insufficientPermissions, parameterMissing,
 )
 from functions import admin_rights
@@ -141,6 +141,19 @@ async def send_settle_nudge(cid: int, rollcall_id: int, title: str = "") -> None
         pass  # bot lacks pin rights — the button message alone still stands out
 
 
+@bot.message_handler(content_types=["pinned_message"])
+async def tidy_pin_notice(message):
+    """Telegram adds "… pinned a message" under every pin — one more message
+    after each game. Ours (the settle reminder) is removed where the bot may
+    delete messages; anyone else's pin is left alone."""
+    try:
+        pinned = getattr(message.pinned_message, "message_id", None)
+        if any(c == message.chat.id and m == pinned for (c, _rc), m in _settle_nudge_msgs.items()):
+            await bot.delete_message(message.chat.id, message.message_id)
+    except Exception as e:
+        logging.info("pin notice not removed in chat %s: %s", message.chat.id, e)
+
+
 async def _clear_settle_nudge(cid: int, rollcall_id: int) -> None:
     """Unpin and de-button the nudge once its game is settled (best-effort)."""
     mid = _settle_nudge_msgs.pop((cid, rollcall_id), None)
@@ -183,37 +196,26 @@ async def _own_game_or_refuse(call, cid: int, rollcall_id: int):
     return row
 
 
-async def _send_remaining_unsettled_nudge(cid: int) -> None:
-    remaining = dues_svc.list_unsettled_games(cid)["games"]
-    if remaining:
-        n = len(remaining)
-        await send_md_fallback(
-            cid,
-            f"💰 {n} more unsettled game{'s' if n != 1 else ''} — `/settle_dues` to continue.",
-        )
-
-
 async def _finish_settle_dues(cid: int, result: dict, rc_idx_fallback: int = 0, mid: int | None = None) -> None:
-    """Shared post-close side effects: announcement, QR, receipt, post-end
-    cleanup, and a nudge listing any games still unsettled. mid — the /dues
-    message it was settled in: it says so, and offers the next game."""
+    """What follows a settle, on Telegram and the web: ONE post — the sums,
+    who still owes, and the buttons to pay (payment_panel). It was five: the
+    sums, a QR, a picture, the list and a note of the games left. The QR is a
+    button under it now, the picture is under /dues → Money → Settled games.
+    mid — the /dues message it was settled in: it says so, and offers the
+    next game."""
     await _clear_settle_nudge(cid, result.get("rollcall_id"))
     if mid is not None:
         await _hub.show(cid, mid, "done", result.get("rollcall_id"))
-
-    # Always post announcement — financial record
-    await send_md_fallback(cid, result["announcement"])
-
-    # QR code + VPA (non-blocking best-effort). Prefer the per-game collector
-    # UPI (already resolved by dues_svc.close_game — same source as the
-    # announcement text) over the group fallback, so the QR always matches
-    # what was posted.
-    upi = result.get("upi_vpa")
-    if upi:
-        _spawn(_send_close_qr(cid, upi, result["per_head"]))
-
-    # Receipt card (non-blocking best-effort)
-    _spawn(_send_close_receipt(cid, result))
+    posted = False
+    if not manager.get_shh_mode(cid):
+        try:
+            from handlers.payment_panel import send_payment_panel
+            await send_payment_panel(cid, game=result["rollcall_id"])
+            posted = True
+        except Exception:
+            logging.exception("settle post with the list failed for chat %s", cid)
+    if not posted:      # shh, or the list failed: the financial record is always posted
+        await send_md_fallback(cid, result["announcement"])
 
     # If an active rollcall was ended, run the standard post-end cleanup
     end_res = result.get("end_result")
@@ -225,18 +227,6 @@ async def _finish_settle_dues(cid: int, result: dict, rc_idx_fallback: int = 0, 
             rc_title=result.get("title", ""),
             settle_nudge=False,
         )
-
-    # Who still owes — the collector/admin marks people paid from it, and it
-    # updates in place (handlers.payment_panel).
-    try:
-        if not manager.get_shh_mode(cid):
-            from handlers.payment_panel import send_payment_panel
-            await send_payment_panel(cid)
-    except Exception:
-        logging.exception("who-still-owes panel after settle failed for chat %s", cid)
-
-    if mid is None:
-        await _send_remaining_unsettled_nudge(cid)
 
 
 # ── Zero-IN games: dismiss without a financial split ──────────────────────────
@@ -1229,9 +1219,12 @@ async def mark_paid(message):
             return
 
         amount = None
-        to_fund = len(args) >= 2 and args[-1].lower() == "fund"
-        if to_fund:
-            args = args[:-1]
+        to_fund = extra = False
+        while len(args) >= 2 and args[-1].lower() in ("fund", "extra"):
+            if args.pop().lower() == "fund":
+                to_fund = True
+            else:
+                extra = True
         if len(args) >= 2 and _money.looks_like_amount(args[-1]):
             amount = _money.parse(cid, args[-1])
             args = args[:-1]
@@ -1247,6 +1240,7 @@ async def mark_paid(message):
                 amount=amount,
                 is_admin=is_admin,
                 **({"receiver": "fund"} if to_fund else {}),
+                **({"allow_extra": True} if extra else {}),
             )
         from handlers.payment_panel import post_payment
         if await post_payment(cid, result):
@@ -1256,6 +1250,10 @@ async def mark_paid(message):
                 await bot.set_message_reaction(cid, message.message_id, [ReactionTypeEmoji("👍")])
             except Exception:
                 await bot.send_message(cid, "✅ Recorded.", disable_notification=True)
+    except duesTooMuch as e:
+        # The way to record it anyway, for money really given in advance.
+        await bot.send_message(message.chat.id, f"⚠️ {e}\nPaid in advance? /mark_paid {e.name} "
+                                                f"{_money.number(message.chat.id, e.amount)} extra")
     except Exception as e:
         await reply_error(message, e)
 
@@ -1595,11 +1593,10 @@ async def remind_dues(message):
             raise insufficientPermissions("Admin only: /remind_dues")
         cid = message.chat.id
         _require_dues_enabled(cid)
-        result = dues_svc.remind_dues(cid)
-        # Group summary (always)
-        await send_md_fallback(cid, result["announcement"])
-        # Individual DMs (best-effort, non-blocking)
-        _spawn(_send_dues_dms(cid, result))
+        r = await send_dues_reminder(cid)
+        if not r["sent"]:
+            await bot.send_message(cid, "✅ Everyone is settled up!" if not r["owed"]
+                                   else f"🔕 {reminded_text(r['hours_ago'])}")
     except Exception as e:
         await reply_error(message, e)
 
@@ -2012,7 +2009,7 @@ async def dues_setup_upi_reply(message):
 
 @bot.message_handler(func=lambda m: _cmd(m.text) == "/dues_nudges")
 async def dues_nudges(message):
-    """Toggle the automatic weekly dues reminder (Sunday evening group post + DMs)."""
+    """Toggle the automatic weekly dues reminder (one group post on Sunday evening)."""
     try:
         if await admin_rights(message, manager) is False:
             raise insufficientPermissions("Admin only: /dues_nudges")
@@ -2024,11 +2021,10 @@ async def dues_nudges(message):
             current = bool(_db.get_or_create_chat(cid).get("dues_weekly_nudge"))
             await bot.send_message(
                 cid,
-                f"🗓 Weekly dues nudge is {'ON — fires Sunday ~6pm' if current else 'OFF'}.\n"
+                f"🗓 Weekly dues reminder is {'ON, Sundays from 6 pm' if current else 'OFF'}.\n"
                 "Usage: /dues_nudges on · /dues_nudges off\n"
-                "When on: every Sunday evening, members with outstanding dues get a "
-                "group summary + individual DM with the UPI details. Silent when "
-                "everyone is settled.",
+                "When on: one post on Sunday evening tags everyone who owes, with what "
+                "and where to pay. Nothing is sent when everyone is settled.",
             )
             return
 
@@ -2038,14 +2034,13 @@ async def dues_nudges(message):
                                 message.from_user.first_name or "Admin")
             await bot.send_message(
                 cid,
-                "🗓 Weekly dues nudge ON — outstanding balances will be reminded "
-                "every Sunday evening (group summary + DMs). Nothing is sent when "
-                "everyone is settled.",
+                "🗓 Weekly dues reminder ON: one post on Sunday evening tags everyone "
+                "who owes. Nothing is sent when everyone is settled.",
             )
         elif arg in ("off", "false", "0", "disable"):
             dues_svc.set_weekly(cid, "nudge", False, message.from_user.id,
                                 message.from_user.first_name or "Admin")
-            await bot.send_message(cid, "🗓 Weekly dues nudge OFF.")
+            await bot.send_message(cid, "🗓 Weekly dues reminder OFF.")
         else:
             raise incorrectParameter("Usage: /dues_nudges on · /dues_nudges off")
     except Exception as e:
@@ -2297,7 +2292,7 @@ async def _send_close_qr(cid: int, upi: str, per_head: int) -> None:
         from utils.card_gen import qr_png
         buf     = qr_png(upi, _money.number(cid, per_head))
         caption = f"💳 Pay *{_money.fmt(cid, per_head)}* to: `{upi}`\n_Scan QR or copy the VPA above._"
-        await bot.send_photo(cid, buf, caption=caption, parse_mode="Markdown")
+        await bot.send_photo(cid, buf, caption=caption, parse_mode="Markdown", disable_notification=True)
     except Exception:
         logging.exception("_send_close_qr failed")
 
@@ -2318,75 +2313,47 @@ async def _send_close_receipt(cid: int, result: dict) -> None:
             money        = (None if _money.upi_ok(cid)       # INR keeps its "Rs.300"
                             else (lambda v: f"{_money.currency_of(cid)} {_money.number(cid, v)}")),
         )
-        await bot.send_photo(cid, buf, caption="📊 Balance sheet after close")
+        await bot.send_photo(cid, buf, caption="📊 Balance sheet", disable_notification=True)
     except Exception:
         logging.exception("_send_close_receipt failed")
 
 
-async def _send_dues_dms(cid: int, result: dict) -> None:
-    """DM each debtor individually after /remind_dues.
+async def send_dues_reminder(cid: int, weekly: bool = False) -> dict:
+    """The reminder, for the weekly job, /remind_dues, /dues and the web page:
+    one post that tags everyone who owes, and a push or email only to people a
+    tag can't reach. A second one within REMIND_GAP_HOURS is refused, so
+    nobody is pinged twice in a day; the weekly one also sits out when an
+    admin reminded everyone in the last two days.
 
-    Real users get a direct DM. Owned proxies get a DM to their owner with
-    clear context of which proxy the amount is for. Unowned proxies are
-    already noted in the group announcement.
-    """
+    Returns {sent, owed, hours_ago (of the last one, when that's why not)}."""
+    result = dues_svc.remind_dues(cid)
+    owed = len(result["members_owed"])
+    ago = dues_svc.reminded_hours_ago(cid)
+    if not owed:
+        return {"sent": False, "owed": 0, "hours_ago": None}
+    if ago is not None and 0 <= ago < (48 if weekly else dues_svc.REMIND_GAP_HOURS):
+        return {"sent": False, "owed": owed, "hours_ago": ago}
+    dues_svc.stamp_reminded(cid)        # before sending: a retry must not ping twice
+    from telebot.types import InlineKeyboardMarkup
+    from handlers.payment_panel import member_buttons
+    from identity_space import is_local_chat
+    if not is_local_chat(cid):
+        kb = InlineKeyboardMarkup(row_width=2)
+        member_buttons(kb, cid)
+        await send_md_fallback(cid, result["announcement"], reply_markup=kb)
     from services import push as push_svc
-    targets = result.get("dm_targets", [])
-    sent    = 0
-    failed  = []
-    self_paid_on = (dues_svc.get_dues_settings(cid).get("dues_self_paid_mode") or "auto") != "off"
 
-    for t in targets:
-        uid      = t["user_id"]
-        name     = t["member_name"]
-        balance  = t["balance"]
-        is_proxy = t["is_proxy"]
+    async def others():
+        for who, text in result["reach"]:
+            await push_svc.notify_users(cid, [who], "🔔 Dues reminder", text, tag="dues")
+    _spawn(others())
+    return {"sent": True, "owed": owed, "hours_ago": None}
 
-        if is_proxy:
-            body = (
-                f"📢 *Dues reminder*\n"
-                f"Your proxy *{_esc_md(name)}* owes *{_money.fmt(cid, balance)}* to the group."
-            )
-        else:
-            body = f"📢 *Dues reminder*\nYou owe *{_money.fmt(cid, balance)}* to the group."
 
-        where = dues_svc.pay_lines(cid, t.get("payees") or []).lstrip("\n")
-        if where:
-            body += "\n" + where
-        markup = None
-        if not is_proxy and self_paid_on:
-            from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
-            markup = InlineKeyboardMarkup()
-            markup.add(InlineKeyboardButton(f"✅ I've paid {_money.fmt(cid, balance)}",
-                                            callback_data=f"selfpay:{cid}:{_btn_amount(cid, balance)}"))
-
-        try:
-            await send_md_fallback(uid, body, **({"reply_markup": markup} if markup else {}))
-            sent += 1
-        except Exception:
-            failed.append(name)
-        push_body = (f"Your proxy {name} owes {_money.fmt(cid, balance)} to the group." if is_proxy
-                     else f"You owe {_money.fmt(cid, balance)} to the group.")
-        await push_svc.notify_users(cid, [uid], "📢 Dues reminder", push_body, tag="dues")
-
-    # Guests (no Telegram): a debt kept under a guest's name has no DM and,
-    # unowned, no owner to tell. The device that follows the group as that
-    # guest is the one way to reach them (services.push guest matching).
-    for b in result.get("members_owed", []):
-        if b.get("user_id") is None and b.get("member_name"):
-            where = ", ".join(f"{_money.fmt(cid, p['amount'])} to {p['upi']}"
-                              for p in dues_svc.payees(cid, None, b["member_name"]) if p["upi"])
-            body = f"You owe {_money.fmt(cid, b['balance'])} to the group." + (f" Pay {where}." if where else "")
-            await push_svc.notify_users(cid, [b["member_name"]], "📢 Dues reminder", body, tag="dues")
-
-    if failed or sent:
-        summary = f"✅ Reminders sent to {sent} member(s)."
-        if failed:
-            summary += f"\n⚠️ Could not DM: {', '.join(failed)} (they may not have started the bot)."
-        try:
-            await bot.send_message(cid, summary)
-        except Exception:
-            logging.exception("_send_dues_dms summary failed")
+def reminded_text(ago: float) -> str:
+    h = int(ago)
+    when = "less than an hour ago" if h < 1 else f"{h} hour{'' if h == 1 else 's'} ago"
+    return f"A reminder went out {when}. Nobody is pinged twice in {dues_svc.REMIND_GAP_HOURS} hours."
 
 
 @bot.callback_query_handler(func=lambda call: call.data and call.data.startswith("selfpay:"))

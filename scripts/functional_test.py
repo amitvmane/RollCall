@@ -502,11 +502,18 @@ async def phase_dues():
     out = await feed("/mark_paid Alice", ALICE)
     record("/mark_paid records a payment", bool(out))
 
+    await feed("/adjust_dues Alice 75 old", ALICE)
     out = await feed("/waive Alice 75 injured", ALICE)
     record("/waive records a waiver", bool(out))
 
+    await feed("/adjust_dues Bob 60 old", ALICE)
     out = await feed("/remind_dues", ALICE)
-    record("/remind_dues responds", bool(out))
+    ok, d = contains(out, "Dues reminder", f"tg://user?id={BOB[0]}")
+    record("/remind_dues is one post that tags who owes", ok and len(out) == 1, d or str([n for n, *_ in out]))
+    out = await feed("/remind_dues", ALICE)
+    ok, d = contains(out, "Nobody is pinged twice")
+    record("a second reminder the same day is refused", ok, d)
+    await feed("/adjust_dues Bob -60 undo", ALICE)
 
     print("\n=== Phase 20: Penalties applied to players ===\n")
 
@@ -603,6 +610,26 @@ async def phase_dues():
         out = await feed_cb(f"settle_confirm:{nf_id}:0", ALICE)
         ok, d = contains(out, "Game closed", "Who still owes")
         record("settling posts the close and a who-still-owes panel", ok, d)
+        posts = [n for n, *_ in out if n in ("send_message", "send_photo")]
+        record("a settled game is ONE post", posts == ["send_message"], str(posts))
+        due = __import__("db").get_dues_balance
+        before = due(CHAT_ID, user_id=CAROL[0])
+        await feed_cb(f"duespay:me:{nf_id}", CAROL)
+        out = await feed_cb(f"duespay:paid:{nf_id}", CAROL)
+        record("I've paid asks once before recording", before > 0 and due(CHAT_ID, user_id=CAROL[0]) == before, str(before))
+        await feed_cb(f"duespay:paid:{nf_id}", CAROL)
+        record("I've paid clears the member's own dues", due(CHAT_ID, user_id=CAROL[0]) == 0)
+        out = await feed("/mark_paid Carol 50", ALICE)
+        ok, d = contains(out, "doesn't owe", "extra")
+        record("a second payment for someone settled is refused", ok and due(CHAT_ID, user_id=CAROL[0]) == 0, d)
+        await feed("/mark_paid Carol 50 extra", ALICE)
+        out = await feed_cb("dueshub:home", ALICE)
+        ok, d = contains(out, "In credit", "Carol")
+        record("money paid in advance shows as credit on /dues", ok, d)
+        owe_mid = _next_msg()
+        for data in ("dueshub:owe", f"pay_gave:0:u{CAROL[0]}"):       # both on the one message
+            await bot.process_new_updates([make_callback_update(data, *ALICE, src_msg_id=owe_mid)])
+        record("Paid back clears the credit", due(CHAT_ID, user_id=CAROL[0]) == 0, str(due(CHAT_ID, user_id=CAROL[0])))
 
     out = await feed("/dues", ALICE)
     record("/dues is a hub with a button per job",

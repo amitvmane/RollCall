@@ -17,7 +17,6 @@ Firing rules (all in each chat's own timezone):
   ghost auto-forgive  — daily sweep; sessions nobody ever marked up get
                         treated as "everyone attended" after a grace window
 """
-from utils.tasks import spawn as _spawn
 import asyncio
 import logging
 import os
@@ -345,17 +344,10 @@ async def _weekly_dues_nudges() -> None:
         _db.set_system_config(stamp_key, week)
 
         try:
-            from services import dues as dues_svc
-            result = dues_svc.remind_dues(chat_id)
-            if not result.get("dm_targets") and not result.get("no_dm"):
-                continue  # everyone settled — stay silent this week
-            # Same shape as manual /remind_dues: group summary (money post,
-            # always sends) + individual DMs.
-            from bot_state import send_md_fallback
-            await send_md_fallback(chat_id, "🗓 Weekly dues reminder\n\n" + result["announcement"])
-            from handlers.dues import _send_dues_dms
-            _spawn(_send_dues_dms(chat_id, result))
-            logging.info(f"[periodic] weekly dues nudge sent for chat {chat_id}")
+            # One post that tags everyone who owes; silent when nobody does.
+            from handlers.dues import send_dues_reminder
+            if (await send_dues_reminder(chat_id, weekly=True))["sent"]:
+                logging.info(f"[periodic] weekly dues nudge sent for chat {chat_id}")
         except Exception:
             logging.exception(f"[periodic] weekly dues nudge failed for chat {chat_id}")
 
@@ -381,7 +373,7 @@ async def _weekly_dues_report() -> None:
             from bot_state import send_md_fallback
             snapshot = dues_svc.dues_snapshot(chat_id)
             text = "📋 *Weekly dues snapshot*\n\n" + snapshot["text"]
-            await send_md_fallback(chat_id, text)
+            await send_md_fallback(chat_id, text, disable_notification=True)      # the 6 pm reminder already pinged
             logging.info(f"[periodic] weekly dues report sent for chat {chat_id}")
         except Exception:
             logging.exception(f"[periodic] weekly dues report failed for chat {chat_id}")

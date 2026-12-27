@@ -10,6 +10,7 @@ class DuesCloseGameRequest(BaseModel):
     subsidy: int = Field(0, ge=0, description="Amount to subsidise from the group fund (group currency, smallest unit — see currency)")
     rc_number: int = Field(0, ge=0, description="Which active rollcall to close: 0 = first, 1 = second, … (for groups with multiple simultaneous rollcalls)")
     rollcall_id: Optional[int] = Field(None, description="Settle exactly this ended game (from GET dues/unsettled). Preferred: rc_number ends an open rollcall.")
+    per_head: Optional[int] = Field(None, ge=0, description="The share shown to the admin; 409 if it is no longer that")
 
 
 class DuesMarkPenaltyRequest(BaseModel):
@@ -25,6 +26,14 @@ class DuesMarkPaidRequest(BaseModel):
     member_name: str = Field(..., description="First name, @username, or proxy name", max_length=100)
     amount: Optional[int] = Field(None, gt=0, description="Amount paid (group currency, smallest unit — see currency); omit to use full outstanding balance")
     receiver: Optional[Union[int, Literal["fund"]]] = Field(None, description="Who got the money: a collector's user id or \"fund\"; omit for whoever they owe")
+    allow_extra: bool = Field(False, description="Record more than they owe (money given in advance). Otherwise that is refused with 409: usually it is the same payment entered twice")
+
+
+class DuesPayBackRequest(BaseModel):
+    id_token: str = Field(..., max_length=4096)
+    user_id: Optional[int] = Field(None, description="The member's user id from the balances list")
+    proxy_name: Optional[str] = Field(None, description="A guest's name from the balances list (when user_id is null)", max_length=100)
+    amount: Optional[int] = Field(None, gt=0, description="How much was given back (smallest unit); omit for the whole credit")
 
 
 class DuesWaiveRequest(BaseModel):
@@ -181,6 +190,7 @@ class DuesEntry(BaseModel):
 
 class DuesMyResponse(BaseModel):
     balance: int
+    why: Optional[str] = Field(None, description="When in credit: what put them there")
     entries: List[DuesEntry]
     upi_vpa: Optional[str] = None
     collector_name: Optional[str] = None   # upi_vpa is this collector's (latest game they played)
@@ -196,6 +206,7 @@ class DuesMemberBalance(BaseModel):
     balance: int
     user_id: Optional[int] = None
     label: Optional[str] = Field(None, description="Name to show: two people with one name told apart, e.g. \"Amit (amit_k)\". member_name stays the key.")
+    why: Optional[str] = Field(None, description="For someone in credit: what put them there")
 
     model_config = {"extra": "ignore"}
 

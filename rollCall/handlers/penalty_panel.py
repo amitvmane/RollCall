@@ -514,8 +514,7 @@ async def penalty_panel_callback(call):
 
             errors = error_lines(cid, res["errors"])
             session.active_tier = None
-            if res["announcement"]:
-                await send_md_fallback(cid, res["announcement"])
+            await post_penalties(cid, rc, res["announcement"])
             if errors:
                 await bot.send_message(cid, "⚠️ Some penalties could not be saved:\n" + "\n".join(errors))
 
@@ -571,6 +570,29 @@ async def penalty_panel_callback(call):
         except Exception:
             pass  # already logged above; nothing more useful to do if even the alert fails
         await reply_error(call.message, exc)
+
+
+# (chat, game) → the penalties post of a game being settled: corrections are
+# added to it, not posted again. In memory; after a restart a new one is sent.
+_posts: Dict[Tuple, dict] = {}
+
+
+async def post_penalties(cid: int, rc: int, text: Optional[str]) -> None:
+    """One penalties post per game, without a notification — the settled
+    game's post is what everyone is told about. Every change stays in it."""
+    if not text:
+        return
+    book = _posts.pop((cid, rc), None)
+    if book:
+        new = "\n".join(text.split("\n")[1:])          # the title is already there
+        whole = f"{book['text']}\n✏️ Changed:\n{new}"
+        if len(whole) <= 3500 and await safe_edit_text(cid, book["mid"], whole, parse_mode="Markdown"):
+            _posts[(cid, rc)] = {"mid": book["mid"], "text": whole}
+            return
+    sent = await send_md_fallback(cid, text, disable_notification=True)
+    _posts[(cid, rc)] = {"mid": sent.message_id, "text": text}
+    while len(_posts) > _MAX_SESSIONS:
+        _posts.pop(next(iter(_posts)))
 
 
 def error_lines(cid: int, failed: list) -> List[str]:

@@ -36,6 +36,13 @@ class timeError(Exception):
 class incorrectParameter(Exception):
     pass
 
+class duesTooMuch(incorrectParameter):
+    """A payment (or waiver) of more than the person owes: not recorded.
+    owed / amount let the caller offer to record it anyway."""
+    def __init__(self, message, name="", owed=0, amount=0):
+        super().__init__(message)
+        self.name, self.owed, self.amount = name, owed, amount
+
 class amountOfRollCallsReached(Exception):
     pass
 

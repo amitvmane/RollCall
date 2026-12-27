@@ -75,14 +75,20 @@ class TestDuesSettingsOnWeb(_WebBase):
         self.assertEqual(self.get("/game/999999/addable").status_code, 404)
 
     async def test_remind_now(self):
-        with patch("handlers.dues._send_dues_dms", AsyncMock()) as dms:
+        said = []
+        db.set_system_config(f"dues_reminded:{CHAT_ID}", "")
+
+        async def post(cid, text, **kw):
+            said.append((cid, text))
+        with patch("handlers.dues.send_md_fallback", post):
             self.assertEqual(self.ok(self.call("POST", "/remind", {}))["reminded"], 0)
-            self.assertEqual(self.said, [])
+            self.assertEqual(said, [])
             await settled(self, collector=None)
-            self.said.clear()
             self.assertEqual(self.ok(self.call("POST", "/remind", {}))["reminded"], 3)
-            self.assertIn("Outstanding dues", self.said[0])
-            dms.assert_called_once()
+            self.assertEqual([c for c, _ in said], [CHAT_ID])           # one post, no private messages
+            self.assertIn("3 people owe", said[0][1])
+            again = self.call("POST", "/remind", {})
+            self.assertEqual((again.status_code, len(said)), (409, 1))
 
     async def test_import_preview_writes_nothing(self):
         text = "Zara 300 June\nBob -50"

@@ -1037,6 +1037,7 @@ class TestWaive(unittest.TestCase):
     def _patch(self, **kw):
         defaults = dict(
             get_all_dues_balances=MagicMock(return_value=[]),
+            get_dues_balance=MagicMock(return_value=100),
             get_active_members=MagicMock(return_value=[
                 {"user_id": 101, "first_name": "Alice", "username": "alice"}
             ]),
@@ -1167,13 +1168,17 @@ class TestMarkPaid(unittest.TestCase):
         self.assertEqual(r["amount"], 50)
         self.assertEqual(add_dues.call_args.args[5], -50)
 
-    def test_overpay_allowed(self):
-        """Paying more than owed is accepted — results in negative balance (credit)."""
+    def test_overpay_only_on_purpose(self):
+        """More than owed is refused (usually a double entry) unless asked for."""
+        from exceptions import duesTooMuch
         from services.dues import mark_paid
         add_dues = MagicMock()
         with self._patch(add_dues_entry=add_dues):
+            with self.assertRaises(duesTooMuch):
+                mark_paid(1, "alice", actor_uid=99, actor_name="Admin", amount=200, is_admin=True)
+            add_dues.assert_not_called()
             r = mark_paid(1, "alice", actor_uid=99, actor_name="Admin",
-                          amount=200, is_admin=True)
+                          amount=200, is_admin=True, allow_extra=True)
         self.assertEqual(r["amount"], 200)
 
     def test_zero_balance_no_amount_raises(self):

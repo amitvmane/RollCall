@@ -17,7 +17,7 @@ from typing import Optional
 import db
 from utils.text import csv_cell, esc_md as _esc_md
 from exceptions import (
-    duesGameAlreadyClosed,
+    duesGameAlreadyClosed, duesTooMuch,
     duesNothingToClose,
     incorrectParameter,
     insufficientPermissions,
@@ -697,23 +697,8 @@ async def close_game(
 
     db.log_admin_action(chat_id, admin_uid, admin_name, "close_game", target_name=title)
 
-    # Payment destination: collector UPI > group fallback UPI
     game_upi = collector_upi or settings.get("upi_vpa")
-    treasury_upi = settings.get("treasury_upi")
-    upi_line = f"\n💳 Pay {_money.fmt(chat_id, per_head)} game fee to: `{game_upi}`" if game_upi else ""
-    if treasury_upi and treasury_upi != game_upi:
-        upi_line += f"\n🏦 Penalties/fund → `{treasury_upi}`"
-    subsidy_line = f"\n💰 Fund subsidy: {_money.fmt(chat_id, subsidy)}" if subsidy > 0 else ""
-    remainder_line = f"\n🏦 Rounding → fund: +{_money.fmt(chat_id, remainder)}" if remainder > 0 else ""
-    collector_line = f"\n📦 Collector: {_esc_md(collector_name)}{rotation_note}" if collector_name else ""
-
-    announcement = (
-        f"📊 Game closed: *{_esc_md(title)}*\n"
-        f"🏟 Ground: {_money.fmt(chat_id, ground_cost)}{subsidy_line}\n"
-        f"👥 Players: {in_count}  |  Per head: {_money.fmt(chat_id, per_head)}"
-        f"{remainder_line}{collector_line}{upi_line}\n"
-        f"👤 Closed by {_esc_md(admin_name)}"
-    )
+    announcement = closed_text(chat_id, closure_kwargs, rotation_note)
 
     fund_balance_after = db.get_fund_balance(chat_id)
 
@@ -732,6 +717,32 @@ async def close_game(
         "announcement": announcement,
         "upi_vpa": game_upi,
     }
+
+
+def closed_text(chat_id: int, c: dict, rotation_note: str = "") -> str:
+    """The post for a settled game, from its closure: the sums and where each
+    part is paid. Built from the row, so the post can be redrawn after a
+    restart (payment_panel) and still say the same."""
+    m = _money.fmt
+    if not c.get("in_count"):
+        return f"🗑 *{_esc_md(c.get('title') or 'Game')}* closed with no players — no dues recorded."
+    lines = [f"📊 Game closed: *{_esc_md(c.get('title') or 'Game')}*",
+             f"🏟 Ground: {m(chat_id, c['ground_cost'])}"]
+    if c.get("subsidy"):
+        lines.append(f"💰 Fund subsidy: {m(chat_id, c['subsidy'])}")
+    lines.append(f"👥 Players: {c['in_count']}  |  Per head: {m(chat_id, c['per_head'])}")
+    if c.get("remainder"):
+        lines.append(f"🏦 Rounding → fund: +{m(chat_id, c['remainder'])}")
+    if c.get("collector_name"):
+        lines.append(f"📦 Collector: {_esc_md(c['collector_name'])}{rotation_note}")
+    to = pay_addresses(chat_id, c.get("collector_upi") or None)
+    if to["game"]:
+        lines.append(f"💳 Pay {m(chat_id, c['per_head'])} game fee to: `{to['game']}`")
+    treasury = get_dues_settings(chat_id).get("treasury_upi")
+    if treasury and treasury != to["game"]:
+        lines.append(f"🏦 Penalties/fund → `{treasury}`")
+    lines.append(f"👤 Closed by {_esc_md(c.get('closed_by_name') or 'an admin')}")
+    return "\n".join(lines)
 
 
 def close_empty_game(
@@ -1035,8 +1046,11 @@ def enable(chat_id: int) -> bool:
     was off) must not surface as "unsettled", or settling one would charge
     people for a game the group handled outside the system. Turning on what is
     already on doesn't restamp. Returns whether it was off."""
-    was_off = not db.get_or_create_chat(chat_id).get("dues_enabled")
+    row = db.get_or_create_chat(chat_id)
+    was_off = not row.get("dues_enabled")
     with db.transaction():
+        if was_off and not row.get("dues_epoch"):       # first time ever: the weekly reminder comes on
+            db.update_chat_settings(chat_id, dues_weekly_nudge=1)
         db.update_chat_settings(chat_id, dues_enabled=1)
         if was_off:
             stamp_dues_epoch(chat_id)
@@ -1269,6 +1283,8 @@ def waive(
     if amount <= 0:
         raise incorrectParameter("Waive amount must be positive.")
     member = _member_for(chat_id, token, known_identity)
+    # Forgiving more than is owed would leave a credit and take it from the fund.
+    _refuse_too_much(chat_id, member, _owed(chat_id, member), amount)
 
     db.add_dues_entry(
         chat_id, rollcall_id, member["user_id"], member["member_name"],
@@ -1475,8 +1491,14 @@ def mark_paid(
     is_admin: bool = False,
     known_identity: int | str | None = None,
     receiver: int | str | None = None,
+    allow_extra: bool = False,
 ) -> dict:
     """Record a payment from a member.
+
+    More than they owe is refused (duesTooMuch) unless allow_extra: nearly
+    always it is the same payment entered twice — two admins, a retried page,
+    a stale list — and it left people who had paid with a credit nobody could
+    explain. Money really given in advance is recorded with allow_extra.
 
     receiver — who got the money (see _allocate): None = whoever they owe,
     "fund", or a collector's user id.
@@ -1488,7 +1510,6 @@ def mark_paid(
     game.
 
     amount=None defaults to the member's full outstanding balance.
-    Overpayments are allowed and appear as negative balance (credit).
 
     known_identity — bypasses name resolution when the caller already knows
     the concrete identity (int user_id or str proxy_name), e.g. the payment
@@ -1514,11 +1535,9 @@ def mark_paid(
             )
 
     # Default amount = full outstanding balance
+    owed = _owed(chat_id, member)
     if amount is None:
-        if member["user_id"] is not None:
-            amount = db.get_dues_balance(chat_id, user_id=member["user_id"])
-        else:
-            amount = db.get_dues_balance(chat_id, member_name=member["member_name"])
+        amount = owed
         if amount <= 0:
             raise incorrectParameter(
                 f"{member['member_name']} has no outstanding balance to mark as paid."
@@ -1526,6 +1545,9 @@ def mark_paid(
 
     if amount <= 0:
         raise incorrectParameter("Payment amount must be positive.")
+    if not allow_extra:
+        _refuse_too_much(chat_id, member, owed, amount)
+    extra = amount - max(0, owed)
 
     rows, went_to = _allocate(chat_id, member["user_id"], member["member_name"], amount, receiver)
     _write_payment(chat_id, member["user_id"], member["member_name"], rows,
@@ -1539,10 +1561,126 @@ def mark_paid(
         "user_id": member["user_id"],
         "amount": amount,
         "went_to": went_to,
-        "receipt": f"✅ {_esc_md(member['member_name'])} — {_money.fmt(chat_id, amount)} ({to})",
+        "receipt": f"✅ {_esc_md(member['member_name'])} — {_money.fmt(chat_id, amount)} ({to})"
+                   + (f", {_money.fmt(chat_id, extra)} kept for their next game" if extra > 0 else ""),
         "announcement": f"✅ Payment: {_esc_md(member['member_name'])} paid {_money.fmt(chat_id, amount)} "
                         f"({to if not went_to else f'{to}, noted by {_esc_md(actor_name)}'})",
     }
+
+
+def _owed(chat_id: int, member: dict) -> int:
+    return (db.get_dues_balance(chat_id, user_id=member["user_id"]) if member["user_id"] is not None
+            else db.get_dues_balance(chat_id, member_name=member["member_name"]))
+
+
+def _refuse_too_much(chat_id: int, member: dict, owed: int, amount: int) -> None:
+    name = member["member_name"]
+    if amount <= max(0, owed):
+        return
+    raise duesTooMuch(
+        f"{name} owes {_money.fmt(chat_id, owed)}, so {_money.fmt(chat_id, amount)} is "
+        f"{_money.fmt(chat_id, amount - owed)} too much. Nothing was recorded." if owed > 0 else
+        f"{name} doesn't owe anything now, so nothing was recorded. It may already be marked paid.",
+        name=name, owed=max(0, owed), amount=amount)
+
+
+def credits(chat_id: int, balances: list | None = None) -> list[dict]:
+    """Who the group owes, each with `why` — the balances shown as "in credit"."""
+    rows = balances if balances is not None else all_dues(chat_id)["balances"]
+    return [{**b, "why": credit_reason(chat_id, b["user_id"], b["member_name"])}
+            for b in rows if b["balance"] < 0]
+
+
+def credit_reason(chat_id: int, user_id: int | None, member_name: str | None = None) -> str:
+    """Why someone is in credit, in a few words: the ledger entry that took
+    them past zero. "" when they aren't."""
+    entries = db.get_dues_entries(chat_id, user_id=user_id,
+                                  member_name=member_name if user_id is None else None, limit=1_000_000)[::-1]
+    # One payment can be several rows (a row per game): read it as one.
+    steps: list[dict] = []
+    for e in entries:
+        same = steps and steps[-1]["entry_type"] == e["entry_type"] == "payment" \
+            and steps[-1].get("created_at") == e.get("created_at")
+        if same:
+            steps[-1]["amount"] += e["amount"]
+        else:
+            steps.append(dict(e))
+    total, cross = 0, None
+    for e in steps:
+        before, total = total, total + e["amount"]
+        if total >= 0:
+            cross = None
+        elif before >= 0:
+            cross = (e, before)
+    if cross is None:
+        return ""
+    e, before = cross
+    kind, memo = e["entry_type"], (e.get("memo") or "").strip()
+    amount = _money.fmt(chat_id, abs(e["amount"]))
+    if kind == "payment":
+        why = f"paid {amount} when {_money.fmt(chat_id, before) if before else 'nothing'} was owed"
+    elif kind == "penalty":
+        why = f"the {memo} penalty ({amount}) came off after they paid"
+    elif kind == "cancel_credit":
+        why = f"{memo.removeprefix('cancelled: ') or 'a game'} was reversed after they paid"
+    elif kind == "waiver":
+        why = f"{amount} was waived when {_money.fmt(chat_id, before) if before else 'nothing'} was owed"
+    elif kind == "reimbursement" and e.get("rollcall_id") is not None:
+        why = f"paid the ground ({amount})"
+    else:
+        why = f"{ENTRY_LABELS.get(kind, kind).lower()} of {amount}" + (f": {memo}" if memo else "")
+    try:
+        from datetime import datetime
+        return f"{why}, {datetime.fromisoformat(str(e['created_at'])[:10]).strftime('%d %b').lstrip('0')}"
+    except (ValueError, KeyError):
+        return why
+
+
+@db.atomic
+def pay_back(chat_id: int, token: str, actor_uid: int, actor_name: str,
+             known_identity: int | str | None = None, amount: int | None = None) -> dict:
+    """The group gave someone in credit their money back (admins). At most the
+    credit. What a game's collector had been handed too much is taken off what
+    they collected, so their own balance stays right; the rest is a plain
+    adjustment. The fund is not touched: payments never went through it."""
+    member = _member_for(chat_id, token, known_identity)
+    credit = -_owed(chat_id, member)
+    name = member["member_name"]
+    if credit <= 0:
+        raise incorrectParameter(f"{name} isn't in credit, so there's nothing to pay back.")
+    amount = credit if amount is None else amount
+    if not 0 < amount <= credit:
+        raise incorrectParameter(f"{name} is {_money.fmt(chat_id, credit)} in credit — enter up to that.")
+    note, rest, games = f"paid back, noted by {actor_name}", amount, {}
+    for e in db.get_dues_entries(chat_id, user_id=member["user_id"],
+                                 member_name=name if member["user_id"] is None else None, limit=1_000_000):
+        rc = e.get("rollcall_id")
+        if rc is not None and e["entry_type"] in (*_GAME_CHARGE_TYPES, "payment"):
+            g = games.setdefault(rc, {"net": 0, "got": {}})
+            g["net"] += e["amount"]
+            memo = e.get("memo") or ""
+            if e["entry_type"] == "payment" and memo.startswith(_COLLECTED):
+                who = memo[len(_COLLECTED):].split(", ", 1)[0]
+                g["got"][who] = g["got"].get(who, 0) - e["amount"]
+    for rc, g in sorted(games.items(), reverse=True):
+        over = -g["net"]
+        for who, got in g["got"].items():
+            take = min(rest, over, got)
+            if take <= 0:
+                continue
+            db.add_dues_entry(chat_id, rc, member["user_id"], name, "payment", take,
+                              f"{_COLLECTED}{who}, {note}", actor_uid, actor_name)
+            c = db.get_game_closure(rc) or {}
+            _write_entries(_received_deltas(chat_id, rc, c.get("collector_uid"), c.get("collector_name"),
+                                            bool(c.get("collector_paid_ground")), actor_uid, actor_name))
+            rest, over = rest - take, over - take
+    if rest:
+        db.add_dues_entry(chat_id, None, member["user_id"], name, "adjustment", rest, note, actor_uid, actor_name)
+    db.log_admin_action(chat_id, actor_uid, actor_name, "pay_back", target_name=name,
+                        details=_money.fmt(chat_id, amount))
+    text = f"💸 {_esc_md(name)} was paid back {_money.fmt(chat_id, amount)} (noted by {_esc_md(actor_name)})"
+    return {"member_name": name, "user_id": member["user_id"], "amount": -amount,
+            "receipt": text, "announcement": text}
 
 
 @db.atomic
@@ -2149,69 +2287,87 @@ def pay_lines(chat_id: int, owed_to: list[dict], indent: str = "") -> str:
         for p in known)
 
 
+REMIND_GAP_HOURS = 12
+
+
+def last_reminded(chat_id: int):
+    """When this group's last dues reminder went out (UTC, naive), or None."""
+    from datetime import datetime
+    try:
+        return datetime.fromisoformat(db.get_system_config(f"dues_reminded:{chat_id}") or "")
+    except ValueError:
+        return None
+
+
+def reminded_hours_ago(chat_id: int) -> float | None:
+    from datetime import datetime, timezone
+    last = last_reminded(chat_id)
+    return None if last is None else (datetime.now(timezone.utc).replace(tzinfo=None) - last).total_seconds() / 3600
+
+
+def stamp_reminded(chat_id: int) -> None:
+    from datetime import datetime, timezone
+    db.set_system_config(f"dues_reminded:{chat_id}",
+                         datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds"))
+
+
 def remind_dues(chat_id: int) -> dict:
-    """Return members with outstanding (positive) balances.
+    """The dues reminder: one post, everyone who owes tagged once, listed
+    under who they pay. The tag is the one ping each person gets — no private
+    message on top (owner, 2026-12-27: remind, don't spam).
 
-    Each entry in `dm_targets` is ready for individual DM delivery:
-      {user_id, member_name, balance, is_proxy, proxy_owner_uid, proxy_owner_name}
-
-    `no_dm` lists proxy members whose owner uid cannot be resolved.
-    """
+    Returns {members_owed, announcement, tagged: {ids}, reach: [(id or guest
+    name, text)] — people a tag can't reach (no Telegram): push/email}."""
+    from identity_space import is_local_chat, is_local_user
     balances = db.get_all_dues_balances(chat_id, nonzero_only=True)
-    owed     = [b for b in balances if b["balance"] > 0]
-    settings = get_dues_settings(chat_id)
-    upi      = settings.get("upi_vpa")
+    owed = [b for b in balances if b["balance"] > 0]
+    m = _money.fmt
+    here = not is_local_chat(chat_id)
+    tagged: set = set()
 
-    dm_targets = []
-    no_dm      = []
-
-    owed_to = [payees(chat_id, b.get("user_id"), b["member_name"] if b.get("user_id") is None else None)
-               for b in owed]
-    for b, t in zip(owed, owed_to):
-        uid  = b.get("user_id")
-        name = b["member_name"]
+    def tag(uid: int, label: str) -> str:
+        if not here or is_local_user(uid) or uid in tagged:
+            return _esc_md(label)
+        tagged.add(uid)
+        return f"[{_esc_md(label)}](tg://user?id={uid})"
+    groups: dict = {}
+    reach: list = []
+    for b in owed:
+        uid, label = b.get("user_id"), b.get("label") or b["member_name"]
+        parts = payees(chat_id, uid, b["member_name"] if uid is None else None)
         if uid is not None:
-            dm_targets.append({
-                "user_id":          uid,
-                "member_name":      name,
-                "balance":          b["balance"],
-                "is_proxy":         False,
-                "proxy_owner_uid":  None,
-                "proxy_owner_name": None, "payees": t,
-            })
+            who = tag(uid, label)
+            if uid not in tagged:
+                reach.append((uid, b, parts))
         else:
-            # Unowned proxy or proxy whose owner uid is in memo
-            owner_uid = db.get_proxy_owner_uid(chat_id, name)
-            if owner_uid is not None:
-                dm_targets.append({
-                    "user_id":          owner_uid,
-                    "member_name":      name,
-                    "balance":          b["balance"],
-                    "is_proxy":         True,
-                    "proxy_owner_uid":  owner_uid,
-                    "proxy_owner_name": None, "payees": t,
-                })
-            else:
-                no_dm.append(name)
+            who = _esc_md(label)
+            reach.append((b["member_name"], b, parts))
+            owner = db.get_proxy_owner_uid(chat_id, b["member_name"])
+            if owner is not None and here and not is_local_user(owner) and db.is_active_chat_member(chat_id, owner):
+                info = db.get_member_display_info(chat_id, owner) or {}
+                who += f" (guest of {tag(owner, info.get('first_name') or 'a member')})"
+        for i, p in enumerate(parts):
+            if i:       # tagged once, in the first part they pay
+                who = _esc_md(label)
+            g = groups.setdefault((p["upi"], p["receiver_name"]), {"people": [], "sum": 0})
+            g["people"].append(f"{who} {m(chat_id, p['amount'])}")
+            g["sum"] += p["amount"]
+    lines = [f"🔔 *Dues reminder* — {len(owed)} {'person owes' if len(owed) == 1 else 'people owe'} "
+             f"{m(chat_id, sum(b['balance'] for b in owed))}"]
+    for (upi, name), g in groups.items():
+        lines.append("")
+        lines.append(f"💳 Pay {_esc_md(name) if name else 'the group'}" + (f" · `{upi}`" if upi else ""))
+        # A line per few people: a message is only ever split between lines.
+        lines += [" · ".join(g["people"][i:i + 6]) for i in range(0, len(g["people"]), 6)]
 
-    lines = []
-    for b, t in zip(owed, owed_to):
-        upi_line = pay_lines(chat_id, t, "  ")
-        lines.append(f"• {_esc_md(b.get('label') or b['member_name'])}: {_money.fmt(chat_id, b['balance'])}{upi_line}")
-    if no_dm:
-        lines.append("\nCannot DM (no linked Telegram account): " + ", ".join(_esc_md(n) for n in no_dm))
-
-    announcement = (
-        "📢 Outstanding dues:\n" + "\n".join(lines)
-        if lines else "✅ Everyone is settled up!"
-    )
-
+    def private(b, parts) -> str:
+        where = ", ".join(f"{m(chat_id, p['amount'])} to {p['upi']}" for p in parts if p["upi"])
+        return f"You owe {m(chat_id, b['balance'])} to the group." + (f" Pay {where}." if where else "")
     return {
         "members_owed": owed,
-        "upi_vpa":      upi,
-        "dm_targets":   dm_targets,
-        "no_dm":        no_dm,
-        "announcement": announcement,
+        "tagged": tagged,
+        "reach": [(who, private(b, parts)) for who, b, parts in reach],
+        "announcement": "\n".join(lines) if owed else "✅ Everyone is settled up!",
     }
 
 
@@ -2445,6 +2601,8 @@ def entry_text(e: dict) -> str:
     memo = (e.get("memo") or "").strip()
     if e.get("entry_type") == "penalty" and (e.get("amount") or 0) < 0:
         label = "Penalty removed"
+    if e.get("entry_type") == "payment" and (e.get("amount") or 0) > 0:
+        label = "Paid back"
     if memo and not memo.startswith("owner:") and e.get("entry_type") != "share":
         label += f" — {memo}"
     return label
@@ -2682,7 +2840,7 @@ def save_penalties(chat_id: int, rollcall_id: int, wanted: list, actor_uid: int,
     for p in standing_penalties(chat_id, rollcall_id):
         has.setdefault(p["key"], []).append(p["tier"])
     add: dict = {}
-    added, removed, errors, no_shows = [], [], [], set()
+    added, removed, errors, no_shows, kept = [], [], [], set(), {}
     for m, want in wanted:
         ident = m.get("_identity")
         name = m.get("label") or m["member_name"]
@@ -2697,6 +2855,9 @@ def save_penalties(chat_id: int, rollcall_id: int, wanted: list, actor_uid: int,
                 if tier is None or t != tier["name"]:
                     drop_penalty(chat_id, rollcall_id, t, uid, m["member_name"], actor_uid, actor_name)
                     removed.append((t, name))
+                    owed_now = _owed(chat_id, _canonicalize_member(chat_id, uid, m["member_name"]))
+                    if owed_now < 0:
+                        kept[name] = -owed_now
         except Exception as exc:
             errors.append((m["member_name"], exc))
             continue
@@ -2728,6 +2889,9 @@ def save_penalties(chat_id: int, rollcall_id: int, wanted: list, actor_uid: int,
                          + (" (no-show recorded)" if tier.get("is_ditch") and no_shows else ""))
         if removed:
             lines.append("↩️ Taken off: " + ", ".join(f"{_esc_md(n)} ({_esc_md(t)})" for t, n in removed))
+        # They had paid it already: say so, or the credit looks like a mistake.
+        lines += [f"💳 {_esc_md(n)} is now {_money.fmt(chat_id, c)} in credit — it comes off the next game"
+                  for n, c in kept.items()]
         fund = pay_addresses(chat_id)["fund"]
         if added and fund:
             lines.append(f"🏦 Fines go to the fund: `{fund}`")

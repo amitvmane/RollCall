@@ -2149,7 +2149,7 @@ const WIDTHS = [
       if (/\/dues\/settings$/.test(u)) return json(req, { upi_vpa: "group@upi", treasury_upi: "fund@ybl", weekly_nudge: true, dues_round_step: 1, dues_self_paid_mode: "auto", currency: { code: "INR", symbol: "₹", decimals: 2 } });
       if (/\/dues\/summary$/.test(u)) return json(req, { fund_balance: 50000, balances: [
         { member_name: "Amit", balance: 22143, user_id: 1 }, { member_name: "Ravi K", balance: 15000, user_id: null },
-        { member_name: "Sam", balance: -5000, user_id: 4 }] });
+        { member_name: "Sam", balance: -5000, user_id: 4, why: "paid ₹300 when ₹250 was owed, 27 Dec" }] });
       if (/\/dues\/unsettled$/.test(u)) return json(req, { games: settled ? [] : [{ rollcall_id: 41, title: "Sunday Turf", ended_at: "2030-09-06 14:00" },
                                                                    { rollcall_id: 39, title: "Wednesday", ended_at: "2030-09-03 21:00" }] });
       if (/\/dues\/closures$/.test(u)) return json(req, { closures: [{ rollcall_id: 37, title: "Last Sunday", per_head: 25000, in_count: 12, closed_at: "2030-08-30 15:00" }] });
@@ -2207,12 +2207,24 @@ const WIDTHS = [
       if (!/Last Sunday ₹171.43 Penalties ₹50/.test(s1.why)) failures.push(`dues: why I owe reads "${s1.why}"`);
       if (s1.pay !== "💳 Pay ₹171.43 to Priyacoll%40okaxis,171.43|💳 Pay ₹50 to the groupfund%40ybl,50") failures.push(`dues: pay buttons — ${s1.pay}`);
       if (!s1.ledgerShut) failures.push("dues: the ledger is open before it's asked for");
-      if (!/Sunday Turf.*Wednesday.*2 people, ₹371.43.*Amit.*Ravi K/.test(s1.todo) || /Sam/.test(s1.todo)) failures.push(`dues: To do reads "${s1.todo}"`);
+      if (!/Sunday Turf.*Wednesday.*2 people, ₹371.43.*Amit.*Ravi K/.test(s1.todo) || !/In credit: Sam ₹50/.test(s1.todo)) failures.push(`dues: To do reads "${s1.todo}"`);
       if (s1.panes !== 1) failures.push(`dues: ${s1.panes} admin parts on screen, expected 1`);
       await p.evaluate(() => window.toggleDuesLedger());
       if (!/Manage dues · 2 to settle/.test(await p.evaluate(() => document.getElementById("dues-jump").offsetParent ? document.getElementById("dues-jump").innerText : ""))) failures.push("dues: an admin who owes has no way past their own card");
       await fits("to do"); await shot("1-todo");
       await p.evaluate(() => window.toggleDuesLedger());
+
+      // Someone in credit: said in words, with why (owner: "Shiva ₹150 cr").
+      const cr = await p.evaluate(() => [...document.querySelectorAll("#dues-balances-body tr")].map(r => r.textContent).find(t => /Sam/.test(t)) || "");
+      if (!/₹50 in credit/.test(cr) || !/paid ₹300 when ₹250 was owed/.test(cr)) failures.push(`dues: a credit reads "${cr}"`);
+      // More than they owe is stopped once, and nothing is sent.
+      const before = posts.filter(x => x.path === "/mark-paid").length;
+      await p.evaluate(() => document.querySelector("#dues-todo-body .dues-todo-paid").click());
+      await p.waitForFunction(() => document.getElementById("dm-choice")?.offsetParent, { timeout: 4000 }).catch(() => {});
+      await p.evaluate(() => { document.getElementById("dm-input").value = "9999"; document.getElementById("dm-confirm-btn").click(); }); await wait(300);
+      const warn = await p.evaluate(() => document.body.innerText);
+      if (!/more than .* owes/.test(warn) || posts.filter(x => x.path === "/mark-paid").length !== before) failures.push("dues: paying more than owed wasn't stopped");
+      await p.evaluate(() => document.getElementById("dues-confirm-modal").classList.add("hidden")); await wait(200);
 
       // Mark paid asks who got the money and sends the answer.
       await p.evaluate(() => document.querySelector("#dues-todo-body .dues-todo-paid").click());

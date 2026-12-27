@@ -1,0 +1,345 @@
+"""People who paid don't end up with a credit nobody can explain, both surfaces
+list the same people, and a game posts one message (owner, 2026-12-27:
+"Shiva ₹150 cr … he paid, still shown this", "do not spam them")."""
+import asyncio
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import db
+from exceptions import duesTooMuch, incorrectParameter
+from helpers import CHAT_ID, ADMIN_USER, USERS, make_call
+from mock_helpers import get_mock_bot
+from services import dues as dues_svc
+from test_dues_flow_2026_12_15 import _WebBase, _enable_dues
+from test_dues_one_message_2026_12_27 import _Hub
+
+A, B, C = USERS[:3]
+
+
+def charge(u, amount, kind="adjustment", memo="old"):
+    db.add_dues_entry(CHAT_ID, None, u["id"], u["first_name"], kind, amount, memo, 1, "Admin")
+
+
+def paid(u, amount=None, **kw):
+    return dues_svc.mark_paid(CHAT_ID, u["first_name"], 1, "Admin", amount=amount, is_admin=True,
+                              known_identity=u["id"], **kw)
+
+
+def why(u):
+    return dues_svc.credit_reason(CHAT_ID, u["id"])
+
+
+class _Dues(_Hub):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        db.set_system_config(f"dues_reminded:{CHAT_ID}", "")
+
+    def labels(self):
+        return list(self.screen()[1])
+
+
+class TestNoCreditByAccident(_Dues):
+
+    async def test_the_same_payment_twice_is_refused(self):
+        charge(A, 150)
+        paid(A, 150)
+        with self.assertRaises(duesTooMuch) as e:
+            paid(A, 150)
+        self.assertIn("may already be marked paid", str(e.exception))
+        self.assertEqual(self._balance(A["id"]), 0)
+
+    async def test_typed_too_much_says_how_to_record_an_advance(self):
+        charge(A, 150)
+        self.quiet()
+        await self.h.mark_paid(self.msg(f"/paid {A['first_name']} 300", ADMIN_USER))
+        self.assertEqual(self._balance(A["id"]), 150)
+        self.assertIn("₹150 too much", self.sent_texts()[-1])
+        self.assertIn("300 extra", self.sent_texts()[-1])
+        await self.h.mark_paid(self.msg(f"/paid {A['first_name']} 300 extra", ADMIN_USER))
+        self.assertEqual(self._balance(A["id"]), -150)
+
+    async def test_waiving_more_than_owed_is_refused(self):
+        charge(A, 50)
+        fund = db.get_fund_balance(CHAT_ID)
+        with self.assertRaises(incorrectParameter):
+            dues_svc.waive(CHAT_ID, "x", 80, "", 1, "Admin", known_identity=A["id"])
+        self.assertEqual((self._balance(A["id"]), db.get_fund_balance(CHAT_ID)), (50, fund))
+
+    async def test_a_reply_with_too_much_asks_then_records(self):
+        charge(A, 150)
+        await self.tap("dueshub:owe")
+        await self.tap(self.button("pay_pick:"))
+        await self.tap(self.button("pay_partial:"))
+        self.assertIn("They owe ₹150", self.screen()[0])
+        await self.pay.payment_partial_reply(self.msg("300", ADMIN_USER))
+        self.assertEqual(self._balance(A["id"]), 150)
+        self.assertIn("too much", self.screen()[0])
+        await self.tap(self.button("pay_extra:"))
+        self.assertEqual(self._balance(A["id"]), -150)
+        # The same button again must not record it twice.
+        await self.tap(f"pay_extra:0:u{A['id']}:300")
+        self.assertEqual(self._balance(A["id"]), -150)
+
+    async def test_leaving_the_question_forgets_it(self):
+        charge(A, 150)
+        await self.tap("dueshub:owe")
+        await self.tap(self.button("pay_pick:"))
+        await self.tap(self.button("pay_partial:"))
+        await self.tap(self.button("pay_back:"))
+        self.assertFalse(self.pay._is_payment_reply(self.msg("100", ADMIN_USER)))
+
+
+class TestCreditIsExplained(_Dues):
+
+    async def test_reasons(self):
+        charge(A, 150)
+        paid(A, 300, allow_extra=True)
+        self.assertIn("paid ₹300 when ₹150 was owed", why(A))
+        rc = await self._ended_game("Turf", "300", USERS[:3])
+        dues_svc.save_penalties(CHAT_ID, rc, [({"_identity": B["id"], "member_name": "User2"}, "ditch")], 1, "Admin")
+        paid(B)
+        res = dues_svc.save_penalties(CHAT_ID, rc, [({"_identity": B["id"], "member_name": "User2"}, None)], 1, "Admin")
+        self.assertIn("ditch penalty", why(B))
+        self.assertIn("came off after they paid", why(B))
+        self.assertIn("in credit", res["announcement"])
+        await dues_svc.close_game(CHAT_ID, 0, 1, "Admin", target_rollcall_id=rc)
+        paid(C)
+        dues_svc.cancel_game_credit(CHAT_ID, rc, 1, "Admin")
+        self.assertIn("Turf was reversed after they paid", why(C))
+        charge(C, 500)
+        self.assertEqual(why(C), "")                      # owes again: nothing to explain
+
+    async def test_telegram_lists_whoever_the_web_does(self):
+        charge(A, 150)
+        paid(A, 300, allow_extra=True)
+        charge(B, 100)
+        await self.tap("dueshub:home")
+        self.assertIn("In credit: User1 ₹150", self.screen()[0])
+        await self.tap("dueshub:ledger")
+        self.assertIn("paid ₹300 when ₹150 was owed", self.screen()[0])
+        await self.tap("dueshub:owe")
+        self.assertIn("User1: ₹150 in credit", self.screen()[0])
+        self.assertTrue(any("User1" in x for x in self.labels()))
+
+    async def test_paid_back(self):
+        charge(A, 150)
+        paid(A, 300, allow_extra=True)
+        await self.tap("dueshub:owe")
+        await self.tap(f"pay_pick:0:u{A['id']}:h")
+        self.assertIn("paid ₹300 when ₹150 was owed", self.screen()[0])
+        await self.tap(self.button("pay_gave:"))
+        self.assertEqual(self._balance(A["id"]), 0)
+        await self.tap(f"pay_gave:0:u{A['id']}")            # a second tap changes nothing
+        self.assertEqual(self._balance(A["id"]), 0)
+        with self.assertRaises(incorrectParameter):
+            dues_svc.pay_back(CHAT_ID, "x", 1, "Admin", known_identity=A["id"])
+
+    async def test_paying_back_keeps_the_collector_right(self):
+        rc = await self._ended_game("Turf", "300", USERS[:3])
+        dues_svc.set_collector(CHAT_ID, "", True, 1, "Admin", rollcall_id=rc, known_identity=B["id"])
+        await dues_svc.close_game(CHAT_ID, 0, 1, "Admin", target_rollcall_id=rc)
+        self.assertEqual(self._balance(B["id"]), -200)      # own share 100, paid the ground 300
+        paid(A, 250, allow_extra=True)                      # handed B ₹150 too much
+        self.assertEqual((self._balance(A["id"]), self._balance(B["id"])), (-150, 50))
+        dues_svc.pay_back(CHAT_ID, "x", 1, "Admin", known_identity=A["id"])
+        self.assertEqual((self._balance(A["id"]), self._balance(B["id"])), (0, -100))
+        paid(C)
+        self.assertEqual(self._balance(B["id"]), 0)
+        import data_audit
+        self.assertEqual(data_audit.check_money(CHAT_ID), [])
+
+
+class TestOnePostPerGame(_Dues):
+
+    async def settle(self, title="Turf"):
+        rc = await self._ended_game(title, "300", USERS[:3])
+        res = await dues_svc.close_game(CHAT_ID, 0, 1, "Admin", target_rollcall_id=rc)
+        self.quiet()
+        get_mock_bot().send_photo.reset_mock()
+        await self.h._finish_settle_dues(CHAT_ID, res)
+        return rc
+
+    async def test_one_message_and_members_can_pay_from_it(self):
+        rc = await self.settle()
+        self.assertEqual((self.sent_count(), get_mock_bot().send_photo.call_count), (1, 0), self.sent_texts())
+        text = self.sent_texts()[0]
+        for part in ("Game closed: *Turf*", "Per head: ₹100", "group@okaxis", "Who still owes"):
+            self.assertIn(part, text)
+        (_c, mid), = self.pay._sessions
+        await self.tap(f"duespay:me:{rc}", user=A, mid=mid)
+        self.assertIn("You owe ₹100", self.alert())
+        await self.tap(f"duespay:paid:{rc}", user=A, mid=mid)      # asks first
+        self.assertEqual(self._balance(A["id"]), 100)
+        await self.tap(f"duespay:paid:{rc}", user=A, mid=mid)
+        self.assertEqual((self._balance(A["id"]), self._balance(B["id"])), (0, 100))
+        self.assertIn("Game closed", self.screen()[0])             # the sums stay on top
+        self.assertNotIn("User1 —", " ".join(self.labels()))
+        await self.tap(f"duespay:paid:{rc}", user=A, mid=mid)
+        self.assertEqual(self._balance(A["id"]), 0)
+
+    async def test_self_paid_off_means_ask_an_admin(self):
+        rc = await self.settle()
+        db.update_chat_settings(CHAT_ID, dues_self_paid_mode="off")
+        for _ in range(2):
+            await self.tap(f"duespay:paid:{rc}", user=A)
+        self.assertEqual(self._balance(A["id"]), 100)
+
+    async def test_qr_once(self):
+        rc = await self.settle()
+        for u in (A, B):
+            await self.tap(f"duespay:qr:{rc}", user=u)
+        self.assertEqual(get_mock_bot().send_photo.call_count, 1)
+        await self.tap("duespay:qr:999999", user=A)               # made-up game
+        self.assertEqual(get_mock_bot().send_photo.call_count, 1)
+
+    async def test_an_older_post_keeps_its_sums_and_drops_the_list(self):
+        await self.settle("First")
+        await self.settle("Second")
+        self.assertEqual(len(self.pay._sessions), 1)
+        text = self.screen()[0]
+        self.assertIn("First", text)
+        self.assertNotIn("Who still owes", text)
+
+    async def test_the_post_works_after_a_restart(self):
+        rc = await self.settle()
+        key, = self.pay._sessions
+        session = self.pay._sessions[key]
+        _t, kb = self.pay._list_view(session)
+        self.pay._sessions.clear()
+        call = make_call(f"pay_pick:0:u{A['id']}:{rc}", ADMIN_USER, message_id=key[1])
+        rows = [r if isinstance(r, (list, tuple)) else [r] for r in kb.keyboard]
+        call.message.reply_markup = SimpleNamespace(keyboard=rows)
+        await self.pay.payment_panel_callback(call)
+        self.assertIn("Game closed", self.screen()[0])
+        self.assertIn("User1", self.screen()[0])
+
+    async def test_shh_still_records_the_settlement(self):
+        from rollcall_manager import manager
+        manager.set_shh_mode(CHAT_ID, True)
+        try:
+            await self.settle()
+            self.assertEqual(self.sent_count(), 1)
+            self.assertIn("Game closed", self.sent_texts()[0])
+        finally:
+            manager.set_shh_mode(CHAT_ID, False)
+
+    async def test_corrected_penalties_stay_in_one_post(self):
+        rc = await self._ended_game("Turf", "300", USERS[:3])
+        self.quiet()
+        for tier in ("ditch", None):
+            res = dues_svc.save_penalties(
+                CHAT_ID, rc, [({"_identity": A["id"], "member_name": "User1"}, tier)], 1, "Admin")
+            await self.pen.post_penalties(CHAT_ID, rc, res["announcement"])
+        self.assertEqual(self.sent_count(), 1)
+        text = get_mock_bot().edit_message_text.call_args.args[0]
+        self.assertIn("Taken off: User1", text)
+        self.assertIn("*ditch*", text)                       # the first charge is still there
+
+
+class TestReminder(_Dues):
+
+    def posts(self):
+        return [(c.args[0], c.args[1]) for c in get_mock_bot().send_message.call_args_list]
+
+    async def test_everyone_tagged_once_and_nobody_messaged(self):
+        rc = await self._ended_game("Turf", "300", USERS[:3])
+        dues_svc.set_collector(CHAT_ID, "", False, 1, "Admin", rollcall_id=rc, known_identity=C["id"], collector_upi="cc@okaxis")
+        dues_svc.save_penalties(CHAT_ID, rc, [({"_identity": A["id"], "member_name": "User1"}, "ditch")], 1, "Admin")
+        await dues_svc.close_game(CHAT_ID, 0, 1, "Admin", target_rollcall_id=rc)
+        self.quiet()
+        r = await self.h.send_dues_reminder(CHAT_ID)
+        await asyncio.sleep(0.05)
+        self.assertTrue(r["sent"])
+        (cid, text), = self.posts()                 # one message, in the group
+        self.assertEqual(cid, CHAT_ID)
+        for u in (A, B, C):
+            self.assertEqual(text.count(f"tg://user?id={u['id']})"), 1, text)
+        self.assertIn("cc@okaxis", text)
+        self.assertIn("fund@okaxis", text)
+
+    async def test_not_twice_in_a_day_and_the_weekly_one_waits_its_turn(self):
+        charge(A, 100)
+        self.quiet()
+        self.assertTrue((await self.h.send_dues_reminder(CHAT_ID))["sent"])
+        self.assertFalse((await self.h.send_dues_reminder(CHAT_ID))["sent"])
+        await self.h.remind_dues(self.msg("/remind_dues", ADMIN_USER))
+        self.assertIn("Nobody is pinged twice", self.sent_texts()[-1])
+        ago = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=20)
+        db.set_system_config(f"dues_reminded:{CHAT_ID}", ago.isoformat())
+        self.assertFalse((await self.h.send_dues_reminder(CHAT_ID, weekly=True))["sent"])
+        self.assertTrue((await self.h.send_dues_reminder(CHAT_ID))["sent"])
+
+    async def test_nobody_owes_nothing_sent(self):
+        self.quiet()
+        self.assertEqual((await self.h.send_dues_reminder(CHAT_ID))["owed"], 0)
+        self.assertEqual(self.sent_count(), 0)
+
+    async def test_a_guest_is_shown_with_who_brought_them(self):
+        db.upsert_chat_member(CHAT_ID, A["id"], "User1")
+        db.add_dues_entry(CHAT_ID, None, None, "Mohan", "share", 100, f"owner:{A['id']}:User1", 1, "Admin")
+        text = dues_svc.remind_dues(CHAT_ID)["announcement"]
+        self.assertIn(f"Mohan (guest of [User1](tg://user?id={A['id']}))", text)
+
+    async def test_first_time_dues_comes_with_the_weekly_reminder(self):
+        db.get_or_create_chat(-100777)
+        dues_svc.enable(-100777)
+        self.assertTrue(dues_svc.get_dues_settings(-100777)["weekly_nudge"])
+        dues_svc.set_weekly(-100777, "nudge", False, 1, "Admin")
+        db.update_chat_settings(-100777, dues_enabled=0)
+        dues_svc.enable(-100777)                              # switched off stays off
+        self.assertFalse(dues_svc.get_dues_settings(-100777)["weekly_nudge"])
+
+    async def test_only_our_own_pin_notice_is_removed(self):
+        bot = get_mock_bot()
+        bot.delete_message.reset_mock()
+        self.h._settle_nudge_msgs[(CHAT_ID, 5)] = 777
+        try:
+            for pinned in (111, 777):
+                m = self.msg("", ADMIN_USER)
+                m.pinned_message = SimpleNamespace(message_id=pinned)
+                await self.h.tidy_pin_notice(m)
+        finally:
+            self.h._settle_nudge_msgs.clear()
+        self.assertEqual(bot.delete_message.call_count, 1)
+
+
+class TestWeb(_WebBase):
+
+    def setUp(self):
+        super().setUp()
+        _enable_dues()
+
+    async def test_stale_page_cannot_pay_twice_and_credit_is_explained(self):
+        charge(A, 150)
+        body = {"member_name": "x", "user_id": A["id"], "amount": 150}
+        self.assertEqual(self.post("/mark-paid", body).status_code, 200)
+        self.assertEqual(self.post("/mark-paid", body).status_code, 409)
+        self.assertEqual(self._balance(A["id"]), 0)
+        self.assertEqual(self.post("/mark-paid", {**body, "allow_extra": True}).status_code, 200)
+        row = next(b for b in self.get("/summary").json()["balances"] if b["user_id"] == A["id"])
+        self.assertEqual(row["balance"], -150)
+        self.assertIn("was owed", row["why"])
+        self.assertEqual(self.post("/pay-back", {"user_id": A["id"]}).status_code, 200)
+        self.assertEqual(self._balance(A["id"]), 0)
+        self.assertEqual(self.post("/pay-back", {"user_id": A["id"]}).status_code, 422)
+        self.assertEqual(self.post("/pay-back", {"user_id": 424242}).status_code, 404)
+
+    async def test_pay_back_is_for_admins(self):
+        charge(A, -150)
+        member = get_mock_bot().get_chat_member.return_value
+        was, member.status = member.status, "member"
+        try:
+            r = self.post("/pay-back", {"user_id": A["id"]}, uid=B["id"])
+        finally:
+            member.status = was
+        self.assertEqual((r.status_code, self._balance(A["id"])), (403, -150))
+
+    async def test_settle_refuses_a_share_nobody_saw(self):
+        rc = await self._ended_game("Turf", "300", USERS[:3])
+        dues_svc.set_game_fee(CHAT_ID, rc, "600", 1, "Admin")
+        r = self.post("/close-game", {"rollcall_id": rc, "subsidy": 0, "per_head": 100})
+        self.assertEqual((r.status_code, db.get_game_closure(rc)), (409, None), r.text)
+        with patch("handlers.dues._finish_settle_dues"):
+            r = self.post("/close-game", {"rollcall_id": rc, "subsidy": 0, "per_head": 200})
+        self.assertEqual(r.status_code, 200, r.text)

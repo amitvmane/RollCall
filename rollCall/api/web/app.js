@@ -5502,7 +5502,7 @@ function renderMemberDues(){
     if(balance>0){
       balEl.innerHTML=`<div class="dues-balance-amount owed">${esc(_money(balance))}</div><div class="dues-balance-label">you owe</div>${_whyIOwe()}`;
     }else if(balance<0){
-      balEl.innerHTML=`<div class="dues-balance-amount credit">${esc(_money(Math.abs(balance)))}</div><div class="dues-balance-label">credit (you're ahead)</div>`;
+      balEl.innerHTML=`<div class="dues-balance-amount credit">${esc(_money(Math.abs(balance)))}</div><div class="dues-balance-label">in credit</div><p class="dues-settings-sub">${_duesMemberData.why?`Why: ${esc(_duesMemberData.why)}. `:""}It comes off your next game by itself.</p>`;
     }else{
       balEl.innerHTML=`<div class="dues-balance-amount settled" style="font-size:2.5rem">✓</div><div class="dues-balance-label">All settled</div>`;
     }
@@ -5560,7 +5560,7 @@ function renderMemberDues(){
         const isCr=e.amount<0;
         const amtCls=isCr?"credit":"owed";
         const sign=isCr?"−":"";
-        const typeLabel=e.entry_type==="penalty"&&e.amount<0?"Penalty removed":_entryTypeLabel(e.entry_type);
+        const typeLabel=e.entry_type==="penalty"&&e.amount<0?"Penalty removed":e.entry_type==="payment"&&e.amount>0?"Paid back":_entryTypeLabel(e.entry_type);
         const date=(e.created_at||"").slice(0,10);
         return `<tr><td>${esc(typeLabel)}<br/><span style="font-size:.72rem;color:var(--sub)">${esc(date)}</span></td><td class="${amtCls}">${sign}${esc(_money(Math.abs(e.amount)))}</td></tr>`;
       }).join("");
@@ -5652,6 +5652,7 @@ function renderTodo(){
   const el=document.getElementById("dues-todo-body");
   if(!el||!_settleLoaded)return;
   const owe=((_duesSummaryData&&_duesSummaryData.balances)||[]).filter(b=>b.balance>0).sort((a,b)=>b.balance-a.balance);
+  const ahead=((_duesSummaryData&&_duesSummaryData.balances)||[]).filter(b=>b.balance<0);
   const n=_settleGames.length;
   const badge=document.getElementById("dues-todo-n");
   if(badge)badge.textContent=n?` (${n})`:"";
@@ -5663,7 +5664,8 @@ function renderTodo(){
     (owe.length?`<div class="dues-lbl dues-set-h">Not paid yet: ${owe.length} ${owe.length===1?"person":"people"}, ${esc(_money(owe.reduce((t,b)=>t+b.balance,0)))}</div>`+
       owe.map((b,i)=>`<div class="dues-todo-row"><div><b>${esc(b.label||b.member_name)}</b><div class="dues-owes">${esc(_money(b.balance))}</div></div><button class="btn btn-secondary dues-todo-paid" data-i="${i}">Mark paid</button></div>`).join("")+
       `<button class="btn btn-secondary dues-wide" data-on-click="remindDuesNow">🔔 Remind everyone who owes</button>`
-      :`<p class="dues-done">✅ Everyone has paid</p>`);
+      :`<p class="dues-done">✅ Everyone has paid</p>`)+
+    (ahead.length?`<p class="dues-settings-sub">In credit: ${ahead.map(b=>`${esc(b.label||b.member_name)} ${esc(_money(-b.balance))}`).join(", ")}. See Money for why.</p>`:"");
   el.querySelectorAll(".dues-todo-paid").forEach(b=>b.addEventListener("click",()=>openMarkPaid(owe[+b.dataset.i])));
 }
 
@@ -5684,11 +5686,12 @@ function renderBalancesTable(){
   const sorted=[...balances].sort((a,b)=>b.balance-a.balance);
   const rows=sorted.map((b,i)=>{
     const cls=b.balance>0?"owed":"settled";
-    const label=b.balance>0?_money(b.balance):b.balance<0?`${_money(Math.abs(b.balance))} cr`:"Settled";
+    const label=b.balance>0?_money(b.balance):b.balance<0?`${_money(Math.abs(b.balance))} in credit`:"Settled";
     const paid=b.balance>0?`<button class="mark-paid-btn" data-i="${i}">Mark paid</button>`:"";
-    return `<tr><td>${esc(b.label||b.member_name)}</td><td class="${cls}">${esc(label)}</td><td class="dues-row-acts">${paid}<button class="dues-more-btn" data-i="${i}" aria-label="More actions for ${esc(b.member_name)}">⋯</button></td></tr>
+    return `<tr><td>${esc(b.label||b.member_name)}${b.balance<0&&b.why?`<div class="dues-settings-sub">${esc(b.why)}</div>`:""}</td><td class="${cls}">${esc(label)}</td><td class="dues-row-acts">${paid}<button class="dues-more-btn" data-i="${i}" aria-label="More actions for ${esc(b.label||b.member_name)}">⋯</button></td></tr>
       <tr class="dues-more-row hidden" id="dues-more-${i}"><td colspan="3">
-        <button class="btn btn-secondary dues-act" data-act="waive" data-i="${i}">🕊 Waive</button>
+        ${b.balance>0?`<button class="btn btn-secondary dues-act" data-act="waive" data-i="${i}">🕊 Waive</button>`:""}
+        ${b.balance<0?`<button class="btn btn-secondary dues-act" data-act="payback" data-i="${i}">💸 Paid back</button>`:""}
         <button class="btn btn-secondary dues-act" data-act="adjust" data-i="${i}">🧾 Adjust</button>
         <button class="btn btn-secondary dues-act" data-act="reimburse" data-i="${i}">💸 Reimburse</button>
       </td></tr>`;
@@ -5715,16 +5718,18 @@ function _amountOrThrow(val,{signed=false}={}){
 window.openDuesAction=function(act,b){
   const cfg={
     waive:{title:`Waive — ${b.member_name}`,sub:`Amount to forgive (${_cur.symbol.trim()}):`,def:b.balance>0?_moneyNum(b.balance):"",path:"/waive",ok:"🕊 Waived"},
+    payback:{title:`Paid back — ${b.member_name}`,sub:`They are ${_money(Math.abs(b.balance))} in credit, and it comes off their next game by itself. Only record this if they got the money back (${_cur.symbol.trim()}):`,def:_moneyNum(Math.abs(b.balance)),path:"/pay-back",ok:"💸 Paid back",noReason:true},
     adjust:{title:`Adjust — ${b.member_name}`,sub:`Amount: positive adds to what they owe, negative credits them (${_cur.symbol.trim()}).`,def:"",path:"/adjust",ok:"🧾 Adjusted",signed:true},
     reimburse:{title:`Reimburse — ${b.member_name}`,sub:`Amount you owe them back (${_cur.symbol.trim()}):`,def:"",path:"/reimburse",ok:"💸 Reimbursed"},
   }[act];
   if(!cfg)return;
   _showDuesModal(cfg.title,cfg.sub,cfg.def,async(val,reason)=>{
     const amount=_amountOrThrow(val,{signed:!!cfg.signed});
+    if(act==="waive"&&amount>b.balance)throw new Error(`${b.member_name} only owes ${_money(b.balance)}.`);
     await _duesPost(cfg.path,{..._who(b),amount,reason:reason||""});
     toast(`${cfg.ok}: ${b.member_name}`,2500);
     await refreshDues();
-  },{reason:true});
+  },{reason:!cfg.noReason});
 };
 
 // ── Settle a game (by id) ─────────────────────────────────────────────────
@@ -5967,7 +5972,8 @@ window.doCloseGame=async function(){
     `${p.in_count} players are charged ${_money(p.per_head)} each.${p.subsidy?` ${_money(p.subsidy)} comes from the fund.`:""}`,
     "",
     async()=>{
-      await _duesPost("/close-game",{rollcall_id:p.rollcall_id,subsidy:p.subsidy});
+      await _duesPost("/close-game",{rollcall_id:p.rollcall_id,subsidy:p.subsidy,per_head:p.per_head})
+        .catch(async e=>{await loadSettle();throw e;});         // show what it is now
       toast("✅ Game settled",2500);
       _settleStep=0;_settleDraft={};_penSet={};
       await refreshDues();
@@ -5991,7 +5997,7 @@ window.addToGame=async function(id,title){
 };
 
 window.reverseGame=function(id,title){
-  _showDuesModal(`Reverse ${title}?`,"Cancels this game's shares and the collector's credit with compensating entries. You can settle it again after.","",async()=>{
+  _showDuesModal(`Reverse ${title}?`,"Everyone's share of this game comes off, and so does the collector's credit. Whoever already paid is in credit until you settle it again. Penalties stay.","",async()=>{
     await _duesPost("/cancel-game",{rollcall_id:id});
     toast("↩ Reversed",2500);
     await refreshDues();
@@ -6001,7 +6007,7 @@ window.reverseGame=function(id,title){
 window.openMarkPaid=async function(b){
   const name=b.member_name,amount=b.balance;
   // Who got the money: it comes off what the group owes that collector.
-  let who=null;
+  let who=null,extraOk=null;
   try{
     const{payees}=await _duesGet("/payees",b.user_id!=null?{user_id:b.user_id}:{proxy_name:b.member_name});
     const col=payees.filter(p=>p.receiver_uid!=null);
@@ -6016,13 +6022,15 @@ window.openMarkPaid=async function(b){
       const typed=_moneyIn(val);
       if(isNaN(typed)||typed<=0)throw new Error(_cur.decimals?`Enter an amount like ${_cur.symbol}12.50.`:"Enter a whole amount.");
       const amt=typed;
+      // More than they owe is nearly always a slip: say so once, then allow it.
+      if(amt>amount&&extraOk!==amt){extraOk=amt;throw new Error(`That's ${_money(amt-amount)} more than ${name} owes. If they paid in advance, tap Confirm again.`);}
       await fetch(`${DUES_API}/mark-paid`,{
         method:"POST",headers:_duesHeaders(),
-        body:JSON.stringify({id_token:_idToken,..._who(b),amount:amt,
+        body:JSON.stringify({id_token:_idToken,..._who(b),amount:amt,...(amt>amount?{allow_extra:true}:{}),
           ...(who&&_duesModalChoice()?{receiver:_duesModalChoice()==="fund"?"fund":+_duesModalChoice()}:{})}),
         signal:AbortSignal.timeout(12000),
       }).then(r=>{if(!r.ok)return r.json().then(d=>{throw new Error(d.detail||"Failed");});})
-      .catch(e=>{throw e;});
+      .catch(e=>{refreshDues();throw e;});         // refused or no answer: show what it is now
       toast(`✅ ${_money(amt)} recorded for ${name}`,2800);
       await refreshDues();
     },
@@ -6130,7 +6138,7 @@ function renderSettingsAdmin(){
     </div>
 
     <div class="dues-lbl dues-set-h">Reminders</div>
-    ${row("Sunday reminder","a group post, and a message to each person who owes",tog("weekly_nudge",_duesSettings.weekly_nudge,"Sunday reminder"))}
+    ${row("Sunday reminder","one group post, Sunday evening, that tags whoever owes",tog("weekly_nudge",_duesSettings.weekly_nudge,"Sunday reminder"))}
     ${row("Sunday balances","post everyone's balance to the group",tog("weekly_report",_duesSettings.weekly_report,"Sunday balances"))}
     <button class="btn btn-secondary dues-wide" data-on-click="remindDuesNow">🔔 Remind everyone who owes now</button>
 
@@ -6206,7 +6214,7 @@ window.toggleDuesSetting=async function(key,on){
   }
 };
 window.remindDuesNow=async function(){
-  if(!await _confirmAction("Remind everyone who owes?\n\nThis posts the list in the group and messages each person."))return;
+  if(!await _confirmAction("Remind everyone who owes?\n\nThis posts one message in the group that tags each of them once."))return;
   try{
     const r=await _duesPost("/remind",{});
     toast(r.reminded?`🔔 Reminded ${r.reminded} ${r.reminded===1?"person":"people"}`:"✅ Nobody owes anything",3000);

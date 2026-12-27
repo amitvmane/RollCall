@@ -2282,16 +2282,18 @@ async def dues_report(message):
 
 # ── Background helpers ────────────────────────────────────────────────────────
 
-async def _send_close_qr(cid: int, upi: str, per_head: int) -> None:
-    """Send QR code + VPA text for the per-head amount after /settle_dues.
+async def _send_close_qr(cid: int, upi: str, per_head: int | None) -> None:
+    """Send QR code + VPA text for the per-head amount after /settle_dues;
+    per_head None is the fines' address, the payer types the amount.
     UPI groups (INR) only — a UPI QR carries cu=INR; other groups already
     have "Pay X to: <details>" in the close post."""
     if not _money.upi_ok(cid):
         return
     try:
         from utils.card_gen import qr_png
-        buf     = qr_png(upi, _money.number(cid, per_head))
-        caption = f"💳 Pay *{_money.fmt(cid, per_head)}* to: `{upi}`\n_Scan QR or copy the VPA above._"
+        buf     = qr_png(upi, _money.number(cid, per_head) if per_head else None)
+        caption = (f"💳 Pay *{_money.fmt(cid, per_head)}* to: `{upi}`\n_Scan QR or copy the VPA above._" if per_head else
+                   f"🏦 Fines and the fund: `{upi}`\n_Scan and type your amount. “What I owe” shows it._")
         await bot.send_photo(cid, buf, caption=caption, parse_mode="Markdown", disable_notification=True)
     except Exception:
         logging.exception("_send_close_qr failed")

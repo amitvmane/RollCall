@@ -6631,6 +6631,14 @@ def get_system_config(key: str) -> Optional[str]:
         return None
 
 
+def get_system_configs(prefix: str) -> Dict[str, str]:
+    """Every stored value whose key starts with `prefix`."""
+    with _cursor() as cursor:
+        cursor.execute(f"SELECT key, value FROM system_config WHERE key LIKE {ph()}", (prefix + "%",))
+        rows = [dict(r) for r in cursor.fetchall()]
+    return {r["key"]: r["value"] for r in rows if r["key"].startswith(prefix)}
+
+
 def set_system_config(key: str, value: str) -> None:
     """Upsert a key/value pair in system_config."""
     try:

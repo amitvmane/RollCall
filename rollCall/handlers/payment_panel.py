@@ -27,7 +27,7 @@ Callback data prefixes ({key} is the row's stable identity, see _row_key;
   pay_history:{idx}:{key}  — show their recent ledger entries
   pay_back:{idx}:{key}:{tag} — history view -> back to player-action view
   pay_tolist:{tag}         — player-action view -> back to the list
-  duespay:{paid|me|qr}:{game id or 0} — for every member, see member_button
+  duespay:{paid|me|qr|qrf}:{game id or 0} — for every member, see member_button
 
 The index alone is not trusted: every refresh re-sorts session.balances, so
 a button rendered before another admin's tap could point at a different
@@ -69,8 +69,13 @@ class _PaymentSession:
     game: Optional[int] = None      # the settled game whose post this is
     credit: List[dict] = field(default_factory=list)   # who the group owes
     drawn: Optional[tuple] = None   # (text, keyboard) of the list on screen; None = on a person
+    cols: Optional[int] = None      # names a row, kept while the message lives
+    person: Optional[tuple] = None  # (row key, text, button labels) while on one person's screen
 
-# Settled games whose QR was already posted: once per game is enough.
+_POST_KEY = "dues_post:"   # + chat id → "message:game", the live settled-game post
+_FORGOTTEN = ("", "")      # drawn, for a post from before a restart: compare and redraw
+
+# Settled games whose QR was already posted ((chat, game, "game"|"fund")): once is enough.
 _qr_sent: Dict[tuple, bool] = {}
 # (chat, person) → (amount, when): "I've paid" asks once before recording.
 _confirming: Dict[tuple, tuple] = {}
@@ -125,7 +130,10 @@ def _list_view(session: "_PaymentSession") -> Tuple[str, InlineKeyboardMarkup]:
     kb = InlineKeyboardMarkup(row_width=2)
     labels = [_fmt_balance_label(session.chat_id, row) for row in session.balances]
     # Two a row when they fit a phone: 18 rows of names filled the screen.
-    cols = 2 if all(len(x) <= 20 for x in labels) else 1
+    # Decided once per message: a payment must not rearrange the list.
+    if session.cols is None and labels:
+        session.cols = 2 if all(len(x) <= 20 for x in labels) else 1
+    cols = session.cols or 1
     buttons = [InlineKeyboardButton(x, callback_data=f"pay_pick:{i}:{_row_key(session.balances[i])}:{tag}")
                for i, x in enumerate(labels)]
     for i in range(0, len(buttons), cols):
@@ -166,10 +174,18 @@ def member_buttons(kb, chat_id: int, game: Optional[int] = None, owed: bool = Tr
         if (dues_svc.get_dues_settings(chat_id).get("dues_self_paid_mode") or "auto") != "off":
             row.append(InlineKeyboardButton("✅ I've paid", callback_data=f"duespay:paid:{game}"))
         kb.row(*row, InlineKeyboardButton("💳 What I owe", callback_data=f"duespay:me:{game}"))
-    if game and owed and (chat_id, game) not in _qr_sent and _money.upi_ok(chat_id):
+    if game and owed and _money.upi_ok(chat_id):
         c = db.get_game_closure(game)
-        if c and dues_svc.pay_addresses(chat_id, c.get("collector_upi") or None)["game"]:
-            kb.row(InlineKeyboardButton("📱 Show QR code", callback_data=f"duespay:qr:{game}"))
+        to = dues_svc.pay_addresses(chat_id, c.get("collector_upi") or None) if c else {}
+        # The addresses are written in the post; a picture of each on request.
+        two = to.get("fund") and to["fund"] != to.get("game")
+        row = []
+        if to.get("game") and (chat_id, game, "game") not in _qr_sent:
+            row.append(InlineKeyboardButton("📱 Game QR" if two else "📱 Show QR code", callback_data=f"duespay:qr:{game}"))
+        if two and (chat_id, game, "fund") not in _qr_sent:
+            row.append(InlineKeyboardButton("📱 Fines QR", callback_data=f"duespay:qrf:{game}"))
+        if row:
+            kb.row(*row)
 
 
 def _credit_view(session: "_PaymentSession", idx: int, row: dict) -> Tuple[str, InlineKeyboardMarkup]:
@@ -264,9 +280,45 @@ async def send_payment_panel(chat_id: int, mid: Optional[int] = None, game: Opti
         sent = await send_md_fallback(chat_id, text, reply_markup=kb)      # the record of a settlement: never lost
         _sessions[(chat_id, sent.message_id)] = session
         if game:
+            db.set_system_config(f"{_POST_KEY}{chat_id}", f"{sent.message_id}:{game}")
             await _retire_older(chat_id, sent.message_id)
     while len(_sessions) > _MAX_SESSIONS:
         _sessions.pop(next(iter(_sessions)))
+
+
+def restore_posts() -> None:
+    """After a restart: each group's settled-game post is live again. It was
+    known in memory only, so a payment marked on the web left it showing old
+    dues until someone tapped it (owner, 2026-12-27). The next live_sync pass
+    redraws it, silently, if anything changed."""
+    for key, value in db.get_system_configs(_POST_KEY).items():
+        try:
+            cid = int(key[len(_POST_KEY):])
+            mid, game = (int(x) for x in value.split(":"))
+        except ValueError:
+            continue
+        if (cid, mid) not in _sessions and db.get_or_create_chat(cid).get("dues_enabled"):
+            _sessions[(cid, mid)] = _PaymentSession(chat_id=cid, balances=[], game=game, drawn=_FORGOTTEN)
+
+
+async def _redraw_post(cid: int, mid: int, session: "_PaymentSession", text: str, kb) -> None:
+    """Edit a live list; a settled game's post that was deleted is posted
+    again, so the group is never left without the latest dues."""
+    was, session.drawn = session.drawn, (text, markup_sig(kb))
+    try:
+        await bot.edit_message_text(text, cid, mid, reply_markup=kb, parse_mode="Markdown")
+    except Exception as e:
+        why = str(e).lower()
+        if "not modified" in why:
+            return
+        if "message to edit not found" not in why and "message_id_invalid" not in why:
+            logging.warning("dues list not redrawn (chat=%s msg=%s): %s", cid, mid, e)
+            return
+        _sessions.pop((cid, mid), None)
+        if session.game and was != _FORGOTTEN and not manager.get_shh_mode(cid):
+            await send_payment_panel(cid, game=session.game)
+        elif session.game:
+            db.set_system_config(f"{_POST_KEY}{cid}", "")
 
 
 async def _retire_older(chat_id: int, newest: int) -> None:
@@ -359,19 +411,46 @@ def _list_now(session: "_PaymentSession") -> Tuple[str, InlineKeyboardMarkup]:
     return _list_view(session)
 
 
+async def _show_person(cid: int, mid: int, session: "_PaymentSession", idx: int) -> None:
+    text, kb = _player_action_view(session, idx)
+    session.drawn = None
+    session.person = (_row_key((session.balances + session.credit)[idx]), text, _labels(kb))
+    await safe_edit_text(cid, mid, text, reply_markup=kb, parse_mode="Markdown")
+
+
+def _labels(kb) -> Optional[list]:
+    """The words on a message's buttons; None when Telegram didn't send them."""
+    try:
+        return [str(b.text) for row in kb.keyboard for b in (row if isinstance(row, (list, tuple)) else [row])] or None
+    except (AttributeError, TypeError):
+        return None
+
+
 async def _refresh_list(cid: int, mid: int, session: "_PaymentSession") -> None:
     text, kb = _list_now(session)
-    session.drawn = (text, markup_sig(kb))
+    session.drawn, session.person = (text, markup_sig(kb)), None
     await safe_edit_text(cid, mid, text, reply_markup=kb, parse_mode="Markdown")
 
 
 async def sync_panels(cid: int) -> None:
     """Bring this chat's "Who still owes" lists up to date with the ledger —
     a payment marked on the web, by /mark_paid or on another of these
-    panels. Only a panel showing the list (not one open on a person), and
-    only when what it shows changed."""
+    panels. The list, or the one person it is open on (not a history or a
+    question), and only when what it shows changed."""
     for (c, mid), session in list(_sessions.items()):
-        if c != cid or session.drawn is None:
+        if c != cid:
+            continue
+        if session.drawn is None:
+            if session.person is None:
+                continue
+            _list_now(session)
+            found = _resolve_row(session, 0, session.person[0])
+            if found is None:                      # paid meanwhile
+                await _refresh_list(cid, mid, session)
+            else:
+                text, kb = _player_action_view(session, found[0])
+                if (text, _labels(kb)) != session.person[1:]:      # not a row that only moved
+                    await _show_person(cid, mid, session, found[0])
             continue
         # Don't re-sort the list under a tap in flight: a person picked from
         # it is re-found by key (_resolve_row), so a redraw is safe anyway.
@@ -380,8 +459,7 @@ async def sync_panels(cid: int) -> None:
         if (text, markup_sig(kb)) == session.drawn:
             session.balances, session.credit = balances_before
             continue
-        session.drawn = (text, markup_sig(kb))
-        await safe_edit_text(cid, mid, text, reply_markup=kb, parse_mode="Markdown")
+        await _redraw_post(cid, mid, session, text, kb)
 
 
 # ── Callback handler ──────────────────────────────────────────────────────────
@@ -425,29 +503,33 @@ async def payment_panel_callback(call):
             await bot.answer_callback_query(call.id, "That entry is stale — go back to the list.")
             return
         idx, row = found
-
-        if data.startswith(("pay_full:", "pay_to:", "pay_gave:")) and (
-                rebuilt or row["balance"] != db.get_dues_balance(
-                    cid, user_id=row["user_id"], member_name=row["member_name"] if row["user_id"] is None else None)):
-            # Left open while a game was charged or a payment came in: the
-            # button shows one amount and would record another. Show it again.
-            _list_now(session)
+        if data.startswith(("pay_pick:", "pay_back:", "pay_full:", "pay_to:", "pay_gave:")):
+            was = row["balance"]
+            _list_now(session)                      # today's amounts, whatever was on screen
             found = _resolve_row(session, idx, key)
             if found is None:
                 await _refresh_list(cid, mid, session)
                 await bot.answer_callback_query(call.id, "They're settled now — nothing recorded.", show_alert=True)
                 return
-            session.drawn = None
-            text, kb = _player_action_view(session, found[0])
-            await safe_edit_text(cid, mid, text, reply_markup=kb, parse_mode="Markdown")
-            await bot.answer_callback_query(call.id, "This was out of date, so nothing was recorded. "
-                                                     "Check the amount and tap again.", show_alert=True)
-            return
+            idx, row = found
+
+        if data.startswith(("pay_full:", "pay_to:", "pay_gave:")):
+            # The buttons say an amount: record only if that is still the
+            # amount. What Telegram says was on screen decides, so a restart
+            # alone refuses nothing (owner, 2026-12-27).
+            shown = _labels(getattr(call.message, "reply_markup", None))
+            now = _labels(_player_action_view(session, idx)[1])
+            if shown != now if shown is not None else rebuilt or was != row["balance"]:
+                await _show_person(cid, mid, session, idx)
+                bal = row["balance"]
+                await bot.answer_callback_query(
+                    call.id, f"Not recorded: the amounts changed after this was opened. {row['member_name'][:60]} "
+                             + (f"now owes {_money.fmt(cid, bal)}." if bal > 0 else f"is {_money.fmt(cid, -bal)} in credit.")
+                             + " Tap again if that's right.", show_alert=True)
+                return
 
         if data.startswith("pay_pick:"):
-            session.drawn = None   # on one person now: live_sync leaves it alone
-            text, kb = _player_action_view(session, idx)
-            await safe_edit_text(cid, mid, text, reply_markup=kb, parse_mode="Markdown")
+            await _show_person(cid, mid, session, idx)
             await bot.answer_callback_query(call.id)
 
         elif data.startswith(("pay_full:", "pay_to:")):
@@ -491,7 +573,7 @@ async def payment_panel_callback(call):
             await bot.answer_callback_query(call.id, "✅ Marked paid")
 
         elif data.startswith("pay_partial:"):
-            session.drawn = None   # on one person now: live_sync leaves it alone
+            session.drawn = session.person = None   # a question: live_sync leaves it alone
             row = (session.balances + session.credit)[idx]
             _prune_pending(_pending_payment_input)
             _pending_payment_input[(cid, call.from_user.id)] = {
@@ -539,15 +621,13 @@ async def payment_panel_callback(call):
             await bot.answer_callback_query(call.id, "✅ Recorded")
 
         elif data.startswith("pay_history:"):
-            session.drawn = None   # on one person now: live_sync leaves it alone
+            session.drawn = session.person = None   # history: live_sync leaves it alone
             text, kb = _history_view(session, idx)
             await safe_edit_text(cid, mid, text, reply_markup=kb, parse_mode="Markdown")
             await bot.answer_callback_query(call.id)
 
         elif data.startswith("pay_back:"):
-            session.drawn = None   # on one person now: live_sync leaves it alone
-            text, kb = _player_action_view(session, idx)
-            await safe_edit_text(cid, mid, text, reply_markup=kb, parse_mode="Markdown")
+            await _show_person(cid, mid, session, idx)
             await bot.answer_callback_query(call.id)
 
         else:
@@ -640,8 +720,8 @@ async def member_button(call):
         if not db.get_or_create_chat(cid).get("dues_enabled"):
             await bot.answer_callback_query(call.id, "Dues is off for this group now.", show_alert=True)
             return
-        if what == "qr":
-            await _show_qr(call, cid, int(game))
+        if what in ("qr", "qrf"):
+            await _show_qr(call, cid, int(game), "fund" if what == "qrf" else "game")
             return
         balance = db.get_dues_balance(cid, user_id=uid)
         if balance <= 0:
@@ -681,17 +761,23 @@ async def member_button(call):
         await reply_error(call.message, exc)
 
 
-async def _show_qr(call, cid: int, game: int) -> None:
+async def _show_qr(call, cid: int, game: int, which: str = "game") -> None:
     c = db.get_game_closure(game)
     if c is None or c.get("chat_id") != cid:
         await bot.answer_callback_query(call.id, "That game isn't settled any more.", show_alert=True)
         return
-    if (cid, game) in _qr_sent:
+    upi = dues_svc.pay_addresses(cid, c.get("collector_upi") or None)[which]
+    if not upi:
+        await bot.answer_callback_query(call.id, "No UPI id is saved for that.", show_alert=True)
+        return
+    if (cid, game, which) in _qr_sent:
         await bot.answer_callback_query(call.id, "The QR code is already posted below.", show_alert=True)
         return
-    _qr_sent[(cid, game)] = True
+    _qr_sent[(cid, game, which)] = True
     while len(_qr_sent) > 500:
         _qr_sent.pop(next(iter(_qr_sent)))
     await bot.answer_callback_query(call.id)
     from handlers.dues import _send_close_qr
-    await _send_close_qr(cid, dues_svc.pay_addresses(cid, c.get("collector_upi") or None)["game"], c["per_head"])
+    # Fines differ from person to person: that QR leaves the amount to the payer.
+    await _send_close_qr(cid, upi, c["per_head"] if which == "game" else None)
+    await sync_panels(cid)      # its button has done its job

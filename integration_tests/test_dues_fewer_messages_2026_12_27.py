@@ -187,7 +187,7 @@ class TestAmountOnTheButton(_Dues):
         full = f"pay_full:0:u{A['id']}"
         await self.tap(full)
         self.assertEqual(self._balance(A["id"]), 200)
-        self.assertIn("nothing was recorded", self.alert())
+        self.assertIn("Not recorded", self.alert())
         self.assertIn("owes ₹200", self.screen()[0])
         await self.tap(full)
         self.assertEqual(self._balance(A["id"]), 0)
@@ -325,6 +325,91 @@ class TestOnePostPerGame(_Dues):
         await self.tap("duespay:qr:999999", user=A)               # made-up game
         self.assertEqual(get_mock_bot().send_photo.call_count, 1)
 
+    async def test_a_qr_for_fines_too_when_they_go_elsewhere(self):
+        rc = await self.settle()
+        (_c, mid), = self.pay._sessions
+        text = self.sent_texts()[0]
+        for upi in ("group@okaxis", "fund@okaxis"):             # both addresses in words first
+            self.assertIn(upi, text)
+        with patch("utils.card_gen.qr_png", return_value=b"") as qr:
+            for _ in range(2):
+                await self.tap(f"duespay:qrf:{rc}", user=A, mid=mid)
+            self.assertEqual([c.args for c in qr.call_args_list], [("fund@okaxis", None)])
+            self.assertIn("📱 Game QR", self.labels())
+            self.assertNotIn("📱 Fines QR", self.labels())
+            db.update_chat_settings(CHAT_ID, treasury_upi=None)
+            await self.pay.sync_panels(CHAT_ID)
+            self.assertIn("📱 Show QR code", self.labels())      # one address, one button
+
+    async def _restart(self):
+        self.pay._sessions.clear()
+        self.pay.restore_posts()
+
+    async def test_web_payments_reach_the_post_after_a_restart(self):
+        await self.settle()
+        (key), = self.pay._sessions
+        await self._restart()
+        self.assertEqual(list(self.pay._sessions), [key])
+        self.quiet()
+        paid(A)                                                 # the web page's own function
+        await self.pay.sync_panels(CHAT_ID)
+        args = get_mock_bot().edit_message_text.call_args.args
+        self.assertEqual(args[1:3], key)
+        self.assertIn("Who still owes* — 2", args[0])
+        self.assertNotIn("User1 —", " ".join(self.labels()))
+        n = get_mock_bot().edit_message_text.call_count
+        await self.pay.sync_panels(CHAT_ID)                     # nothing changed: no edit
+        self.assertEqual((get_mock_bot().edit_message_text.call_count, self.sent_count()), (n, 0))
+
+    async def test_every_correction_reaches_the_post(self):
+        rc = await self.settle()
+        await self._restart()
+
+        async def post():
+            await self.pay.sync_panels(CHAT_ID)
+            return self.screen()[0]
+        dues_svc.set_collector(CHAT_ID, "", False, 1, "Admin", rollcall_id=rc, known_identity=B["id"],
+                               collector_upi="bb@okaxis")
+        text = await post()
+        self.assertIn("Collector: User2", text)
+        self.assertIn("game fee to: `bb@okaxis`", text)
+        charge(A, 50)
+        await post()
+        self.assertIn("User1 — ₹150", self.labels())
+        db.update_chat_settings(CHAT_ID, treasury_upi="new@okaxis")
+        self.assertIn("new@okaxis", await post())
+        dues_svc.cancel_game_credit(CHAT_ID, rc, 1, "Admin")
+        self.assertIn("settlement was reversed", await post())
+
+    async def test_a_deleted_post_is_posted_again_with_todays_dues(self):
+        await self.settle()
+        bot = get_mock_bot()
+        old = bot.edit_message_text.side_effect
+        for why, posts in (("Bad Gateway", 0), ("Bad Request: message to edit not found", 1)):
+            self.quiet()
+            paid(A) if posts else paid(B)
+            bot.edit_message_text.side_effect = Exception(why)
+            try:
+                await self.pay.sync_panels(CHAT_ID)
+            finally:
+                bot.edit_message_text.side_effect = old
+            self.assertEqual(self.sent_count(), posts, why)
+        self.assertIn("Who still owes* — 1", self.sent_texts()[0])
+
+    async def test_deleted_before_a_restart_is_not_brought_back(self):
+        await self.settle()
+        await self._restart()
+        self.quiet()
+        bot = get_mock_bot()
+        old = bot.edit_message_text.side_effect
+        bot.edit_message_text.side_effect = Exception("Bad Request: message to edit not found")
+        try:
+            await self.pay.sync_panels(CHAT_ID)
+        finally:
+            bot.edit_message_text.side_effect = old
+        await self._restart()
+        self.assertEqual((self.sent_count(), len(self.pay._sessions)), (0, 0))
+
     async def test_an_older_post_keeps_its_sums_and_drops_the_list(self):
         await self.settle("First")
         await self.settle("Second")
@@ -367,6 +452,55 @@ class TestOnePostPerGame(_Dues):
         text = get_mock_bot().edit_message_text.call_args.args[0]
         self.assertIn("Taken off: User1", text)
         self.assertIn("*ditch*", text)                       # the first charge is still there
+
+
+class TestTheAmountOnScreenDecides(_Dues):
+    """Owner, 2026-12-27: "This was out of date, so nothing was recorded"."""
+
+    async def tap_shown(self, starts, kb):
+        """Tap a button of a message as Telegram reports it: with its keyboard."""
+        rows = [r if isinstance(r, (list, tuple)) else [r] for r in kb.keyboard]
+        data = next(b.callback_data for r in rows for b in r if b.callback_data.startswith(starts))
+        call = make_call(data, ADMIN_USER, message_id=4242)
+        call.message.reply_markup = SimpleNamespace(keyboard=rows)
+        await self.pay.payment_panel_callback(call)
+
+    async def open_person(self):
+        await self.tap("dueshub:owe")
+        await self.tap(self.button("pay_pick:"))
+        return self.last_edited_markup()
+
+    async def test_a_restart_alone_refuses_nothing(self):
+        charge(A, 150)
+        kb = await self.open_person()
+        self.pay._sessions.clear()
+        await self.tap_shown("pay_full:", kb)
+        self.assertEqual(self._balance(A["id"]), 0)
+
+    async def test_a_changed_amount_is_refused_and_says_the_new_one(self):
+        charge(A, 150)
+        kb = await self.open_person()
+        charge(A, 50)
+        await self.tap_shown("pay_full:", kb)
+        self.assertEqual(self._balance(A["id"]), 200)
+        self.assertIn("now owes ₹200", self.alert())
+        self.assertLessEqual(len(self.alert()), 200)
+        await self.tap_shown("pay_full:", self.last_edited_markup())
+        self.assertEqual(self._balance(A["id"]), 0)
+
+    async def test_an_open_person_follows_changes_made_elsewhere(self):
+        charge(A, 150)
+        await self.open_person()
+        charge(A, 50)
+        await self.pay.sync_panels(CHAT_ID)
+        self.assertIn("owes ₹200", self.screen()[0])
+        await self.tap_shown("pay_full:", self.last_edited_markup())      # no refusal
+        self.assertEqual(self._balance(A["id"]), 0)
+        charge(B, 90)
+        await self.open_person()
+        paid(B)                                                            # paid on the web
+        await self.pay.sync_panels(CHAT_ID)
+        self.assertIn("everyone has paid", self.screen()[0])
 
 
 class TestReminder(_Dues):

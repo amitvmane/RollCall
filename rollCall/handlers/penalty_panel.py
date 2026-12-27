@@ -234,11 +234,11 @@ def _player_view(
     lines = [f"⚠️ *{_esc_md(session.title)}*",
              f"Tap the names for {_icon(tier)} *{_esc_md(active)}* {_money.fmt(cid, tier['amount'])}."
              " Tap again to take it off."]
-    if tier.get("description"):
-        lines.append(f"_{_esc_md(tier['description'])}_")
-    if tier.get("is_ditch"):
-        lines.append("_Also recorded as a no-show._" if session.ghost_eligible else
-                     "_Ghost tracking is off, or the review is done: this only charges the penalty._")
+    # Always one line, so switching penalty doesn't push the names up or down.
+    note = ("Also recorded as a no-show." if tier.get("is_ditch") and session.ghost_eligible else
+            "Only charges the penalty, no no-show." if tier.get("is_ditch") else "Only charges the penalty.")
+    lines.append(f"_{_esc_md((tier.get('description') or '').strip()[:60] or note)}_"
+                 if not tier.get("is_ditch") else f"_{note}_")
     kb = InlineKeyboardMarkup(row_width=2)
     kb.add(*[InlineKeyboardButton(
         f"{'▶ ' if t['name'] == active else ''}{_icon(t)} {t['name']} {_money.fmt(cid, t['amount'])}"[:40],
@@ -262,10 +262,9 @@ def _player_view(
         kb.row(*buttons[i:i + cols])
     n = len(_changed(session))
     kb.row(InlineKeyboardButton("➕ Someone else", callback_data=f"pen_m:{rc}:0"),
-           InlineKeyboardButton(f"💾 Save ({n})" if n else "◀ Back",
-                                callback_data=f"pen_a:{rc}" if n else f"pen_b:{rc}"))
-    if n:
-        kb.row(InlineKeyboardButton("✖ Don't save", callback_data=f"pen_b:{rc}"))
+           InlineKeyboardButton("✖ Don't save" if n else "◀ Back", callback_data=f"pen_b:{rc}"))
+    # Always there: a row that came and went moved everything under a finger.
+    kb.row(InlineKeyboardButton(f"💾 Save ({n})" if n else "💾 Save", callback_data=f"pen_a:{rc}"))
     return "\n".join(lines), kb
 
 
@@ -483,7 +482,7 @@ async def penalty_panel_callback(call):
         # ── Save: every penalty ticked or taken off, at once ─────────────────
         elif data == f"pen_a:{rc}":
             if not _changed(session):
-                await bot.answer_callback_query(call.id, "Nothing to save.")
+                await bot.answer_callback_query(call.id, "Nothing to save yet. Tap the names first.")
                 return
             actor      = call.from_user
             actor_name = actor.first_name or actor.username or "Admin"

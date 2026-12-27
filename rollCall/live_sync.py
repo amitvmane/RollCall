@@ -104,6 +104,11 @@ async def _guarded(cid: int) -> None:
 
 async def live_sync_loop(interval: float = SYNC_SECONDS) -> None:
     from utils.tasks import spawn
+    try:
+        from handlers.payment_panel import restore_posts
+        restore_posts()
+    except Exception:
+        logging.exception("[live_sync] settled-game posts not picked up again")
     while True:
         try:
             for cid in _chats_with_live_views():

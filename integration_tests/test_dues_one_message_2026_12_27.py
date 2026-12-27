@@ -169,6 +169,7 @@ class TestPenaltiesOnOneScreen(_Hub):
         await self.tap(f"pen_b:{rc}")
         await self.tap(f"pen_e:{rc}")
         self.assertIn("◀ Back", self.screen()[1])
+        self.assertIn("💾 Save", self.screen()[1])
         self.assertEqual(sum(b["balance"] for b in db.get_all_dues_balances(CHAT_ID)), 0)
 
     async def test_buttons_work_after_a_restart(self):
@@ -399,3 +400,36 @@ class TestWebSavesTheSameWay(_WebBase):
         pick(B["id"], upi="bob@okaxis")
         pick(C["id"])                                    # someone else: never Bob's address
         self.assertIsNone(self.get(f"/game/{rc}").json()["collector_upi"])
+
+
+class TestButtonsStayPut(_Hub):
+    """Owner, 2026-12-27: tapping an option moved every other button."""
+
+    @staticmethod
+    def shape(kb):
+        return [len(r) for r in _rows(kb)]
+
+    async def test_marking_penalties_keeps_the_same_rows(self):
+        rc = await self._ended_game("Turf", "1200", USERS[:5])
+        await self.tap("dueshub:settle")
+        await self.tap(f"pen_e:{rc}")
+        text, first = self.screen()[0], self.shape(self.last_edited_markup())
+        tiers = [d for d in self.screen()[1].values() if d.startswith("pen_t:")]
+        for tier in tiers:
+            await self.tap(tier)
+            self.assertEqual(self.screen()[0].count("\n"), text.count("\n"))
+            self.assertEqual(self.shape(self.last_edited_markup()), first)
+            for i in (0, 1, 0):
+                await self.tap(f"pen_g:{rc}:{i}")
+                _t, kb = self.pen._player_view(self.pen._sessions[(CHAT_ID, MID)], db.get_penalty_tiers(CHAT_ID)[0],
+                                               db.get_penalty_tiers(CHAT_ID))
+                self.assertEqual(self.shape(kb), first)
+
+    async def test_a_payment_does_not_rearrange_the_list(self):
+        for u, name in ((A, "A Very Long Player Name"), (B, "Bo"), (C, "Cy")):
+            db.add_dues_entry(CHAT_ID, None, u["id"], name, "adjustment", 100, "x", 1, "Admin")
+        await self.tap("dueshub:owe")
+        self.assertEqual(self.shape(self.last_edited_markup())[:3], [1, 1, 1])
+        dues_svc.mark_paid(CHAT_ID, "x", 1, "Admin", is_admin=True, known_identity=A["id"])
+        await self.pay.sync_panels(CHAT_ID)
+        self.assertEqual(self.shape(self.last_edited_markup())[:2], [1, 1])

@@ -39,6 +39,7 @@ panel stale until the next change. Votes are unaffected (they're in the DB).
 """
 import asyncio
 import logging
+import re
 import time
 
 # Injectable so tests can run a burst on a fake clock instead of real seconds.
@@ -228,6 +229,32 @@ def install_log_filter() -> None:
             handler.addFilter(_FILTER)
 
 
+# Telegram makes a message as wide as its longest line, and its buttons with
+# it: a tap that swaps a list for "Select list:" shrank everything and moved
+# every button (owner, 2026-12-27). Text above buttons is brought to one width
+# with blanks Telegram doesn't trim, here so no screen can forget it.
+STEADY_WIDTH = 32          # about a phone's full message width
+_BLANK = "\u2800"
+_MARKUP = re.compile(r"</?[a-zA-Z][^>]*>|\]\([^)]*\)|(?<!\\)[*_`\[]|\\(?=[*_`\[])")
+
+
+def _line_width(line: str) -> int:
+    """Letters as shown: no formatting, an emoji as two."""
+    return sum(2 if ord(c) > 0x2BFF else 0 if c in "\ufe0f\u200d" else 1 for c in _MARKUP.sub("", line))
+
+
+def steady_width(params):
+    """The request's params, its text widened when it has inline buttons."""
+    text = (params or {}).get("text")
+    if not isinstance(text, str) or '"callback_data"' not in str(params.get("reply_markup") or ""):
+        return params
+    lines = text.split("\n")
+    if "```" in text or "<pre" in text or len(text) > 4000 or max(map(_line_width, lines)) >= STEADY_WIDTH:
+        return params
+    lines[0] += _BLANK * (STEADY_WIDTH - _line_width(lines[0]))
+    return {**params, "text": "\n".join(lines)}
+
+
 def install_request_pacing(helper) -> bool:
     """Route every chat-posting Telegram call through deliver().
 
@@ -247,6 +274,8 @@ def install_request_pacing(helper) -> bool:
 
     async def _paced(token, url, method='get', params=None, files=None, **kwargs):
         refuse_local_ids(helper, url, params)
+        if url in ("sendMessage", "editMessageText"):
+            params = steady_width(params)
         chat = (params or {}).get("chat_id") if url in PACED_METHODS else None
         if chat is None:
             return await _orig_process_request(token, url, method, params, files, **kwargs)

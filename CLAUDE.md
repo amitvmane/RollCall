@@ -180,6 +180,11 @@ Two rules that follow:
   `_close_panel_bookkeeping`. Enforced by `tests/test_no_send_under_chat_lock.py`.
 - Panel refreshes go through `_update_panel` (coalesces overlapping redraws).
 
+Text above inline buttons is brought to one width there too
+(`chat_outbox.steady_width`), so a tap doesn't resize the message. On a screen
+people tap repeatedly, rows and columns stay put: change a label, don't add or
+drop a row.
+
 `reply_error` never tells a user "something went wrong" for a 429 — the
 command already did its work. Covered by `phase_vote_burst` and
 `phase_mixed_command_burst` in `scripts/functional_test.py` (fake clock +
@@ -266,8 +271,8 @@ screen. Two mechanisms, one per direction:
   applied counts and locks come from the ledger, closed once the game is
   settled) and no-show review prompts (`ghost._review_msgs`, closed when the
   game was reviewed elsewhere; a prompt that finishes the review untracks
-  itself first). Edits only, only what changed; a view open on one person or
-  tier is left alone. Command replies (/stats …) are answers at a moment.
+  itself first). Edits only, only what changed; a penalty tier, a history
+  or a question left open is not touched. Command replies (/stats …) are answers at a moment.
 Web/API list changes still mirror at once with `mirror_panel_to_telegram(...,
 rollcall_id=…)`; web replies are built by id (`api/routes/web._rollcall_now`).
 A new live Telegram message must record what it drew and join live_sync.
@@ -384,8 +389,11 @@ Confirm on the web): it was nearly always one payment entered twice. A balance
 below zero is "in credit" on every surface, always with why
 (`dues.credit_reason`), never left out of a list. `dues.pay_back` records money
 returned (at most the credit; the collector's `received` rows follow).
-A payment button records the amount it shows: if the balance moved since, or the
-panel was rebuilt after a restart, it redraws and records nothing.
+A payment button records the amount it shows: what Telegram says was on screen
+is compared with today's (`_labels`); if it differs it redraws and records
+nothing. A restart alone refuses nothing. The live settled-game post is kept in
+`system_config dues_post:<chat>` (`restore_posts`), so web changes reach it after
+a deploy; deleted, it is posted again at the next change.
 `integration_tests/test_dues_random_season_2026_12_27.py` runs random seasons of
 money actions, books checked after each (`DUES_SEEDS=150` for a long run).
 

@@ -17,12 +17,14 @@ The money ledger is never touched; it finds people by id or through the link.
 
 A rename means "the same person". When one name turns out to be two people,
 `split` gives the picked games to the other one: the only place a past game's
-guest name is rewritten. Dues follow as opposite rows, never edits.
+guest name is rewritten. A stand-in ("+1") is nobody's name: renaming it names
+the person in one game only. Dues follow as opposite rows, never edits.
 """
 from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Optional
 
 import db
@@ -30,6 +32,15 @@ from exceptions import incorrectParameter, parameterMissing
 from rollcall_manager import manager
 from services.common import rc_db_id
 from utils.text import clean_guest_text
+
+# "/sif +1 ravi" is stored as "+1" (ravi is the comment): not a person's
+# name but whoever was brought along that day, so each game's is someone else.
+_STAND_IN = re.compile(r"[\W\d_]+|(guest|friend|player)[\W\d_]*", re.IGNORECASE)
+
+
+def is_stand_in(name: str) -> bool:
+    return bool(_STAND_IN.fullmatch((name or "").strip()))
+
 
 MAX_LEN = 40   # services/proxy._MAX_PROXY_NAME_LEN
 
@@ -91,6 +102,15 @@ async def rename(chat_id: int, new_name: Optional[str], *, user_id: Optional[int
     if (user_id is None) == (guest is None):
         raise parameterMissing("Say who to rename: a member or a guest.")
     new = None if new_name is None else _clean(new_name)
+    if guest is not None and new and is_stand_in(_known_guest(chat_id, " ".join(guest.split())) or ""):
+        got = games(chat_id, guest)
+        rows = got["games"]
+        if rows and new.casefold() != got["guest"].casefold():
+            g = next((g for g in rows if g["open"]), rows[0])      # newest open one, else the latest
+            done = await split(chat_id, guest, new, [g["rollcall_id"]], admin_user_id=admin_user_id,
+                               admin_name=admin_name, all_games=True)
+            return {"old": got["guest"], "new": done["other"], "changed": True, "past_games": 0,
+                    "only_game": g["title"]}
     async with manager.get_chat_write_lock(chat_id):
         rcs = [rc for rc in manager.get_rollcalls(chat_id) if rc_db_id(rc)]
         with db.transaction():
@@ -142,7 +162,7 @@ def _person(chat_id: int, guest: str) -> dict:
 
 
 async def split(chat_id: int, guest: str, other: str, rollcall_ids, *,
-                admin_user_id: int, admin_name: str) -> dict:
+                admin_user_id: int, admin_name: str, all_games: bool = False) -> dict:
     """One guest name was two people: the picked games are `other`'s, the rest
     stay with `guest`. Votes, no-shows, late marks, team spots and the dues of
     those games move; an entry with no game stays with the name it was written
@@ -172,7 +192,7 @@ async def split(chat_id: int, guest: str, other: str, rollcall_ids, *,
         theirs = {i for i, names in on.items() if mine & set(names)}
         if picked - theirs:
             raise incorrectParameter(f"{lead} isn't on one of those games — open the list again.")
-        if picked == theirs and not shared:
+        if picked == theirs and not shared and not all_games:
             raise incorrectParameter("Those are all their games — rename them instead.")
         moves = []                                     # (game, from, to)
         for i in sorted(theirs):
@@ -196,7 +216,7 @@ async def split(chat_id: int, guest: str, other: str, rollcall_ids, *,
                 db.refile_guest_marks(chat_id, i, old, new)
                 _move_dues(chat_id, i, mine - {key} if new == other else {key}, new, admin_user_id, admin_name)
             db.log_admin_action(chat_id, admin_user_id, admin_name, "split_guest",
-                                target_name=lead, details=f"{other}: {len(picked)} game(s)")
+                                target_name=lead, details=_trace(other, picked, moves))
         for rc in manager.get_rollcalls(chat_id):
             if rc_db_id(rc) in {m[0] for m in moves}:
                 try:
@@ -206,6 +226,16 @@ async def split(chat_id: int, guest: str, other: str, rollcall_ids, *,
     return {"guest": lead, "other": other, "moved": len(picked),
             "guest_balance": db.get_dues_balance(chat_id, member_name=lead),
             "other_balance": db.get_dues_balance(chat_id, member_name=other)}
+
+
+def _trace(other: str, picked: set, moves: list) -> str:
+    """What the audit log keeps: enough to check a split, or to put it back.
+    "Mohn: 2 games (12, 15). Re-filed Mohn K → Mohn: 12, 15"."""
+    by: dict = {}
+    for i, old, new in moves:
+        by.setdefault((old, new), []).append(str(i))
+    text = f"{other}: {len(picked)} game{'s' if len(picked) != 1 else ''} ({', '.join(map(str, sorted(picked)))})"
+    return text + "".join(f". Re-filed {old} → {new}: {', '.join(ids)}" for (old, new), ids in by.items())
 
 
 def _move_dues(chat_id, rollcall_id, from_keys, new, uid, admin_name) -> None:

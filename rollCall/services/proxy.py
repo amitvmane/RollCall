@@ -81,7 +81,9 @@ def _known_spelling(chat_id: int, rc, name: str) -> str:
         logging.exception("guest spelling lookup failed")
         return name
     link = db.get_identity_link(chat_id, name)
-    if isinstance(link, dict) and link.get("renamed") and link.get("canonical_proxy_name"):
+    from services.rename import is_stand_in
+    if (isinstance(link, dict) and link.get("renamed") and link.get("canonical_proxy_name")
+            and not is_stand_in(name)):          # today's "+1" isn't the one named before
         new = link["canonical_proxy_name"]      # renamed (services/rename): the old name is them
         return next((u.user_id for u in rc.allNames
                      if isinstance(u.user_id, str) and u.user_id.casefold() == new.casefold()), new)

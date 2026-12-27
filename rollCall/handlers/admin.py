@@ -264,6 +264,8 @@ async def rename_user(message):
         await bot.send_message(message.chat.id, f"ℹ️ Already called {done['new']}.")
         return
     text = f"✏️ {done['old']} is now shown as {done['new']} in this group."
+    if done.get("only_game"):
+        text = f"✏️ {done['old']} on '{done['only_game']}' is now {done['new']} (that game only)."
     if done["past_games"]:
         text += (f"\nEarlier games of {done['old']} count for {done['new']} too ({done['past_games']}). "
                  f"Two different people? /split {done['new']}")

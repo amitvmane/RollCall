@@ -652,6 +652,7 @@ class WebRenameResponse(BaseModel):
     new: str
     changed: bool
     past_games: int = 0      # a guest's earlier games that came along
+    only_game: Optional[str] = None   # a "+1": named in this game only
 
 
 class WebGuestGame(BaseModel):

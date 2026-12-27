@@ -248,6 +248,66 @@ class TestSplit(_Base):
         self.assertEqual((self._card(self.OLD)[0], self._card(self.NEW)[0]), (1, 1))
         self._clean()
 
+    async def _plus_one(self, end=True):
+        rc = await self.start_rc("Turf")
+        await self.vote_in(A)
+        await self.set_in_for(self.msg("/sif +1 mohn", ADMIN_USER))    # "+1", comment "mohn"
+        if end:
+            await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
+        return rc
+
+    async def test_naming_a_plus_one_names_that_game_only(self):
+        await self._game(self.OLD)
+        await self._plus_one()
+        for open_now in (True, False):
+            name = f"{self.NEW} {open_now}"
+            await self._plus_one(end=not open_now)
+            done = await rename_svc.rename(CHAT_ID, name, guest="+1", **BY)
+            self.assertEqual((done["old"], done["only_game"]), ("+1", "Turf"))
+            if open_now:
+                self.assertIn(name, _names(manager.get_rollcalls(CHAT_ID)[0]))
+                await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
+            self.assertEqual((self._card(name)[0], self._card("+1")[0], self._card(self.OLD)[0]), (1, 1, 1))
+        self.assertIn("+1", _names(await self._plus_one(end=False)))    # the next one is someone else
+        self._clean()
+
+    async def test_a_plus_one_renamed_by_the_older_build_is_repaired(self):
+        old = (await self._plus_one()).id
+        await self._plus_one()
+        db.merge_identity_link(CHAT_ID, "+1", canonical_proxy_name=self.NEW, created_by=1, created_by_name="Boss")
+        db.mark_link_renamed(CHAT_ID, "+1")
+        self.assertEqual(self._card(self.NEW)[0], 2)                    # everyone's +1 on one person
+        self.assertIn("+1", _names(await self._plus_one(end=False)))
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
+        ids = [g["rollcall_id"] for g in rename_svc.games(CHAT_ID, self.NEW)["games"]]
+        await self._split(self.NEW, "+1", [ids[0], old])
+        self.assertEqual((self._card(self.NEW)[0], self._card("+1")[0]), (1, 2))
+        self._clean()
+
+    async def test_the_yearly_review_is_the_same_as_if_it_never_happened(self):
+        from services import review
+        now = review.today(CHAT_ID)
+
+        def year():
+            r = review.year_review(CHAT_ID, now.year, now)
+            return sorted((p["name"], p["played"], p["voted"]) for p in r["people"]), r["games"]
+        await self._game(self.OLD)
+        plus = [(await self._plus_one()).id for _ in range(3)]
+        before, games = year()
+        self.assertIn(("+1", 3, 3), before)
+        db.merge_identity_link(CHAT_ID, "+1", canonical_proxy_name=self.NEW, created_by=1, created_by_name="Boss")
+        db.mark_link_renamed(CHAT_ID, "+1")
+        self.assertIn((self.NEW, 3, 3), year()[0])                      # what the older build did
+        await self._split(self.NEW, "+1", plus[:2])
+        want = sorted([p for p in before if p[0] != "+1"] + [("+1", 2, 2), (self.NEW, 1, 1)])
+        self.assertEqual(year(), (want, games))                         # nobody else moved
+        with db._cursor() as c:
+            c.execute("SELECT admin_name, target_name, details FROM admin_actions "
+                      "WHERE action_type = 'split_guest' ORDER BY id DESC LIMIT 1")
+            self.assertEqual(tuple(c.fetchone()), (
+                "Boss", self.NEW, f"+1: 2 games ({plus[0]}, {plus[1]}). Re-filed +1 → {self.NEW}: {plus[2]}"))
+        self._clean()
+
     async def test_only_the_open_rollcall(self):
         await self._game(self.OLD)
         i = await self._game(self.OLD, end=False)

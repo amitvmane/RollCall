@@ -304,6 +304,8 @@ name means the new one. A new table that stores a copy of a member's name joins
 `rename.split` (`/split`, web Rename people → Two people?) re-files the picked
 games — the only rewrite of a past game's guest name; dues move as opposite
 rows. A new per-game table keyed on a guest's name joins it.
+A stand-in ("+1", `is_stand_in`) is a different person each game: renaming it
+names one game's guest and leaves no link.
 
 ## Links from Telegram to the web page
 

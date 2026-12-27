@@ -6817,7 +6817,7 @@ window.saveRename=async function(own){
       signal:AbortSignal.timeout(10000)});
     const d=await res.json().catch(()=>({}));
     if(!res.ok)throw new Error(d.detail||"Couldn't rename them");
-    toast(d.changed?`✏️ ${d.old} is now ${d.new}`+(d.past_games?` — ${d.past_games} earlier game${d.past_games===1?"":"s"} came along. Two different people? Rename → Two people?`:""):`Already called ${d.new}`,d.past_games?6500:3000);
+    toast(d.only_game?`✏️ ${d.old} on ${d.only_game} is now ${d.new} (that game only)`:d.changed?`✏️ ${d.old} is now ${d.new}`+(d.past_games?` — ${d.past_games} earlier game${d.past_games===1?"":"s"} came along. Two different people? Rename → Two people?`:""):`Already called ${d.new}`,d.past_games?6500:3000);
     _renameOpen=null;_identitiesCache=null;
     await loadRenamePeople();
     loadGroup().catch(()=>{});

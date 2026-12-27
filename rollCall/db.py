@@ -4724,6 +4724,16 @@ def add_ghost_event(rollcall_id: int, chat_id: int, user_id: int = None, user_na
         return False
 
 
+def delete_ghost_event(rollcall_id: int, user_id: int = None, proxy_name: str = None) -> bool:
+    """Take one person's no-show off one game (services.ghost.unmark)."""
+    with _cursor(commit=True) as cursor:
+        ph = '%s' if db_type == 'postgresql' else '?'
+        who, val = ("proxy_name", proxy_name) if proxy_name is not None else ("user_id", user_id)
+        cursor.execute(f"DELETE FROM ghost_events WHERE rollcall_id = {ph} AND {who} = {ph}",
+                       (rollcall_id, val))
+        return cursor.rowcount > 0
+
+
 def get_ghost_event_identities(rollcall_id: int) -> set:
     """Who is already recorded a no-show for this game: user ids (int) and
     guest names (str) — services.ghost.recorded."""

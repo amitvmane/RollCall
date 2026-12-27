@@ -1506,6 +1506,7 @@ def mark_paid(
         "member_name": member["member_name"],
         "user_id": member["user_id"],
         "amount": amount,
+        "receipt": f"✅ {_esc_md(member['member_name'])} — {_money.fmt(chat_id, amount)} (to {_esc_md(actor_name)})",
         "announcement": f"✅ Payment: {_esc_md(member['member_name'])} paid {_money.fmt(chat_id, amount)} (received by {_esc_md(actor_name)})",
     }
 
@@ -1539,6 +1540,7 @@ def self_paid(
         "member_name": member_name,
         "user_id": user_id,
         "amount": amount,
+        "receipt": f"✅ {_esc_md(member_name)} — {_money.fmt(chat_id, amount)} (self-reported)",
         "announcement": f"✅ {_esc_md(member_name)} marked {_money.fmt(chat_id, amount)} as paid (self-reported)",
     }
 
@@ -2136,6 +2138,8 @@ def entry_text(e: dict) -> str:
     memo on a guest's share is a machine key (owner:<uid>:<name>) — never shown."""
     label = ENTRY_LABELS.get(e.get("entry_type"), e.get("entry_type") or "")
     memo = (e.get("memo") or "").strip()
+    if e.get("entry_type") == "penalty" and (e.get("amount") or 0) < 0:
+        label = "Penalty removed"
     if memo and not memo.startswith("owner:") and e.get("entry_type") != "share":
         label += f" — {memo}"
     return label
@@ -2243,7 +2247,112 @@ def game_preview(chat_id: int, rollcall_id: int, subsidy: int = 0) -> dict:
         "collector_paid_ground": bool(row.get("collector_paid_ground")),
         "review_open": review_open,
         "players": [{"user_id": m["user_id"], "member_name": m["member_name"]} for m in members],
+        "penalties": [{k: p[k] for k in ("user_id", "member_name", "tier", "amount")}
+                      for p in standing_penalties(chat_id, rollcall_id)],
+        # Not IN, but can be added to the penalty list by hand.
+        "others": [{"user_id": o["user_id"], "member_name": o["label"], "guest": o["user_id"] is None}
+                   for o in penalty_addable(chat_id, rollcall_id)],
     }
+
+
+def ledger_key(chat_id: int, user_id, member_name: str) -> tuple:
+    """Who a person is in the ledger — a guest name merged with a member is
+    that member, as mark_penalty files it."""
+    m = _canonicalize_member(chat_id, user_id, member_name)
+    return _identity_key(m["user_id"], m["member_name"])
+
+
+def standing_penalties(chat_id: int, rollcall_id: int) -> list[dict]:
+    """The penalties one game still charges: [{key, user_id, member_name,
+    tier, amount}]. Rows are never edited, so it is the sum per person and
+    tier (taking one off writes the opposite row)."""
+    nets: dict = {}
+    for e in db.get_dues_entries_for_rollcall(rollcall_id):
+        if e.get("entry_type") != "penalty" or e.get("chat_id") != chat_id:
+            continue
+        key = _identity_key(e.get("user_id"), e.get("member_name"))
+        slot = nets.setdefault((key, e.get("memo") or ""), {
+            "key": key, "user_id": e.get("user_id"), "tier": e.get("memo") or "", "amount": 0})
+        slot["member_name"] = e.get("member_name")
+        slot["amount"] += e["amount"]
+    return [n for n in nets.values() if n["amount"] > 0]
+
+
+def penalty_addable(chat_id: int, rollcall_id: int, limit: int = 300) -> list[dict]:
+    """People not IN for this game an admin may add to its penalty list: who
+    ended OUT first (a late drop-out), then members (latest seen first), then
+    the group's other guests. [{user_id, member_name, _identity, was_out,
+    label, _key}]"""
+    from services.identity import get_canonical_map
+    from utils.names import label_namesakes
+    links = get_canonical_map(chat_id)      # one query, not one per person
+
+    def key_of(r) -> tuple:                 # ledger_key's answer
+        if r.get("proxy_name") is None:
+            return ("u", r["user_id"])
+        c = links.get(r["proxy_name"].lower()) or {"kind": "proxy", "proxy_name": r["proxy_name"]}
+        return ("u", c["user_id"]) if c["kind"] == "user" else _identity_key(None, c["proxy_name"])
+    seen = {key_of(r) for r in db.get_rollcall_in_users(rollcall_id)}
+    rows = []
+    for r in (list(db.get_rollcall_out_users(rollcall_id)) + list(db.get_active_members(chat_id))
+              + [{"proxy_name": n} for n in db.get_all_proxy_names(chat_id)]):
+        guest = r.get("proxy_name") is not None
+        name = r["proxy_name"] if guest else (r.get("first_name") or r.get("username") or str(r["user_id"]))
+        key = key_of(r)
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append({**r, "user_id": None if guest else r["user_id"], "member_name": name,
+                     "_identity": name if guest else r["user_id"], "was_out": True, "_key": key})
+        if len(rows) >= limit:
+            break
+    labels = label_namesakes(rows, name=lambda r: r["member_name"],
+                             is_guest=lambda r: r["user_id"] is None,
+                             username=lambda r: r.get("username"), guest_mark="")
+    return [{**r, "label": label} for r, label in zip(rows, labels)]
+
+
+@db.atomic
+def drop_penalty(chat_id: int, rollcall_id: int, tier_name: str, user_id, member_name: str,
+                 actor_uid: int, actor_name: str) -> dict:
+    """Take one person's penalty off an unsettled game: the opposite dues and
+    fund rows for exactly what stands. A late tier also takes the late mark
+    off; the no-show tier takes the no-show off while the game's review is
+    open (after it, the review decided who came). Returns {member_name,
+    tier_name, amount, no_show_removed}."""
+    row = _unsettled_game_or_raise(chat_id, rollcall_id)
+    key = ledger_key(chat_id, user_id, member_name)
+    standing = standing_penalties(chat_id, rollcall_id)
+    hit = next((p for p in standing if p["key"] == key and p["tier"].lower() == tier_name.strip().lower()), None)
+    if hit is None:
+        raise incorrectParameter(f"{member_name} has no '{tier_name}' penalty for this game.")
+    db.add_dues_entry(chat_id, rollcall_id, hit["user_id"], hit["member_name"], "penalty",
+                      -hit["amount"], hit["tier"], actor_uid, actor_name)
+    db.add_fund_transaction(chat_id, rollcall_id, "penalty", -hit["amount"],
+                            f"{hit['member_name']} — {hit['tier']} removed", actor_uid, actor_name)
+    db.log_admin_action(chat_id, actor_uid, actor_name, "remove_penalty", target_name=hit["member_name"],
+                        details=f"{hit['tier']} {_money.fmt(chat_id, hit['amount'])}")
+
+    tiers = {t["name"]: t for t in db.get_penalty_tiers(chat_id)}
+    left = [tiers.get(p["tier"]) or {} for p in standing if p["key"] == key and p is not hit]
+    tier = tiers.get(hit["tier"]) or {}
+    from services import ghost as ghost_svc
+    from services import late_arrivals as late_svc
+    # Marks sit under the name the person played as, which may be a guest
+    # name merged with the one in the ledger.
+    played_as = [i for i in ((r["proxy_name"] if r.get("proxy_name") is not None else r.get("user_id"))
+                             for r in ghost_svc.candidates(rollcall_id))
+                 if ledger_key(chat_id, i if isinstance(i, int) else None, str(i)) == key]
+    no_show_removed = False
+    if tier.get("is_ditch"):
+        if not row.get("absent_marked") and not any(t.get("is_ditch") for t in left):
+            no_show_removed = any([ghost_svc.unmark(chat_id, rollcall_id, i) for i in played_as])
+    elif not any(t.get("late_minutes_threshold") is not None for t in left):
+        for i in played_as:
+            late_svc.set_late(chat_id, rollcall_id, user_id=i if isinstance(i, int) else None,
+                              proxy_name=None if isinstance(i, int) else i, late=False, marked_by=actor_uid)
+    return {"member_name": hit["member_name"], "tier_name": hit["tier"], "amount": hit["amount"],
+            "no_show_removed": no_show_removed}
 
 
 def charge_tier(chat_id: int, rollcall_id: int, tier_name: str, members: list[dict],
@@ -2261,8 +2370,13 @@ def charge_tier(chat_id: int, rollcall_id: int, tier_name: str, members: list[di
         raise duesGameAlreadyClosed(
             "This game is already settled — no more penalties can be added to it.")
     applied, names, errors = [], [], []
+    charged = {p["key"] for p in standing_penalties(chat_id, rollcall_id) if p["tier"] == tier["name"]}
     for i, m in enumerate(members):
         try:
+            ident = m.get("_identity")
+            if ident is not None and ledger_key(
+                    chat_id, ident if isinstance(ident, int) else None, str(ident)) in charged:
+                raise incorrectParameter(f"already has the '{tier['name']}' penalty for this game")
             mark_penalty(chat_id, tier["name"], m["member_name"], actor_uid, actor_name,
                          rollcall_id=rollcall_id, known_identity=m.get("_identity"))
             applied.append(i)

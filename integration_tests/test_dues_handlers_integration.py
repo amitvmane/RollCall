@@ -923,7 +923,7 @@ class TestPaymentPanel(IntegrationBase):
 
         self.assertEqual(db.get_dues_balance(CHAT_ID, user_id=USERS[0]["id"]), 0)
         texts = self.sent_texts()
-        self.assertTrue(any("paid" in t.lower() and "₹100" in t for t in texts), texts)
+        self.assertTrue(any("Payments" in t and "₹100" in t for t in texts), texts)
         # Refreshed list still shows the second member, not the paid-off first.
         last_list_text = [t for t in texts if "Who still owes" in t][-1]
         self.assertNotIn(USERS[0]["first_name"], last_list_text)

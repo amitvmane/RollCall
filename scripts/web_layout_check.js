@@ -2110,7 +2110,7 @@ const WIDTHS = [
     await p.setViewport({ width: 320, height: 800, isMobile: true, hasTouch: true });
     await p.setRequestInterception(true);
     const posts = [];
-    let feeSet = false;
+    let feeSet = false, penalties = [];
     const json = (req, body) => req.respond({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
     const game = () => ({
       rollcall_id: 41, title: "Sunday Turf", ground_cost: feeSet ? 1200 : 0, needs_fee: !feeSet,
@@ -2119,6 +2119,7 @@ const WIDTHS = [
       review_open: true,
       players: [{ user_id: 1, member_name: "Amit" }, { user_id: 2, member_name: "Priya Ramaswamy-Krishnan" },
                 { user_id: null, member_name: "Ravi K" }, { user_id: 4, member_name: "Sam" }],
+      penalties, others: [{ user_id: 9, member_name: "Zed", guest: false }],
       tiers: [{ name: "late15", amount: 50, is_ditch: false, late: true }, { name: "ditch", amount: 100, is_ditch: true, late: false }],
     });
     p.on("request", req => {
@@ -2127,6 +2128,9 @@ const WIDTHS = [
       if (req.method() === "POST" && /\/dues\//.test(u)) {
         posts.push({ path: u.replace(/.*\/dues/, ""), body: JSON.parse(req.postData() || "{}") });
         if (/\/game\/41\/fee$/.test(u)) feeSet = true;
+        const b = posts[posts.length - 1].body;
+        if (/\/penalty$/.test(u)) penalties = [...penalties, { user_id: b.user_id, member_name: b.user_id === 9 ? "Zed" : "Priya Ramaswamy-Krishnan", tier: b.tier_name, amount: 50 }];
+        if (/\/penalty\/remove$/.test(u)) penalties = penalties.filter(x => x.user_id !== b.user_id);
         return json(req, { ok: true });
       }
       if (/\/web\/group\/testtoken123$/.test(u)) return json(req, { ...GROUP, dues_enabled: true });
@@ -2185,6 +2189,22 @@ const WIDTHS = [
       if (s2.penRows !== 4) failures.push(`dues: ${s2.penRows} penalty rows, expected one per IN player (4)`);
       if (s2.colOpts !== 4) failures.push(`dues: collector picker has ${s2.colOpts} options, expected — + 3 members (guests can't collect)`);
       if (s2.overflow > 1) failures.push(`dues: settle card overflows by ${s2.overflow}px at 320`);
+      // Penalties: charge an IN player and someone added by hand, then take
+      // the first one off again.
+      const pen = fn => p.evaluate(fn).then(() => new Promise(r => setTimeout(r, 500)));
+      await pen(() => { document.getElementById("settle-pen").open = true;
+        document.getElementById("pen-tier-1").value = "late15"; document.querySelectorAll(".dues-pen-go")[1].click(); });
+      await pen(() => { const s = document.getElementById("pen-add"); s.value = "0"; s.dispatchEvent(new Event("change", { bubbles: true })); });
+      await pen(() => { document.getElementById("pen-tier-4").value = "late15"; document.querySelectorAll(".dues-pen-go")[4].click(); });
+      const s3 = await p.evaluate(() => ({ open: document.getElementById("settle-pen").open,
+        chips: document.querySelectorAll(".dues-pen-chip").length, rows: document.querySelectorAll(".dues-pen-row").length,
+        overflow: document.documentElement.scrollWidth - window.innerWidth }));
+      if (!s3.open || s3.chips !== 2 || s3.rows !== 5 || s3.overflow > 1) failures.push(`dues: penalties after charging two — ${JSON.stringify(s3)}`);
+      await p.screenshot({ path: process.env.PEN_SHOT || "/dev/null", type: "png", fullPage: true }).catch(() => {});
+      await pen(() => document.querySelector(".dues-pen-chip").click());
+      const off = posts.find(x => x.path === "/game/41/penalty/remove");
+      if (!off || off.body.user_id !== 2 || off.body.tier_name !== "late15") failures.push(`dues: removing a penalty sent ${JSON.stringify(off)}`);
+      if (await p.evaluate(() => document.querySelectorAll(".dues-pen-chip").length) !== 1) failures.push("dues: removed penalty still shown");
       // Same bar as web_device_matrix.js (whose fixtures keep dues off):
       // controls ≥ 40px, fields ≥ 16px text (iOS zooms on smaller).
       const small = await p.evaluate(() => {

@@ -1398,7 +1398,7 @@ async def phase_currency():
         cents = rng.randint(1, owed[v[0]])
         out = await feed(f"/mark_paid {v[1]} {cents // 100}.{cents % 100:02d}", ALICE, chat_id=chat)
         owed[v[0]] -= cents
-        if f"paid ${cents // 100}.{cents % 100:02d}" not in text_of(out):
+        if f"{v[1]} — ${cents // 100}.{cents % 100:02d}" not in text_of(out):
             mismatches.append(f"payment reply: {text_of(out)[:120]!r}")
     for v in voters:
         got = dues_svc.my_dues(chat, v[0])["balance"]

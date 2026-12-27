@@ -336,7 +336,7 @@ async def settle_skip_callback(call):
 
 # ── Guided resolve → penalty panel handoff ────────────────────────────────────
 
-async def _begin_settlement(cid: int, rollcall_id: int, title: str) -> None:
+async def _begin_settlement(cid: int, rollcall_id: int, title: str, mid: int | None = None) -> None:
     """Entry point once a settle target is resolved (freshly ended or already
     sitting unsettled — this function re-reads current state either way, so
     it doesn't need to know which). A 0-IN game gets the cancel/skip card;
@@ -360,12 +360,34 @@ async def _begin_settlement(cid: int, rollcall_id: int, title: str) -> None:
         manager.get_ghost_tracking_enabled(cid) and not row.get("absent_marked")
     )
     from handlers.penalty_panel import send_penalty_panel
-    opened = await send_penalty_panel(cid, rollcall_id, title, ghost_eligible=ghost_eligible)
+    opened = await send_penalty_panel(cid, rollcall_id, title, ghost_eligible=ghost_eligible, mid=mid)
     if not opened:
         # No panel (no tiers configured, or nobody to mark) means no Done tap
         # will ever fire — continue straight to the confirm/subsidy card so
         # the guided flow doesn't silently dead-end here.
-        await show_settle_confirm(cid, rollcall_id, title)
+        await show_settle_confirm(cid, rollcall_id, title, mid=mid)
+
+
+@bot.callback_query_handler(func=lambda call: call.data and call.data.startswith("settle_pen:"))
+async def settle_penalties_callback(call):
+    """⚠️ Edit penalties on the settle card: back to the penalty panel, in
+    the same message — charge someone missed, take a wrong one off."""
+    try:
+        cid = call.message.chat.id
+        if not await _settle_admin_ok(call):
+            return
+        rollcall_id = int(call.data.split(":", 1)[1])
+        row = await _own_game_or_refuse(call, cid, rollcall_id)
+        if row is None:
+            return
+        if _db.get_game_closure(rollcall_id) is not None:
+            await bot.answer_callback_query(call.id, "This game is already settled.", show_alert=True)
+            return
+        await bot.answer_callback_query(call.id)
+        await _begin_settlement(cid, rollcall_id, row.get("title") or "<Empty>", mid=call.message.message_id)
+    except Exception as exc:
+        logging.exception("settle_penalties_callback error")
+        await reply_error(call.message, exc)
 
 
 # ── Confirm / subsidy card ─────────────────────────────────────────────────────
@@ -425,6 +447,8 @@ async def show_settle_confirm(cid: int, rollcall_id: int, title: str, mid: int |
         InlineKeyboardButton("✏️ Custom amount", callback_data=f"settle_custom:{rollcall_id}"),
         InlineKeyboardButton("📦 Collector", callback_data=f"setcol_l:{rollcall_id}"),
     )
+    if _db.get_penalty_tiers(cid):
+        markup.row(InlineKeyboardButton("⚠️ Edit penalties", callback_data=f"settle_pen:{rollcall_id}"))
     markup.row(
         InlineKeyboardButton("✏️ Ground cost", callback_data=f"settle_fee:{rollcall_id}"),
         InlineKeyboardButton("❌ Cancel", callback_data=f"settle_cancel:{rollcall_id}"),
@@ -1274,7 +1298,14 @@ async def mark_paid(message):
                 amount=amount,
                 is_admin=is_admin,
             )
-        await send_md_fallback(cid, result["announcement"])
+        from handlers.payment_panel import post_payment
+        if await post_payment(cid, result):
+            # Added to a message further up: a 👍 on the command says it worked.
+            try:
+                from telebot.types import ReactionTypeEmoji
+                await bot.set_message_reaction(cid, message.message_id, [ReactionTypeEmoji("👍")])
+            except Exception:
+                await bot.send_message(cid, "✅ Recorded.", disable_notification=True)
     except Exception as e:
         await reply_error(message, e)
 
@@ -2499,7 +2530,8 @@ async def self_pay_callback(call):
                                    f"✅ Recorded {_money.fmt(gid, result['amount'])} as paid — thanks!")
         except Exception:
             pass
-        await send_md_fallback(gid, result["announcement"])
+        from handlers.payment_panel import post_payment
+        await post_payment(gid, result)
     except Exception as exc:
         logging.exception("self_pay_callback error")
         await reply_error(call.message, exc)

@@ -30,6 +30,7 @@ a button rendered before another admin's tap could point at a different
 member by the time it is pressed. The key pins the member the button was
 drawn for; the row is re-found by key (inside the write lock for payments).
 """
+import asyncio
 import logging
 import zlib
 from dataclasses import dataclass
@@ -150,6 +151,40 @@ async def send_payment_panel(chat_id: int) -> None:
         _sessions.pop(next(iter(_sessions)))
 
 
+# One "Payments" message per chat, added to as people pay — a message each
+# buried the chat after a game (owner, 2026-12-27). Every payment is still in
+# the group's history, which is what the ledger could be rebuilt from.
+# chat id → {mid, lines, total, at}. In memory: a restart starts a new one.
+_receipts: Dict[int, dict] = {}
+_receipt_locks: Dict[int, asyncio.Lock] = {}
+_RECEIPT_WINDOW_S = 12 * 3600
+_RECEIPT_MAX_CHARS = 3500
+
+
+async def post_payment(cid: int, result: dict) -> bool:
+    """Put one recorded payment (mark_paid / self_paid result) in the chat,
+    without a notification. True when it was added to a message already
+    there — a typed command then still needs its own sign that it worked."""
+    line = result.get("receipt") or result["announcement"]
+    async with _receipt_locks.setdefault(cid, asyncio.Lock()):
+        now = datetime.now().timestamp()
+        book = _receipts.get(cid)
+        if book and now - book["at"] < _RECEIPT_WINDOW_S:
+            lines = book["lines"] + [line]
+            total = book["total"] + (result.get("amount") or 0)
+            text = f"💰 *Payments* — {len(lines)}, {_money.fmt(cid, total)} in all\n" + "\n".join(lines)
+            if len(text) <= _RECEIPT_MAX_CHARS and await safe_edit_text(
+                    cid, book["mid"], text, parse_mode="Markdown"):
+                book.update(lines=lines, total=total)
+                return True
+        # First one, a full or old message, or it can't be edited (deleted).
+        _receipts.pop(cid, None)
+        sent = await send_md_fallback(cid, f"💰 *Payments*\n{line}", disable_notification=True)
+        _receipts[cid] = {"mid": sent.message_id, "lines": [line],
+                          "total": result.get("amount") or 0, "at": now}
+        return False
+
+
 async def _payment_role(call):
     """'admin', 'collector' (anyone who has collected for this group — the
     same people /mark_paid <name> already trusts), or None after refusing."""
@@ -258,7 +293,7 @@ async def payment_panel_callback(call):
                     cid, row["member_name"], actor.id, actor_name,
                     amount=None, is_admin=role == "admin", known_identity=known,
                 )
-            await send_md_fallback(cid, result["announcement"])
+            await post_payment(cid, result)
             await _refresh_list(cid, mid, session)
             await bot.answer_callback_query(call.id, "✅ Marked paid")
 
@@ -330,7 +365,7 @@ async def payment_partial_reply(message):
                 cid, pending["member_name"], uid, actor_name,
                 amount=amount, is_admin=bool(pending.get("is_admin")), known_identity=known,
             )
-        await send_md_fallback(cid, result["announcement"])
+        await post_payment(cid, result)
 
         mid = pending.get("mid")
         session = _sessions.get((cid, mid)) if mid is not None else None

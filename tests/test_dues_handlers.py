@@ -942,7 +942,7 @@ class TestBeginSettlementHandoff(unittest.IsolatedAsyncioTestCase):
                    new=AsyncMock(return_value=False)), \
              patch("handlers.dues.show_settle_confirm", new=AsyncMock()) as confirm:
             await _begin_settlement(100, 42, "Sunday")
-        confirm.assert_awaited_once_with(100, 42, "Sunday")
+        confirm.assert_awaited_once_with(100, 42, "Sunday", mid=None)
 
     async def test_waits_for_done_tap_when_panel_opened(self):
         from handlers.dues import _begin_settlement

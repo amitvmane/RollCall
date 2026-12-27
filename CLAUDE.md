@@ -350,6 +350,13 @@ both surfaces; `services/ghost.recorded(rollcall_id)` is who already is one —
 marking never counts them twice, forgiving never forgives them (every
 `forgive_attendees` call passes the game id), the review shows them ticked
 and locked, and a no-show is never also late.
+The penalty list holds who was IN, plus who was charged or added by hand
+(`dues.penalty_addable`; penalty only, no game share, never a late arrival).
+What a game still charges is `dues.standing_penalties` (net per person and
+tier); `dues.drop_penalty` is the only way one comes off — opposite dues and
+fund rows, plus the late mark, and the no-show while its review is open.
+Payments go through `payment_panel.post_payment` on every surface: one silent
+message per chat, edited for 12 h; if it can't be edited a new one is sent.
 
 ## Dues & Treasury ledger rule
 

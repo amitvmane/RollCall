@@ -747,6 +747,8 @@ body.tg-mode .comment-input{background:var(--card);color:var(--text);border-colo
 .dues-step .btn{padding:8px;border-radius:8px;margin-top:6px}
 .dues-pen-row{display:flex;gap:6px;align-items:center;padding:4px 0}
 .dues-pen-row>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dues-pen-row>span:has(.dues-pen-chip){white-space:normal}
+.dues-pen-chip{border:1px solid var(--border);background:var(--bg);color:var(--text);border-radius:8px;font:inherit;font-size:.74rem;padding:4px 8px;min-height:40px;cursor:pointer}
 .dues-pen-row .btn{margin-top:0;padding:6px 10px;font-size:.78rem}
 .linklike{background:none;border:none;color:var(--accent,var(--sub));text-decoration:underline;cursor:pointer;font-size:.75rem;padding:0 0 0 4px}
 .dues-close-preview{background:var(--bg);border-radius:8px;padding:12px;margin:8px 0;font-size:.82rem}

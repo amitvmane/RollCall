@@ -235,6 +235,8 @@ class IntegrationBase(unittest.IsolatedAsyncioTestCase):
         self.bs._pending_overrides.clear()
         self.bs._pending_subsidy_input.clear()
         self.bs._pending_payment_input.clear()
+        from handlers import payment_panel as _pay
+        _pay._receipts.clear()
         self.bs._pending_cancel_reason.clear()
         self.bs._rate_limits.clear()
         self.bs._buzz_cooldowns.clear()

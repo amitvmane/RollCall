@@ -5547,7 +5547,7 @@ function renderMemberDues(){
         const isCr=e.amount<0;
         const amtCls=isCr?"credit":"owed";
         const sign=isCr?"−":"";
-        const typeLabel=_entryTypeLabel(e.entry_type);
+        const typeLabel=e.entry_type==="penalty"&&e.amount<0?"Penalty removed":_entryTypeLabel(e.entry_type);
         const date=(e.created_at||"").slice(0,10);
         return `<tr><td>${esc(typeLabel)}<br/><span style="font-size:.72rem;color:var(--sub)">${esc(date)}</span></td><td class="${amtCls}">${sign}${esc(_money(Math.abs(e.amount)))}</td></tr>`;
       }).join("");
@@ -5567,7 +5567,7 @@ function renderMemberDues(){
 }
 
 function _entryTypeLabel(t){
-  const map={share:"Game share",adhoc:"Late joiner",penalty_late:"Late penalty",
+  const map={share:"Game share",adhoc:"Late joiner",penalty:"Penalty",penalty_late:"Late penalty",
     penalty_ditch:"No-show penalty",payment:"Payment",waiver:"Waiver",
     reimbursement:"Reimbursement",cancel_credit:"Reversal",adjustment:"Adjustment"};
   return map[t]||t;
@@ -5717,6 +5717,8 @@ function renderCloseGame(){
   }
   el.innerHTML=html;
   el.querySelectorAll(".dues-reverse").forEach(b=>b.addEventListener("click",()=>reverseGame(+b.dataset.id,b.dataset.title)));
+  el.querySelector("#settle-pen")?.addEventListener("toggle",e=>{_penOpen=e.target.open;});
+  el.querySelectorAll(".dues-pen-chip").forEach(b=>b.addEventListener("click",()=>removePenalty(+b.dataset.j)));
   el.querySelectorAll(".dues-pen-go").forEach(b=>b.addEventListener("click",()=>chargePenalty(+b.dataset.i)));
 }
 
@@ -5741,9 +5743,15 @@ function _settleGameHtml(p){
       <div class="dues-close-preview-row"><span style="color:var(--sub);font-size:.77rem" id="preview-remainder">→ Fund +${esc(_money(p.remainder))} rounding</span></div>
     </div>`;
   if(p.tiers&&p.tiers.length&&p.players.length){
+    const people=_penPeople(p);
     const opts=p.tiers.map(t=>`<option value="${esc(t.name)}">${esc(t.name)} · ${esc(_money(t.amount))}</option>`).join("");
-    h+=`<details class="dues-step"><summary>⚠️ Penalties</summary>`+
-      p.players.map((pl,i)=>`<div class="dues-pen-row"><span>${esc(pl.member_name)}</span><select class="dues-select" id="pen-tier-${i}"><option value="">—</option>${opts}</select><button class="btn btn-secondary dues-pen-go" data-i="${i}">Charge</button></div>`).join("")+
+    const n=(p.penalties||[]).length;
+    const more=(p.others||[]).filter(o=>!people.some(x=>_samePerson(x,o)));
+    h+=`<details class="dues-step"${_penOpen?" open":""} id="settle-pen"><summary>⚠️ Penalties${n?` (${n})`:""}</summary>`+
+      people.map((pl,i)=>`<div class="dues-pen-row"><span>${esc(pl.member_name)}${pl.added?' <small style="color:var(--sub)">(not IN)</small>':""}${
+        (p.penalties||[]).map((x,j)=>_samePerson(x,pl)?` <button class="dues-pen-chip" data-j="${j}" aria-label="Remove ${esc(x.tier)} from ${esc(pl.member_name)}">${esc(x.tier)} ${esc(_money(x.amount))} ✕</button>`:"").join("")}</span><select class="dues-select" id="pen-tier-${i}"><option value="">—</option>${opts}</select><button class="btn btn-secondary dues-pen-go" data-i="${i}">Charge</button></div>`).join("")+
+      (more.length?`<select id="pen-add" class="dues-select" aria-label="Add someone who wasn't IN" data-on-change="addPenaltyPerson"><option value="">➕ Add someone who wasn't IN…</option>${
+        more.map(o=>`<option value="${(p.others||[]).indexOf(o)}">${esc(o.member_name)}${o.guest?" (guest)":""}</option>`).join("")}</select>`:"")+
       `</details>`;
   }
   const can=p.players.filter(pl=>pl.user_id!=null);
@@ -5791,15 +5799,50 @@ window.saveSettleFee=async function(){
   catch(e){toast(e.message,4000);}
 };
 
+// Who the penalty list shows: the players who were IN, anyone already
+// charged, and whoever the admin added (kept per game until it's settled).
+let _penAdded={},_penOpen=false;
+function _samePerson(a,b){
+  return a.user_id!=null||b.user_id!=null?a.user_id===b.user_id
+    :(a.member_name||"").toLowerCase()===(b.member_name||"").toLowerCase();
+}
+function _penPeople(p){
+  const out=p.players.slice();
+  for(const x of[...(p.penalties||[]),...(_penAdded[p.rollcall_id]||[])])
+    if(!out.some(y=>_samePerson(x,y)))out.push({user_id:x.user_id,member_name:x.member_name,added:true});
+  return out;
+}
+window.addPenaltyPerson=function(){
+  const p=_settleGame;const v=document.getElementById("pen-add")?.value;
+  const o=p&&v!==""&&(p.others||[])[+v];
+  if(!o)return;
+  (_penAdded[p.rollcall_id]=_penAdded[p.rollcall_id]||[]).push(o);
+  _penOpen=true;renderCloseGame();
+};
+const _penBody=(tier,pl)=>({tier_name:tier,...(pl.user_id!=null?{user_id:pl.user_id}:{proxy_name:pl.member_name})});
+async function _penReload(){
+  _penOpen=true;
+  _duesSummaryData=await _duesGet("/summary");renderBalancesTable();
+  await loadSettle();
+}
+window.removePenalty=async function(j){
+  const p=_settleGame;const x=p&&(p.penalties||[])[j];
+  if(!x)return;
+  try{
+    const r=await _duesPost(`/game/${p.rollcall_id}/penalty/remove`,_penBody(x.tier,x));
+    toast(`↩️ ${x.tier} taken off ${x.member_name}${r&&r.no_show_removed?" · no longer a no-show":""}`,3000);
+    await _penReload();
+  }catch(e){toast(e.message,4000);}
+};
+
 window.chargePenalty=async function(i){
-  const p=_settleGame;const pl=p&&p.players[i];
+  const p=_settleGame;const pl=p&&_penPeople(p)[i];
   const tier=document.getElementById(`pen-tier-${i}`)?.value;
   if(!pl||!tier){toast("Pick a penalty first.",2500);return;}
   try{
-    const r=await _duesPost(`/game/${p.rollcall_id}/penalty`,{tier_name:tier,...(pl.user_id!=null?{user_id:pl.user_id}:{proxy_name:pl.member_name})});
+    const r=await _duesPost(`/game/${p.rollcall_id}/penalty`,_penBody(tier,pl));
     toast(`⚠️ ${tier} charged to ${pl.member_name}${r&&r.no_show_recorded?" · 👻 recorded as a no-show":""}`,3000);
-    const sel=document.getElementById(`pen-tier-${i}`);if(sel)sel.value="";
-    _duesSummaryData=await _duesGet("/summary");renderBalancesTable();
+    await _penReload();
   }catch(e){toast(e.message,4000);}
 };
 

@@ -283,6 +283,21 @@ def apply_marking(chat_id: int, rollcall_id: int, selected: set, candidate_rows:
     return lines
 
 
+def unmark(chat_id: int, rollcall_id: int, ident) -> bool:
+    """Undo recorded() for one person — the no-show penalty was taken off
+    while the game's review is still open. False when they weren't marked."""
+    if ident not in recorded(rollcall_id):
+        return False
+    import db
+    if isinstance(ident, int):
+        db.delete_ghost_event(rollcall_id, user_id=ident)
+        decrement_ghost_count(chat_id, ident)
+    else:
+        db.delete_ghost_event(rollcall_id, proxy_name=ident)
+        decrement_ghost_count(chat_id, -1, proxy_name=ident)
+    return True
+
+
 def forgive_attendees(chat_id: int, rollcall_id: int, in_users: list, selected: set) -> int:
     """Forgive one past absence for every IN member NOT marked a no-show.
 

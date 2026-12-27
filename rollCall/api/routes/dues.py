@@ -133,6 +133,15 @@ async def _announce(chat_id: int, text: Optional[str]) -> None:
         )
 
 
+async def _post_payment(chat_id: int, result: dict) -> None:
+    """A payment goes in the chat's one quiet Payments message, as on Telegram."""
+    try:
+        from handlers.payment_panel import post_payment
+        await post_payment(chat_id, result)
+    except Exception:
+        log.exception("payment message failed for chat %s — group history is missing it", chat_id)
+
+
 async def _after_settle(chat_id: int, result: dict, rc_number: int = 0) -> None:
     """What follows a settle on Telegram follows one made here too (one
     implementation — handlers.dues._finish_settle_dues): the announcement,
@@ -176,6 +185,21 @@ def _in_player_identity(rollcall_id: int, user_id, proxy_name):
         elif user_id is not None and u.get("user_id") == user_id:
             return user_id, (u.get("first_name") or str(user_id))
     raise HTTPException(status_code=404, detail="They weren't IN for this game.")
+
+
+def _penalty_person(chat_id: int, rollcall_id: int, user_id, proxy_name) -> dict:
+    """Who a penalty names: an IN player, or someone an admin added by hand
+    (services.dues.penalty_addable — this group's people only)."""
+    try:
+        ident, name = _in_player_identity(rollcall_id, user_id, proxy_name)
+        return {"_identity": ident, "member_name": name}
+    except HTTPException:
+        for o in dues_svc.penalty_addable(chat_id, rollcall_id):
+            if (o["user_id"] == user_id if user_id is not None else
+                    o["user_id"] is None and proxy_name
+                    and o["member_name"].lower() == proxy_name.strip().lower()):
+                return o
+        raise HTTPException(status_code=404, detail="That person isn't in this group.")
 
 
 # ── Read endpoints ────────────────────────────────────────────────────────────
@@ -486,7 +510,7 @@ async def mark_paid(
             chat_id, body.member_name, actor_uid, actor_name,
             amount=body.amount, is_admin=is_admin, known_identity=known,
         )
-    await _announce(chat_id, result.get("announcement"))
+    await _post_payment(chat_id, result)
     return result
 
 
@@ -624,7 +648,7 @@ async def game_fee(
 
 @router.post(
     "/web/group/{group_token}/dues/game/{rollcall_id}/penalty",
-    summary="Charge a penalty tier to one IN player of an unsettled game (admin only)",
+    summary="Charge a penalty tier to one person for an unsettled game (admin only)",
 )
 async def game_penalty(
     rollcall_id: int,
@@ -639,9 +663,9 @@ async def game_penalty(
     ghost_noted = False
     async with _mgr.get_chat_write_lock(chat_id):
         preview = dues_svc.game_preview(chat_id, rollcall_id)   # this group's, ended, unsettled
-        ident, name = _in_player_identity(rollcall_id, body.user_id, body.proxy_name)
-        res = dues_svc.charge_tier(chat_id, rollcall_id, body.tier_name,
-                                   [{"member_name": name, "_identity": ident}],
+        player = _penalty_person(chat_id, rollcall_id, body.user_id, body.proxy_name)
+        ident, name = player["_identity"], player["member_name"]
+        res = dues_svc.charge_tier(chat_id, rollcall_id, body.tier_name, [player],
                                    actor_uid, actor_name)
         # The no-show penalty is also the no-show, as on Telegram's penalty
         # panel — while this game's review is still open (after it, the
@@ -649,8 +673,10 @@ async def game_penalty(
         # and never forgives them (services.ghost.recorded).
         if not res["errors"] and res["tier"].get("is_ditch") and preview["review_open"]:
             from services import ghost as ghost_svc
-            ghost_svc.apply_marking(chat_id, rollcall_id, {ident}, ghost_svc.candidates(rollcall_id))
-            ghost_noted = True
+            rows = ghost_svc.candidates(rollcall_id)
+            if ident in {r["proxy_name"] if r.get("proxy_name") is not None else r.get("user_id") for r in rows}:
+                ghost_svc.apply_marking(chat_id, rollcall_id, {ident}, rows)
+                ghost_noted = True
     if res["errors"]:
         raise res["errors"][0][1]
     tier = res["tier"]
@@ -661,6 +687,30 @@ async def game_penalty(
     await _announce(chat_id, announcement)
     return {"member_name": name, "tier_name": tier["name"], "amount": tier["amount"],
             "no_show_recorded": ghost_noted, "announcement": announcement}
+
+
+@router.post(
+    "/web/group/{group_token}/dues/game/{rollcall_id}/penalty/remove",
+    summary="Take a penalty off an unsettled game (admin only)",
+)
+async def game_penalty_remove(
+    rollcall_id: int,
+    body: DuesGamePenaltyRequest,
+    group_token: str = Path(...),
+) -> dict:
+    chat = _resolve_chat(group_token)
+    _require_dues(chat)
+    chat_id = int(chat["chat_id"])
+    actor_uid = await _require_admin(chat_id, body.id_token)
+    if body.user_id is None and not body.proxy_name:
+        raise HTTPException(status_code=422, detail="Say whose penalty to remove.")
+    async with _mgr.get_chat_write_lock(chat_id):
+        result = dues_svc.drop_penalty(
+            chat_id, rollcall_id, body.tier_name, body.user_id, body.proxy_name or str(body.user_id),
+            actor_uid, _actor_name(chat_id, actor_uid))
+    from utils.text import esc_md
+    await _announce(chat_id, f"↩️ Penalty *{esc_md(result['tier_name'])}* taken off: {esc_md(result['member_name'])}")
+    return result
 
 
 @router.post(
@@ -934,7 +984,7 @@ async def self_paid(
     result = dues_svc.self_paid(
         chat_id, actor_uid, actor_name, amount=body.amount,
     )
-    await _announce(chat_id, result.get("announcement"))
+    await _post_payment(chat_id, result)
     return result
 
 

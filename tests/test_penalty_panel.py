@@ -104,7 +104,7 @@ class TestPenaltyPanelTierExclusivity(unittest.IsolatedAsyncioTestCase):
         ledger = []
         def _charge(chat_id, tier, name, *a, **k):
             ledger.append({"chat_id": chat_id, "entry_type": "penalty", "memo": tier,
-                           "user_id": 1 if name == "Alice" else 2, "member_name": name})
+                           "user_id": 1 if name == "Alice" else 2, "member_name": name, "amount": 50})
         with patch("handlers.penalty_panel.dues_svc.mark_penalty", side_effect=_charge) as mp, \
              patch("handlers.penalty_panel.db.get_dues_entries_for_rollcall", side_effect=lambda rc: list(ledger)), \
              patch("services.dues.db.get_penalty_tier", side_effect=lambda c, n: next(t for t in self.tiers if t["name"] == n)), \

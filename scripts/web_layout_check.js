@@ -2214,7 +2214,7 @@ const WIDTHS = [
       await fits("to do"); await shot("1-todo");
       await p.evaluate(() => window.toggleDuesLedger());
 
-      // Someone in credit: said in words, with why (owner: "Shiva ₹150 cr").
+      // Someone in credit: said in words, with why (owner: "₹150 cr" told nobody anything).
       const cr = await p.evaluate(() => [...document.querySelectorAll("#dues-balances-body tr")].map(r => r.textContent).find(t => /Sam/.test(t)) || "");
       if (!/₹50 in credit/.test(cr) || !/paid ₹300 when ₹250 was owed/.test(cr)) failures.push(`dues: a credit reads "${cr}"`);
       // More than they owe is stopped once, and nothing is sent.

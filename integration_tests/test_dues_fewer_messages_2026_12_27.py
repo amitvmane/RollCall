@@ -1,6 +1,6 @@
 """People who paid don't end up with a credit nobody can explain, both surfaces
 list the same people, and a game posts one message (owner, 2026-12-27:
-"Shiva ₹150 cr … he paid, still shown this", "do not spam them")."""
+a paid-up player still shown as "₹150 cr", "do not spam them")."""
 import asyncio
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -88,6 +88,34 @@ class TestNoCreditByAccident(_Dues):
         await self.tap(self.button("pay_partial:"))
         await self.tap(self.button("pay_back:"))
         self.assertFalse(self.pay._is_payment_reply(self.msg("100", ADMIN_USER)))
+
+
+class TestRepeatedTaps(_Dues):
+
+    async def test_marking_saving_and_paying_twice_charges_once(self):
+        """Tapped again and again while marking penalties: one penalty, one
+        payment, nothing left over."""
+        rc = await self._ended_game("Turf", "300", USERS[:3])
+        fund = db.get_fund_balance(CHAT_ID)
+        who = {"_identity": A["id"], "member_name": "User1"}
+        for tier in ("ditch", "ditch", "late_short", "ditch", "ditch"):
+            dues_svc.save_penalties(CHAT_ID, rc, [(who, tier)], 1, "Admin")
+        self.assertEqual((self._balance(A["id"]), db.get_fund_balance(CHAT_ID) - fund), (200, 200))
+        await self.tap("dueshub:owe")
+        full = f"pay_full:0:u{A['id']}"
+        for _ in range(3):
+            await self.tap(full)
+        self.assertEqual(self._balance(A["id"]), 0)
+
+    async def test_clearing_a_credit_that_was_never_paid(self):
+        """Charged twice, both marked paid, one charge taken off: /adjust_dues
+        with the credit's amount brings it to zero and leaves the fund alone."""
+        charge(A, 300)
+        paid(A)
+        charge(A, -150)
+        fund = db.get_fund_balance(CHAT_ID)
+        await self.h.adjust_dues(self.msg("/adjust_dues User1 150 correction", ADMIN_USER))
+        self.assertEqual((self._balance(A["id"]), db.get_fund_balance(CHAT_ID)), (0, fund))
 
 
 class TestCreditIsExplained(_Dues):

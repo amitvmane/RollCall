@@ -232,11 +232,12 @@ def set_currency(chat_id: int, code: str, admin_uid: int, admin_name: str) -> di
         raise incorrectParameter(
             f"This group already has money on record in {old}, so its currency can't change "
             "(the ledger is permanent and every amount is stored in that currency).")
-    old_sym, old_dec, old_step = _money.CURRENCIES[old]
-    new_sym, new_dec, new_step = _money.CURRENCIES[code]
-    db.update_chat_settings(chat_id, currency=code, dues_round_step=_money.default_step(code))
+    old_dec, old_step = _money.decimals(chat_id), _money.CURRENCIES[old][2]
+    tiers = db.get_penalty_tiers(chat_id) or []      # read in the old currency
+    step = _money.default_step(code, exact=db.get_or_create_chat(chat_id).get("paise") == 1)
+    db.update_chat_settings(chat_id, currency=code, dues_round_step=step)
     _money.forget(chat_id)
-    tiers = db.get_penalty_tiers(chat_id) or []
+    new_dec, new_step = _money.decimals(chat_id), _money.CURRENCIES[code][2]
     for t in tiers:
         whole_old = int(t["amount"]) / 10 ** old_dec
         whole_new = max(1, round(whole_old * new_step / old_step))
@@ -249,7 +250,27 @@ def set_currency(chat_id: int, code: str, admin_uid: int, admin_name: str) -> di
     return {"currency": code, "changed": True,
             "announcement": (f"💱 Currency set to {code} ({_money.symbol(chat_id)}). "
                              f"Amounts can have {_money.decimals(chat_id)} decimal(s); "
-                             f"rounding step {_money.fmt(chat_id, _money.default_step(code))}.{note}")}
+                             f"rounding step {round_text(chat_id, step)}.{note}")}
+
+
+def clear_treasury_upi(chat_id: int, admin_uid: int, admin_name: str) -> dict:
+    """Penalties and fund money go to the group's address again."""
+    db.update_chat_settings(chat_id, treasury_upi=None)
+    db.log_admin_action(chat_id, admin_uid, admin_name, "set_treasury_upi", details="cleared")
+    return {"treasury_upi": None, "announcement": "🏦 Penalties and fund money now go to the group's payment address."}
+
+
+def set_weekly(chat_id: int, what: str, on: bool, admin_uid: int, admin_name: str) -> None:
+    """The Sunday posts: what="nudge" (reminder + DMs, /dues_nudges) or
+    "report" (balances snapshot, /dues_report)."""
+    column = {"nudge": "dues_weekly_nudge", "report": "dues_report_enabled"}[what]
+    db.update_chat_settings(chat_id, **{column: 1 if on else 0})
+    db.log_admin_action(chat_id, admin_uid, admin_name, column, details="on" if on else "off")
+
+
+def round_text(chat_id: int, step: int) -> str:
+    """How a share is rounded, in words: "₹10", or exact."""
+    return "exact (to the paisa)" if step == 1 and _money.in_paise(chat_id) else _money.fmt(chat_id, step)
 
 
 def set_round_step(chat_id: int, step: int, admin_uid: int, admin_name: str) -> dict:
@@ -258,7 +279,7 @@ def set_round_step(chat_id: int, step: int, admin_uid: int, admin_name: str) -> 
         raise incorrectParameter("Round step must be a positive integer.")
     db.update_chat_settings(chat_id, dues_round_step=step)
     db.log_admin_action(chat_id, admin_uid, admin_name, "set_round_step", details=str(step))
-    return {"dues_round_step": step, "announcement": f"⚙️ Round step set to {_money.fmt(chat_id, step)}"}
+    return {"dues_round_step": step, "announcement": f"⚙️ Round step set to {round_text(chat_id, step)}"}
 
 
 def get_dues_settings(chat_id: int) -> dict:
@@ -269,6 +290,9 @@ def get_dues_settings(chat_id: int) -> dict:
         "treasury_upi": row.get("treasury_upi"),
         "dues_round_step": row.get("dues_round_step") or 10,
         "dues_self_paid_mode": row.get("dues_self_paid_mode") or "auto",
+        "weekly_nudge": bool(row.get("dues_weekly_nudge")),
+        "weekly_report": bool(row.get("dues_report_enabled")),
+        "collector_rotation": bool(row.get("collector_rotation")),
     }
 
 
@@ -1799,18 +1823,26 @@ def add_adhoc(
     token: str,
     admin_uid: int,
     admin_name: str,
+    rollcall_id: int | None = None,
+    known_identity: int | str | None = None,
 ) -> dict:
-    """Charge a late-joining player the most recent closure's per-head fee.
+    """Charge a late-joining player a settled game's per-head fee: the most
+    recent one, or exactly rollcall_id (the web picks both by id).
 
     Also adds a fund 'adjustment' matching per_head so the fund accounts for
     the extra income.
     """
-    closure = db.get_latest_game_closure(chat_id)
-    if closure is None:
+    closure = db.get_game_closure(rollcall_id) if rollcall_id else db.get_latest_game_closure(chat_id)
+    if closure is None or closure["chat_id"] != chat_id:
         raise duesNothingToClose("No closed game found. Close a game first with /settle_dues.")
 
-    all_names = _known_proxy_names(chat_id)
-    member = _resolve_member(chat_id, token, dues_names=all_names)
+    if known_identity is not None:
+        member = _canonicalize_member(chat_id, known_identity if isinstance(known_identity, int) else None,
+                                      token if isinstance(known_identity, int) else known_identity)
+        if _charged_for(chat_id, closure["rollcall_id"], member["user_id"], member["member_name"]):
+            raise incorrectParameter(f"{member['member_name']} is already charged for this game.")
+    else:
+        member = _resolve_member(chat_id, token, dues_names=_known_proxy_names(chat_id))
     per_head = closure["per_head"]
     rc_id = closure["rollcall_id"]
 
@@ -1831,6 +1863,19 @@ def add_adhoc(
         "per_head": per_head,
         "announcement": f"➕ Ad-hoc: {_esc_md(member['member_name'])} joined '{_esc_md(closure['title'])}' → {_money.fmt(chat_id, per_head)}",
     }
+
+
+def _charged_for(chat_id: int, rollcall_id: int, user_id, member_name: str) -> bool:
+    want = ledger_key(chat_id, user_id, member_name)
+    return any(n["net"] > 0 and ledger_key(chat_id, n["user_id"], n["member_name"]) == want
+               for n in _game_nets(rollcall_id, _GAME_CHARGE_TYPES).values())
+
+
+def adhoc_addable(chat_id: int, rollcall_id: int) -> list[dict]:
+    """Who can still be added to a settled game: not IN, not charged for it."""
+    charged = {ledger_key(chat_id, n["user_id"], n["member_name"])
+               for n in _game_nets(rollcall_id, _GAME_CHARGE_TYPES).values() if n["net"] > 0}
+    return [o for o in penalty_addable(chat_id, rollcall_id) if o["_key"] not in charged]
 
 
 # ── Per-game ledger nets ──────────────────────────────────────────────────────
@@ -2333,12 +2378,26 @@ def import_dues(
     for p in parsed:
         applied.append(adjust_dues(chat_id, p["name"], p["amount"], p["reason"],
                                     admin_uid, admin_name))
+
+    def money_signed(n):
+        return f"{'+' if n > 0 else '−'}{_money.fmt(chat_id, abs(n))}"
+    new_names = [a["member_name"] for a in applied if a["is_new_name"]]
+    msg = [f"🧾 *Dues imported* — {len(applied)} entr{'y' if len(applied) == 1 else 'ies'}, "
+           f"net *{_money.fmt(chat_id, sum(a['amount'] for a in applied))}*",
+           "\n".join(f"  • {_esc_md(a['member_name'])} — {money_signed(a['amount'])} "
+                     f"→ balance {_money.fmt(chat_id, a['balance'])}" for a in applied)]
+    if new_names:
+        msg.append("\n_New names (no prior history): " + ", ".join(_esc_md(n) for n in new_names)
+                   + "._ _Merge any misspellings in the web panel._")
+    msg.append("\n_Balances only — the fund is unchanged. Use /fund\\_topup "
+               "if you also want collected cash reflected in the fund._")
     return {
+        "announcement": "\n".join(msg),
         "preview": False,
         "entries": applied,
         "total": sum(a["amount"] for a in applied),
         "count": len(applied),
-        "new_names": [a["member_name"] for a in applied if a["is_new_name"]],
+        "new_names": new_names,
     }
 
 

@@ -1159,6 +1159,17 @@ body.tg-mode .brand-group-sel{background:rgba(127,127,127,.16);color:var(--text)
 .og-add input,.og-add select{font-size:16px}
 .og-name a{display:inline-block;min-height:40px;line-height:40px}
 .dues-select{min-height:40px}
+.dues-wide{width:100%;padding:10px;border-radius:10px;margin-top:8px;min-height:44px}
+.dues-set-h{margin-top:20px}
+.dues-settings-row>div:first-child{min-width:0;overflow-wrap:anywhere;padding-right:8px}
+.dues-settings-input,.dues-fund-form input,.dues-import{font-size:16px;min-height:40px}
+.dues-settings-row .admin-toggle{flex:none}
+.dues-tier-acts{display:flex;gap:6px;flex:none}
+.dues-tier-acts .btn{width:auto;min-width:40px;min-height:40px;padding:6px 10px}
+.dues-check{display:flex;align-items:center;gap:8px;min-height:40px;font-size:.85rem}
+.dues-import{width:100%;box-sizing:border-box;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;background:var(--card);color:var(--text);font-family:inherit}
+.dues-addto,.dues-reverse{min-height:40px;padding:6px 10px;font-size:.78rem;flex:1}
+.dues-game-acts{display:flex;gap:8px;margin-top:6px}
 .dues-pen-row .btn,.dues-step .btn,.dues-more-row .dues-act{min-height:40px}
 .dues-tbl .dues-more-btn{min-height:40px;min-width:40px}
 .linklike{min-height:40px;min-width:40px}

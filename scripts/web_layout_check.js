@@ -2125,12 +2125,13 @@ const WIDTHS = [
     p.on("request", req => {
       const u = req.url().split("?")[0];
       if (!req.url().startsWith(BASE)) return req.respond({ status: 200, contentType: "text/plain", body: "" });
-      if (req.method() === "POST" && /\/dues\//.test(u)) {
+      if (req.method() !== "GET" && /\/dues\//.test(u)) {
         posts.push({ path: u.replace(/.*\/dues/, ""), body: JSON.parse(req.postData() || "{}") });
         if (/\/game\/41\/fee$/.test(u)) feeSet = true;
         const b = posts[posts.length - 1].body;
         if (/\/penalty$/.test(u)) penalties = [...penalties, { user_id: b.user_id, member_name: b.user_id === 9 ? "Zed" : "Priya Ramaswamy-Krishnan", tier: b.tier_name, amount: 50 }];
         if (/\/penalty\/remove$/.test(u)) penalties = penalties.filter(x => x.user_id !== b.user_id);
+        if (/\/import$/.test(u)) return json(req, { count: 1, total: 300, entries: [{ member_name: "Zara", amount: 300, reason: "" }] });
         return json(req, { ok: true });
       }
       if (/\/web\/group\/testtoken123$/.test(u)) return json(req, { ...GROUP, dues_enabled: true });
@@ -2139,7 +2140,7 @@ const WIDTHS = [
         payees: [{ amount: 250, upi: "coll@okaxis", receiver_uid: 2, receiver_name: "Priya", parts: [{ rollcall_id: 37, label: "Last Sunday", amount: 250 }] },
                  { amount: 50, upi: "fund@ybl", receiver_uid: null, receiver_name: null, parts: [{ rollcall_id: null, label: "Penalties", amount: 50 }] }], dues_self_paid_mode: "auto" });
       if (/\/dues\/fund$/.test(u)) return json(req, { fund_balance: 500 });
-      if (/\/dues\/settings$/.test(u)) return json(req, { upi_vpa: "group@upi", dues_round_step: 10, dues_self_paid_mode: "auto", currency: { code: "INR", symbol: "₹", decimals: 0 } });
+      if (/\/dues\/settings$/.test(u)) return json(req, { upi_vpa: "group@upi", treasury_upi: "fund@ybl", weekly_nudge: true, dues_round_step: 10, dues_self_paid_mode: "auto", currency: { code: "INR", symbol: "₹", decimals: 0 } });
       if (/\/dues\/summary$/.test(u)) return json(req, { fund_balance: 500, balances: [
         { member_name: "Amit", balance: 300, user_id: 1 }, { member_name: "Ravi K", balance: 150, user_id: null },
         { member_name: "Sam", balance: -50, user_id: 4 }] });
@@ -2147,7 +2148,10 @@ const WIDTHS = [
                                                                    { rollcall_id: 39, title: "Wednesday", ended_at: "2030-09-03 21:00" }] });
       if (/\/dues\/closures$/.test(u)) return json(req, { closures: [{ rollcall_id: 37, title: "Last Sunday", per_head: 250, in_count: 12, closed_at: "2030-08-30 15:00" }] });
       if (/\/dues\/game\/41$/.test(u)) return json(req, game());
-      if (/\/dues\/tiers$/.test(u)) return json(req, { tiers: [] });
+      if (/\/dues\/tiers$/.test(u)) return json(req, { tiers: [{ name: "late15", amount: 75, late_minutes_threshold: 15, description: "15 to 30 minutes late" }, { name: "ditch", amount: 200, is_ditch: true }] });
+      if (/\/dues\/fund\/history$/.test(u)) return json(req, { total: 1, transactions: [{ txn_type: "expense", amount: -120, description: "Shuttles", created_at: "2030-09-01" }] });
+      if (/\/dues\/game\/37\/addable$/.test(u)) return json(req, { per_head: 250, people: [{ user_id: 9, member_name: "Zed", label: "Zed" }] });
+      if (/\/dues\/new-season$/.test(u)) return json(req, { members: 3, owed_total: 450, credit_total: 50, fund_balance: 500 });
       if (/\/dues\/qr-token$/.test(u)) return json(req, { token: "t" });
       if (/\/dues\/payees$/.test(u)) return json(req, { payees: [
         { amount: 250, upi: "coll@okaxis", receiver_uid: 2, receiver_name: "Priya", parts: [] }, { amount: 50, upi: "fund@ybl", receiver_uid: null, receiver_name: null, parts: [] }] });
@@ -2254,6 +2258,61 @@ const WIDTHS = [
       // stayed disabled after the first success until a reload).
       if (!w || w.body.proxy_name !== "Ravi K" || w.body.amount !== 50 || w.body.reason !== "rain")
         failures.push(`dues: waive on a guest row (after closing a game) sent ${JSON.stringify(w)}`);
+    }
+    if (ready) {
+      // Settings: every one Telegram has. Nothing small, nothing sideways at 320.
+      const wait = ms => new Promise(r => setTimeout(r, ms));
+      await p.evaluate(() => { window.confirm = () => true;
+        document.getElementById("dues-settings-body").classList.remove("hidden");
+        document.getElementById("dues-fund-admin-body").classList.remove("hidden"); });
+      const st = await p.evaluate(() => {
+        const b = document.getElementById("dues-settings-body"), small = [];
+        window.editTier(0);
+        document.querySelectorAll("#dues-settings-body details").forEach(d => { d.open = true; });
+        for (const el of b.querySelectorAll("button, select, textarea, input:not([type=checkbox])")) {
+          const r = el.getBoundingClientRect();
+          if (!r.width) continue;
+          if (Math.min(r.width, r.height) < 40) small.push(`${el.id || el.className} ${Math.round(r.width)}x${Math.round(r.height)}`);
+          if (/INPUT|TEXTAREA|SELECT/.test(el.tagName) && parseFloat(getComputedStyle(el).fontSize) < 16) small.push(`${el.id} zooms`);
+        }
+        return { small, over: document.documentElement.scrollWidth - innerWidth, treasury: document.getElementById("settings-treasury")?.value,
+          tiers: b.querySelectorAll(".dues-tier-edit").length, nudge: document.getElementById("settings-weekly_nudge")?.checked,
+          mins: document.getElementById("tier-mins").value, fixedName: document.getElementById("tier-name").readOnly };
+      });
+      if (st.small.length || st.over > 1 || st.treasury !== "fund@ybl" || st.tiers !== 2 || !st.nudge || st.mins !== "15" || !st.fixedName)
+        failures.push(`dues settings: ${JSON.stringify(st)}`);
+      await p.screenshot({ path: process.env.SET_SHOT || "/dev/null", type: "png", fullPage: true }).catch(() => {});
+      await p.evaluate(() => { document.getElementById("tier-amount").value = "80"; window.saveTier(); });
+      await wait(400);
+      await p.evaluate(() => { const t = document.getElementById("settings-weekly_report"); t.checked = true; t.dispatchEvent(new Event("change", { bubbles: true })); });
+      await wait(300);
+      await p.evaluate(() => { document.getElementById("import-text").value = "Zara 300"; window.importDues(); window.loadFundHistory(); });
+      await wait(700);
+      const hist = await p.evaluate(() => document.getElementById("fund-history").innerText);
+      await p.evaluate(() => window.addToGame(37, "Last Sunday"));
+      await wait(300);
+      await p.evaluate(() => document.getElementById("dm-confirm-btn").click());
+      await wait(500);
+      await p.evaluate(() => window.newSeason());
+      await wait(300);
+      await p.evaluate(() => { document.getElementById("dm-choice").value = "zero"; document.getElementById("dm-confirm-btn").click(); });
+      await wait(500);
+      const sent = path => posts.filter(x => x.path === path).map(x => x.body);
+      const tier = sent("/tiers/late15")[0], add = sent("/add-adhoc")[0];
+      if (tier?.amount !== 80 || tier?.late_minutes_threshold !== 15) failures.push(`dues settings: saving a penalty sent ${JSON.stringify(tier)}`);
+      if (!sent("/settings").some(b => b.weekly_report === true)) failures.push("dues settings: the Sunday balances switch sent nothing");
+      if (sent("/import").map(b => b.preview).join() !== "true,false") failures.push(`dues settings: import sent ${JSON.stringify(sent("/import"))}`);
+      if (add?.rollcall_id !== 37 || add?.user_id !== 9) failures.push(`dues: add player sent ${JSON.stringify(add)}`);
+      if (sent("/new-season")[0]?.zero_fund !== true) failures.push(`dues: new season sent ${JSON.stringify(sent("/new-season"))}`);
+      if (!/Shuttles/.test(hist) || !/₹120/.test(hist)) failures.push(`dues: fund history reads "${hist}"`);
+    }
+    {
+      // ₹ in paise: the page's own reading and showing (rollCall/money.py's rules).
+      const src = require("fs").readFileSync(require("path").join(__dirname, "../rollCall/api/web/app.js"), "utf8");
+      const cut = src.slice(src.indexOf("let _cur="), src.indexOf("// Handler arguments are passed as data"));
+      const m = new Function(cut + ';_setCurrency({code:"INR",symbol:"₹",decimals:2});return{_money,_moneyIn,_moneyNum};')();
+      const got = [m._money(30000), m._money(17143), m._money(-4005), m._money(5), m._moneyIn("300"), m._moneyIn("11.22"), m._moneyIn("₹1,200.5"), m._moneyIn("1.234"), m._moneyNum(18000)].join("|");
+      if (got !== "₹300|₹171.43|₹-40.05|₹0.05|30000|1122|120050|NaN|180") failures.push(`dues: paise read or shown wrong — ${got}`);
     }
     if (errs.length) failures.push(`dues: JS error — ${errs[0]}`);
     await p.evaluate(() => localStorage.clear());

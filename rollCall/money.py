@@ -5,13 +5,18 @@ every group from before this existed reads exactly as it did). Amounts are
 stored everywhere — the append-only ledger, fund, penalty tiers, round step
 — as whole numbers of the currency's SMALLEST unit this app uses:
 
-    INR  whole rupees (decimals 0 — the bot's convention since day one)
+    INR  paise        (since 2026-12-27: ₹171.43 is stored as 17143)
     USD  cents        (decimals 2: $12.50 is stored as 1250)
     JPY  whole yen    (decimals 0)
 
-So arithmetic stays exact (no 0.1 + 0.2), and an INR group's numbers are
-the same integers they always were. Only the edges convert: parse() reads
-what people type, fmt() shows an amount.
+So arithmetic stays exact (no 0.1 + 0.2). Only the edges convert: parse()
+reads what people type, fmt() shows an amount.
+
+Rupees were whole until 2026-12-27, and those rows are never edited (the
+ledger is append-only). `chats.paise` = 1 marks a group that counts in paise;
+every money row it writes carries `paise` = 1 too, and db.py reads a ₹ row
+without that mark as whole rupees (×100). So ₹300 recorded before is still
+the stored 300, still ₹300, and adds up with ₹171.43 recorded after.
 
 Never change a currency's decimals below once groups use it: their stored
 integers would be read at a different scale. tests/test_money.py pins them.
@@ -46,30 +51,51 @@ CURRENCIES: dict[str, tuple[str, int, int]] = {
 }
 DEFAULT = "INR"
 
-_cache: dict[int, tuple[float, str]] = {}
+# New groups count ₹ in paise, and older ones do from the first start with
+# this code (db._start_paise). Off only in the test suites written in whole rupees.
+EXACT = True
+
+_cache: dict[int, tuple[float, str, bool]] = {}
 _TTL = 60.0
 
 
-def currency_of(chat_id) -> str:
-    """The group's currency code (cached a minute; set_currency clears it)."""
+def _group(chat_id) -> tuple[str, bool]:
+    """(currency code, counts in paise), cached a minute; set_currency clears it."""
     try:
         key = int(chat_id)
     except (TypeError, ValueError):
-        return DEFAULT
+        return DEFAULT, False
     hit = _cache.get(key)
     if hit and time.monotonic() - hit[0] < _TTL:
-        return hit[1]
-    code = DEFAULT
+        return hit[1], hit[2]
     try:
         import db
         row = db.get_or_create_chat(key) or {}
         code = str(row.get("currency") or DEFAULT).upper()
         if code not in CURRENCIES:
             code = DEFAULT
+        paise = row.get("paise") == 1
     except Exception:
-        code = DEFAULT
-    _cache[key] = (time.monotonic(), code)
-    return code
+        # Never guess a scale while the last known one is at hand, and
+        # never remember a guess.
+        return (hit[1], hit[2]) if hit else (DEFAULT, False)
+    _cache[key] = (time.monotonic(), code, paise)
+    return code, paise
+
+
+def currency_of(chat_id) -> str:
+    """The group's currency code."""
+    return _group(chat_id)[0]
+
+
+def in_paise(chat_id) -> bool:
+    """A ₹ group whose amounts are paise (all of them, outside old tests)."""
+    return currency_of(chat_id) == "INR" and _group(chat_id)[1]
+
+
+def old_row_scale(chat_id) -> int:
+    """What a money row without the `paise` mark is multiplied by when read."""
+    return 100 if in_paise(chat_id) else 1
 
 
 def forget(chat_id) -> None:
@@ -77,11 +103,11 @@ def forget(chat_id) -> None:
 
 
 def decimals(chat_id) -> int:
-    return CURRENCIES[currency_of(chat_id)][1]
+    return 2 if in_paise(chat_id) else CURRENCIES[currency_of(chat_id)][1]
 
 
 def scale(chat_id) -> int:
-    """Smallest units per whole unit: 1 for INR, 100 for USD."""
+    """Smallest units per whole unit: 100 for INR and USD, 1 for JPY."""
     return 10 ** decimals(chat_id)
 
 
@@ -92,12 +118,14 @@ def symbol(chat_id) -> str:
 def meta(chat_id) -> dict:
     """For API responses and the web page: how to read this group's amounts."""
     code = currency_of(chat_id)
-    sym, dec, _step = CURRENCIES[code]
-    return {"code": code, "symbol": sym, "decimals": dec}
+    return {"code": code, "symbol": CURRENCIES[code][0], "decimals": decimals(chat_id)}
 
 
-def default_step(code: str) -> int:
-    """The rounding step a group in this currency starts with, stored units."""
+def default_step(code: str, exact: bool = False) -> int:
+    """The rounding step a group in this currency starts with, stored units.
+    exact: ₹ counted in paise — no rounding, each share to the paisa."""
+    if exact and code == "INR":
+        return 1
     sym, dec, step_major = CURRENCIES[code]
     return step_major * 10 ** dec
 
@@ -108,11 +136,12 @@ def typical(chat_id, inr_amount: int) -> int:
     Scaled by the currency's rounding step relative to INR's ₹10: ₹50 → $5
     (500 cents), ¥500. INR returns inr_amount unchanged."""
     code = currency_of(chat_id)
-    return typical_for(code, inr_amount)
+    return typical_for(code, inr_amount, decimals(chat_id))
 
 
-def typical_for(code: str, inr_amount: int) -> int:
-    sym, dec, step_major = CURRENCIES[code]
+def typical_for(code: str, inr_amount: int, dec: int | None = None) -> int:
+    _sym, own_dec, step_major = CURRENCIES[code]
+    dec = own_dec if dec is None else dec
     whole = max(1, round(inr_amount * step_major / CURRENCIES["INR"][2]))
     return whole * 10 ** dec
 
@@ -130,6 +159,8 @@ def number(chat_id, amount) -> str:
         return str(amount)
     sign = "-" if amount < 0 else ""
     whole, frac = divmod(abs(amount), 10 ** dec)
+    if frac == 0 and currency_of(chat_id) == "INR":     # ₹300, not ₹300.00
+        return f"{sign}{whole}"
     return f"{sign}{whole}.{frac:0{dec}d}"
 
 
@@ -141,6 +172,8 @@ def as_number(chat_id, amount):
     from decimal import Decimal
     amount = int(amount or 0)
     dec = decimals(chat_id)
+    if dec and amount % 10 ** dec == 0 and currency_of(chat_id) == "INR":
+        return amount // 10 ** dec
     return amount if dec == 0 else Decimal(amount).scaleb(-dec).quantize(Decimal(1).scaleb(-dec))
 
 
@@ -181,7 +214,7 @@ def parse(chat_id, text, *, what: str = "Amount") -> int:
     up to the currency's decimals ('12.5' → 1250 in USD). Refuses anything
     else with a message that says what this group accepts."""
     code = currency_of(chat_id)
-    sym, dec, _ = CURRENCIES[code]
+    sym, dec = CURRENCIES[code][0], decimals(chat_id)
     sign, t = _strip(text)
     example = "300" if dec == 0 else "12.50"
     if not t or not _NUM.match(t):

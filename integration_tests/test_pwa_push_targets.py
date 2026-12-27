@@ -163,7 +163,11 @@ class TestGuestDuesPush(IntegrationBase):
     async def test_guest_debtors_are_pushed_by_name(self):
         # Owned or not, a debt under a guest's name reaches the guest's own
         # device; members are still reached by id only.
+        import db
         from handlers.dues import _send_dues_dms
+        db.get_or_create_chat(CHAT_ID)
+        db.update_chat_settings(CHAT_ID, upi_vpa="club@upi")
+        db.add_dues_entry(CHAT_ID, None, None, "Ravi", "adjustment", 150, "old", 1, "Admin")
         result = {"upi_vpa": "club@upi",
                   "dm_targets": [{"user_id": ALICE, "member_name": "Alice", "balance": 300, "is_proxy": False}],
                   "members_owed": [{"user_id": ALICE, "member_name": "Alice", "balance": 300},

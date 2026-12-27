@@ -1494,6 +1494,7 @@ _RECONCILE_COLUMNS = {
         # money.py: the group's currency (ISO code). INR = whole rupees, as
         # every amount was before; it can change only while no money is on record.
         ("currency",               "currency TEXT DEFAULT 'INR'",              "currency VARCHAR(8) DEFAULT 'INR'"),
+        ("paise",                  "paise INTEGER DEFAULT NULL",               "paise INTEGER DEFAULT NULL"),
         # The post tagging late arrivals and no-shows after the post-game
         # review (services/late_arrivals) is ON for every group; admins can
         # switch it off (/late_tags off) — 1 = off.
@@ -1615,7 +1616,13 @@ _RECONCILE_COLUMNS = {
     "penalty_tiers": [
         ("late_minutes_threshold", "late_minutes_threshold INTEGER DEFAULT NULL", "late_minutes_threshold INTEGER DEFAULT NULL"),
         ("is_ditch",               "is_ditch INTEGER DEFAULT 0",                  "is_ditch INTEGER DEFAULT 0"),
+        ("paise", "paise INTEGER DEFAULT NULL", "paise INTEGER DEFAULT NULL"),
     ],
+    # 1 = this row's amounts are paise (or another currency's cents); NULL in
+    # a ₹ group = whole rupees, from before 2026-12-27. See money.py.
+    "dues_entries": [("paise", "paise INTEGER DEFAULT NULL", "paise INTEGER DEFAULT NULL")],
+    "fund_transactions": [("paise", "paise INTEGER DEFAULT NULL", "paise INTEGER DEFAULT NULL")],
+    "game_closures": [("paise", "paise INTEGER DEFAULT NULL", "paise INTEGER DEFAULT NULL")],
     # Every grant is equal today — there is no owner. This adds the distinction
     # without acting on it: existing rows default to 'admin', and the backfill
     # below promotes each chat's earliest grant to 'owner' so no group ends up
@@ -1686,11 +1693,30 @@ def _reconcile_columns(conn, cursor):
                 logging.exception(f"Schema reconcile: could not add {table}.{name}: {e}")
 
 
+def _start_paise(cursor, chat_id: int = None) -> None:
+    """Groups not yet counting in paise start to: one flag, and the rounding
+    step in the new unit. No ledger row is touched (money.py). A step still at
+    the default ₹10, or at ₹1, becomes exact; any other choice is kept."""
+    import money
+    if not money.EXACT:
+        return
+    inr = "COALESCE(currency, 'INR') = 'INR'"
+    sql = (f"UPDATE chats SET paise = 1, dues_round_step = CASE WHEN {inr} THEN "
+           "CASE WHEN COALESCE(dues_round_step, 10) IN (1, 10) THEN 1 ELSE dues_round_step * 100 END "
+           "ELSE dues_round_step END WHERE paise IS NULL")
+    if chat_id is None:
+        cursor.execute(sql)
+    else:
+        cursor.execute(f"{sql} AND chat_id = {'%s' if db_type == 'postgresql' else '?'}", (chat_id,))
+
+
 def _run_migrations(conn, cursor):
 
     # Reconcile any columns missing on databases created by older builds. Runs
     # first so the rest of startup can rely on the full schema being present.
     _reconcile_columns(conn, cursor)
+    _start_paise(cursor)
+    conn.commit()
 
     # Backfill schedule_expires_at for templates whose recurring schedule was
     # enabled before this column existed — defaults to one year out so an
@@ -2562,6 +2588,14 @@ def get_or_create_chat(chat_id: int) -> Dict:
                 result = dict(cursor.fetchone())
             conn.commit()
             logging.info(f"Created new chat: {chat_id}")
+
+        import money as _money
+        if _money.EXACT and 'paise' in result and result['paise'] is None:
+            _start_paise(cursor, chat_id)
+            conn.commit()
+            cursor.execute(f"SELECT * FROM chats WHERE chat_id = {'%s' if db_type == 'postgresql' else '?'}",
+                           (chat_id,))
+            result = dict(cursor.fetchone())
 
         # Lazily generate group_web_token for existing chats that predate this column.
         if not result.get('group_web_token'):
@@ -7282,6 +7316,45 @@ def _as_ledger_ts(ts: str) -> str:
     return s
 
 
+# ── Money rows: whole rupees before 2026-12-27, paise after (money.py) ────────
+
+_CLOSURE_MONEY = ("ground_cost", "subsidy", "per_head", "rounding_step", "remainder")
+
+
+def _paise_mark(chat_id: int):
+    """What a money row written now carries in `paise`. Read before opening
+    the write cursor."""
+    import money
+    return 1 if money._group(chat_id)[1] else None
+
+
+# One row's amount in its group's present unit, in SQL: the group's own mark
+# decides, so nothing is cached, guessed or created by a read.
+_AMOUNT = ("(CASE WHEN paise IS NULL AND chat_id IN (SELECT chat_id FROM chats WHERE paise = 1 "
+           "AND COALESCE(currency, 'INR') = 'INR') THEN amount * 100 ELSE amount END)")
+
+
+def _money_rows(rows, fields=("amount",)) -> List[Dict]:
+    """Rows as dicts with their amounts in the group's present unit."""
+    import money
+    out, scales = [], {}
+    for r in rows:
+        r = dict(r)
+        if r.get("paise") is None:
+            chat = r["chat_id"]
+            k = scales.setdefault(chat, money.old_row_scale(chat))
+            if k != 1:
+                for f in fields:
+                    if r.get(f) is not None:
+                        r[f] = int(r[f]) * k
+        out.append(r)
+    return out
+
+
+def _closure_row(row) -> Optional[Dict]:
+    return _money_rows([row], _CLOSURE_MONEY)[0] if row else None
+
+
 def create_game_closure(
     chat_id: int,
     rollcall_id: int,
@@ -7301,17 +7374,18 @@ def create_game_closure(
 ) -> int:
     """Create the financial-close record for a game. Raises on duplicate
     rollcall_id (UNIQUE constraint) — that is the double-close guard."""
+    mark = _paise_mark(chat_id)
     try:
         with _cursor(commit=True) as cur:
             ph = "%s" if db_type == "postgresql" else "?"
             cur.execute(
                 f"INSERT INTO game_closures (chat_id, rollcall_id, title, ground_cost, in_count,"
                 f" subsidy, per_head, rounding_step, remainder, collector_uid, collector_name,"
-                f" collector_paid_ground, collector_upi, closed_by_uid, closed_by_name, created_at)"
-                f" VALUES ({ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph})",
+                f" collector_paid_ground, collector_upi, closed_by_uid, closed_by_name, created_at, paise)"
+                f" VALUES ({','.join([ph] * 17)})",
                 (chat_id, rollcall_id, title, ground_cost, in_count, subsidy, per_head,
                  rounding_step, remainder, collector_uid, collector_name,
-                 collector_paid_ground, collector_upi, closed_by_uid, closed_by_name, _dues_now()),
+                 collector_paid_ground, collector_upi, closed_by_uid, closed_by_name, _dues_now(), mark),
             )
             if db_type == "postgresql":
                 cur.execute("SELECT lastval()")
@@ -7349,6 +7423,7 @@ def write_game_closure_batch(
     All rows share one created_at timestamp (computed once) — they represent
     a single atomic financial event. Returns the new game_closures.id.
     """
+    mark = _paise_mark(closure["chat_id"])
     try:
         with _cursor(commit=True) as cur:
             ph = "%s" if db_type == "postgresql" else "?"
@@ -7357,13 +7432,13 @@ def write_game_closure_batch(
             cur.execute(
                 f"INSERT INTO game_closures (chat_id, rollcall_id, title, ground_cost, in_count,"
                 f" subsidy, per_head, rounding_step, remainder, collector_uid, collector_name,"
-                f" collector_paid_ground, collector_upi, closed_by_uid, closed_by_name, created_at)"
-                f" VALUES ({ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph})",
+                f" collector_paid_ground, collector_upi, closed_by_uid, closed_by_name, created_at, paise)"
+                f" VALUES ({','.join([ph] * 17)})",
                 (closure["chat_id"], closure["rollcall_id"], closure["title"], closure["ground_cost"],
                  closure["in_count"], closure["subsidy"], closure["per_head"], closure["rounding_step"],
                  closure["remainder"], closure.get("collector_uid"), closure.get("collector_name"),
                  closure.get("collector_paid_ground", 0), closure.get("collector_upi"),
-                 closure["closed_by_uid"], closure["closed_by_name"], now),
+                 closure["closed_by_uid"], closure["closed_by_name"], now, mark),
             )
             if db_type == "postgresql":
                 cur.execute("SELECT lastval()")
@@ -7374,20 +7449,20 @@ def write_game_closure_batch(
             for e in dues_entries:
                 cur.execute(
                     f"INSERT INTO dues_entries (chat_id, rollcall_id, user_id, member_name,"
-                    f" entry_type, amount, memo, created_by_uid, created_by_name, created_at)"
-                    f" VALUES ({ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph})",
+                    f" entry_type, amount, memo, created_by_uid, created_by_name, created_at, paise)"
+                    f" VALUES ({ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph})",
                     (e["chat_id"], e["rollcall_id"], e["user_id"], e["member_name"],
                      e["entry_type"], e["amount"], e.get("memo"), e["created_by_uid"],
-                     e["created_by_name"], now),
+                     e["created_by_name"], now, mark),
                 )
 
             for t in fund_transactions:
                 cur.execute(
                     f"INSERT INTO fund_transactions (chat_id, rollcall_id, txn_type, amount,"
-                    f" description, created_by_uid, created_by_name, created_at)"
-                    f" VALUES ({ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph})",
+                    f" description, created_by_uid, created_by_name, created_at, paise)"
+                    f" VALUES ({ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph})",
                     (t["chat_id"], t["rollcall_id"], t["txn_type"], t["amount"],
-                     t["description"], t["created_by_uid"], t["created_by_name"], now),
+                     t["description"], t["created_by_uid"], t["created_by_name"], now, mark),
                 )
 
             return closure_id
@@ -7406,7 +7481,7 @@ def get_game_closure(rollcall_id: int) -> Optional[Dict]:
                 (rollcall_id,),
             )
             row = cursor.fetchone()
-            return dict(row) if row else None
+            return _closure_row(row)
     except Exception:
         logging.exception("get_game_closure failed")
         return None
@@ -7426,7 +7501,7 @@ def get_nth_game_closure(chat_id: int, n: int = 0) -> Optional[Dict]:
                 (chat_id, n),
             )
             row = cursor.fetchone()
-            return dict(row) if row else None
+            return _closure_row(row)
     except Exception:
         logging.exception("get_nth_game_closure failed")
         return None
@@ -7437,7 +7512,7 @@ def get_game_closures(chat_id: int) -> List[Dict]:
     with _cursor() as cursor:
         ph = "%s" if db_type == "postgresql" else "?"
         cursor.execute(f"SELECT * FROM game_closures WHERE chat_id = {ph} ORDER BY id", (chat_id,))
-        return [dict(r) for r in cursor.fetchall()]
+        return _money_rows(cursor.fetchall(), _CLOSURE_MONEY)
 
 
 def get_latest_game_closure(chat_id: int) -> Optional[Dict]:
@@ -7450,7 +7525,7 @@ def get_latest_game_closure(chat_id: int) -> Optional[Dict]:
                 (chat_id,),
             )
             row = cursor.fetchone()
-            return dict(row) if row else None
+            return _closure_row(row)
     except Exception:
         logging.exception("get_latest_game_closure failed")
         return None
@@ -7472,7 +7547,7 @@ def get_latest_closure_with_share(chat_id: int, user_id: int) -> Optional[Dict]:
                 (chat_id, user_id),
             )
             row = cursor.fetchone()
-            return dict(row) if row else None
+            return _closure_row(row)
     except Exception:
         logging.exception("get_latest_closure_with_share failed")
         return None
@@ -7564,15 +7639,16 @@ def add_dues_entry(
     created_by_name: str,
 ) -> int:
     """Append one dues ledger entry. Positive amount = member owes; negative = credit."""
+    mark = _paise_mark(chat_id)
     try:
         with _cursor(commit=True) as cur:
             ph = "%s" if db_type == "postgresql" else "?"
             cur.execute(
                 f"INSERT INTO dues_entries (chat_id, rollcall_id, user_id, member_name,"
-                f" entry_type, amount, memo, created_by_uid, created_by_name, created_at)"
-                f" VALUES ({ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph})",
+                f" entry_type, amount, memo, created_by_uid, created_by_name, created_at, paise)"
+                f" VALUES ({ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph})",
                 (chat_id, rollcall_id, user_id, member_name, entry_type, amount, memo,
-                 created_by_uid, created_by_name, _dues_now()),
+                 created_by_uid, created_by_name, _dues_now(), mark),
             )
             if db_type == "postgresql":
                 cur.execute("SELECT lastval()")
@@ -7618,7 +7694,7 @@ def _member_display_name(chat_id: int, user_id: int) -> str:
 
 def get_dues_balance(chat_id: int, user_id: int = None, member_name: str = None) -> int:
     """Balance for one member's full alias group (canonical + every merged
-    alias, if any): SUM(amount). Positive = owes."""
+    alias, if any). Positive = owes."""
     try:
         ph = "%s" if db_type == "postgresql" else "?"
         total = 0
@@ -7626,13 +7702,13 @@ def get_dues_balance(chat_id: int, user_id: int = None, member_name: str = None)
             with _cursor() as cursor:
                 if uid is not None:
                     cursor.execute(
-                        f"SELECT COALESCE(SUM(amount), 0) FROM dues_entries"
+                        f"SELECT COALESCE(SUM({_AMOUNT}), 0) FROM dues_entries"
                         f" WHERE chat_id = {ph} AND user_id = {ph}",
                         (chat_id, uid),
                     )
                 else:
                     cursor.execute(
-                        f"SELECT COALESCE(SUM(amount), 0) FROM dues_entries"
+                        f"SELECT COALESCE(SUM({_AMOUNT}), 0) FROM dues_entries"
                         f" WHERE chat_id = {ph} AND user_id IS NULL AND LOWER(member_name) = {ph}",
                         (chat_id, (mname or "").lower()),
                     )
@@ -7660,7 +7736,7 @@ def get_all_dues_balances(chat_id: int, nonzero_only: bool = False) -> List[Dict
             ph = "%s" if db_type == "postgresql" else "?"
             cursor.execute(
                 f"SELECT MAX(user_id) AS user_id, MAX(member_name) AS member_name,"
-                f" SUM(amount) AS balance"
+                f" SUM({_AMOUNT}) AS balance"
                 f" FROM dues_entries WHERE chat_id = {ph}"
                 f" GROUP BY {_DUES_MEMBER_KEY}",
                 (chat_id,),
@@ -7749,7 +7825,7 @@ def get_dues_entries(
                     f" ORDER BY id DESC LIMIT {ph} OFFSET {ph}",
                     (chat_id, limit, offset),
                 )
-                return [dict(r) for r in cursor.fetchall()]
+                return _money_rows(cursor.fetchall())
 
         rows = []
         for uid, mname in _dues_identity_group(chat_id, user_id=user_id, member_name=member_name):
@@ -7768,7 +7844,7 @@ def get_dues_entries(
                     )
                 rows.extend(dict(r) for r in cursor.fetchall())
         rows.sort(key=lambda r: r["id"], reverse=True)
-        return rows[offset:offset + limit]
+        return _money_rows(rows[offset:offset + limit])
     except Exception:
         logging.exception("get_dues_entries failed")
         return []
@@ -7783,7 +7859,7 @@ def get_dues_entries_for_rollcall(rollcall_id: int) -> List[Dict]:
                 f"SELECT * FROM dues_entries WHERE rollcall_id = {ph} ORDER BY id ASC",
                 (rollcall_id,),
             )
-            return [dict(r) for r in cursor.fetchall()]
+            return _money_rows(cursor.fetchall())
     except Exception:
         logging.exception("get_dues_entries_for_rollcall failed")
         return []
@@ -7839,15 +7915,16 @@ def add_fund_transaction(
     created_by_name: str,
 ) -> int:
     """Append one fund ledger entry. Positive = into fund; negative = out."""
+    mark = _paise_mark(chat_id)
     try:
         with _cursor(commit=True) as cur:
             ph = "%s" if db_type == "postgresql" else "?"
             cur.execute(
                 f"INSERT INTO fund_transactions (chat_id, rollcall_id, txn_type, amount,"
-                f" description, created_by_uid, created_by_name, created_at)"
-                f" VALUES ({ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph})",
+                f" description, created_by_uid, created_by_name, created_at, paise)"
+                f" VALUES ({ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph})",
                 (chat_id, rollcall_id, txn_type, amount, description,
-                 created_by_uid, created_by_name, _dues_now()),
+                 created_by_uid, created_by_name, _dues_now(), mark),
             )
             if db_type == "postgresql":
                 cur.execute("SELECT lastval()")
@@ -7864,7 +7941,7 @@ def get_fund_balance(chat_id: int) -> int:
         with _cursor() as cursor:
             ph = "%s" if db_type == "postgresql" else "?"
             cursor.execute(
-                f"SELECT COALESCE(SUM(amount), 0) FROM fund_transactions WHERE chat_id = {ph}",
+                f"SELECT COALESCE(SUM({_AMOUNT}), 0) FROM fund_transactions WHERE chat_id = {ph}",
                 (chat_id,),
             )
             row = cursor.fetchone()
@@ -7883,7 +7960,7 @@ def get_fund_transactions(chat_id: int, limit: int = 15, offset: int = 0) -> Lis
                 f" ORDER BY id DESC LIMIT {ph} OFFSET {ph}",
                 (chat_id, limit, offset),
             )
-            return [dict(r) for r in cursor.fetchall()]
+            return _money_rows(cursor.fetchall())
     except Exception:
         logging.exception("get_fund_transactions failed")
         return []
@@ -7898,7 +7975,7 @@ def get_fund_transactions_for_rollcall(rollcall_id: int) -> List[Dict]:
                 f"SELECT * FROM fund_transactions WHERE rollcall_id = {ph} ORDER BY id ASC",
                 (rollcall_id,),
             )
-            return [dict(r) for r in cursor.fetchall()]
+            return _money_rows(cursor.fetchall())
     except Exception:
         logging.exception("get_fund_transactions_for_rollcall failed")
         return []
@@ -7979,6 +8056,7 @@ def upsert_penalty_tier(
     If is_ditch=True, clears the is_ditch flag from all other tiers for this
     chat first (only one ditch tier per group).
     """
+    mark = _paise_mark(chat_id)
     try:
         with _cursor(commit=True) as cursor:
             ph = "%s" if db_type == "postgresql" else "?"
@@ -7995,23 +8073,24 @@ def upsert_penalty_tier(
             if db_type == "postgresql":
                 cursor.execute(
                     f"INSERT INTO penalty_tiers"
-                    f" (chat_id, name, amount, description, late_minutes_threshold, is_ditch, created_at)"
-                    f" VALUES ({ph},{ph},{ph},{ph},{ph},{ph},{ph})"
+                    f" (chat_id, name, amount, description, late_minutes_threshold, is_ditch, created_at, paise)"
+                    f" VALUES ({ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph})"
                     f" ON CONFLICT (chat_id, name) DO UPDATE SET"
                     f"  amount=EXCLUDED.amount,"
+                    f"  paise=EXCLUDED.paise,"
                     f"  description=EXCLUDED.description,"
                     f"  late_minutes_threshold=EXCLUDED.late_minutes_threshold,"
                     f"  is_ditch=EXCLUDED.is_ditch",
                     (chat_id, clean_name, amount, description,
-                     late_minutes_threshold, ditch_int, now),
+                     late_minutes_threshold, ditch_int, now, mark),
                 )
             else:
                 cursor.execute(
                     f"INSERT OR REPLACE INTO penalty_tiers"
-                    f" (chat_id, name, amount, description, late_minutes_threshold, is_ditch, created_at)"
-                    f" VALUES ({ph},{ph},{ph},{ph},{ph},{ph},{ph})",
+                    f" (chat_id, name, amount, description, late_minutes_threshold, is_ditch, created_at, paise)"
+                    f" VALUES ({ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph})",
                     (chat_id, clean_name, amount, description,
-                     late_minutes_threshold, ditch_int, now),
+                     late_minutes_threshold, ditch_int, now, mark),
                 )
             return True
     except Exception as e:
@@ -8087,7 +8166,7 @@ def get_penalty_tiers(chat_id: int) -> List[Dict]:
                 f"SELECT * FROM penalty_tiers WHERE chat_id = {ph} ORDER BY amount ASC",
                 (chat_id,),
             )
-            return [dict(row) for row in cursor.fetchall()]
+            return sorted(_money_rows(cursor.fetchall()), key=lambda t: t["amount"])
     except Exception:
         logging.exception("get_penalty_tiers failed")
         return []
@@ -8103,7 +8182,7 @@ def get_penalty_tier(chat_id: int, name: str) -> Optional[Dict]:
                 (chat_id, name.strip().lower()),
             )
             row = cursor.fetchone()
-            return dict(row) if row else None
+            return _money_rows([row])[0] if row else None
     except Exception:
         logging.exception("get_penalty_tier failed")
         return None

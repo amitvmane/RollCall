@@ -1294,7 +1294,7 @@ class TestAddAdhoc(unittest.TestCase):
 
     def test_charges_per_head_from_closure(self):
         from services.dues import add_adhoc
-        closure = {"rollcall_id": 77, "title": "Sunday Game", "per_head": 90}
+        closure = {"rollcall_id": 77, "chat_id": 1, "title": "Sunday Game", "per_head": 90}
         add_dues = MagicMock()
         add_fund = MagicMock()
         with self._patch(closure=closure, add_dues_entry=add_dues, add_fund_transaction=add_fund):

@@ -263,7 +263,7 @@ def _move_dues(L: int, T: int, actor_name: str) -> int:
     """Move each group's balance with compensating entries (append-only)."""
     ph = _ph()
     with db._cursor() as cursor:
-        cursor.execute(f"SELECT chat_id AS c, COALESCE(SUM(amount), 0) AS b, MAX(member_name) AS n "
+        cursor.execute(f"SELECT chat_id AS c, COALESCE(SUM({db._AMOUNT}), 0) AS b, MAX(member_name) AS n "
                        f"FROM dues_entries WHERE user_id = {ph} GROUP BY chat_id", (L,))
         balances = [(int(r["c"]), int(r["b"]), r["n"]) if isinstance(r, dict) else (int(r[0]), int(r[1]), r[2])
                     for r in cursor.fetchall()]

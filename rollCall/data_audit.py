@@ -244,7 +244,7 @@ def check_money(chat_id: int, names: bool = False) -> list[str]:
     from services import identity as identity_svc
     ph = db.ph()
     fails: list[str] = []
-    ledger = _one(f"SELECT COALESCE(SUM(amount), 0) FROM dues_entries WHERE chat_id = {ph}", chat_id)
+    ledger = _one(f"SELECT COALESCE(SUM({db._AMOUNT}), 0) FROM dues_entries WHERE chat_id = {ph}", chat_id)
     balances = db.get_all_dues_balances(chat_id, nonzero_only=False)
     shown = sum(int(b["balance"] or 0) for b in balances)
     if shown != ledger:
@@ -267,17 +267,17 @@ def check_money(chat_id: int, names: bool = False) -> list[str]:
         if one != int(b["balance"] or 0):
             fails.append(f"{w}: own balance {_money.fmt(chat_id, one)} ≠ {_money.fmt(chat_id, b['balance'])} in the group list")
 
-    fund_rows = _one(f"SELECT COALESCE(SUM(amount), 0) FROM fund_transactions WHERE chat_id = {ph}",
+    fund_rows = _one(f"SELECT COALESCE(SUM({db._AMOUNT}), 0) FROM fund_transactions WHERE chat_id = {ph}",
                      chat_id)
     if db.get_fund_balance(chat_id) != fund_rows:
         fails.append(f"fund balance {_money.fmt(chat_id, db.get_fund_balance(chat_id))} ≠ transactions {_money.fmt(chat_id, fund_rows)}")
 
     from services import dues as dues_svc
-    for c in _rows(f"SELECT * FROM game_closures WHERE chat_id = {ph}", chat_id):
+    for c in db.get_game_closures(chat_id):
         # What players handed a collector who paid the ground is counted
         # against that collector, once.
         handed = dues_svc._collected(c["rollcall_id"]) if c["collector_paid_ground"] and c["collector_uid"] else 0
-        counted = _one(f"SELECT COALESCE(SUM(amount), 0) FROM dues_entries WHERE rollcall_id = {ph} "
+        counted = _one(f"SELECT COALESCE(SUM({db._AMOUNT}), 0) FROM dues_entries WHERE rollcall_id = {ph} "
                        f"AND entry_type = 'received'", c["rollcall_id"])
         if handed != counted:
             fails.append(f"game {c['rollcall_id']}: collector was handed {_money.fmt(chat_id, handed)}, "

@@ -440,7 +440,7 @@ async def show_settle_confirm(cid: int, rollcall_id: int, title: str, mid: int |
         InlineKeyboardButton("No subsidy", callback_data=f"settle_confirm:{rollcall_id}:0"),
         # Presets sized for the currency (₹50/₹100, $5/$10 — money.typical),
         # only those the fund covers: the others could only be refused.
-        *[InlineKeyboardButton(f"−{_money.fmt(cid, a)}", callback_data=f"settle_confirm:{rollcall_id}:{a}")
+        *[InlineKeyboardButton(f"−{_money.fmt(cid, a)}", callback_data=f"settle_confirm:{rollcall_id}:{_btn_amount(cid, a)}")
           for a in (_money.typical(cid, 50), _money.typical(cid, 100)) if a <= max_subsidy],
     )
     markup.row(
@@ -460,6 +460,18 @@ async def show_settle_confirm(cid: int, rollcall_id: int, title: str, mid: int |
         await bot.send_message(cid, text, parse_mode="Markdown", reply_markup=markup)
 
 
+def _btn_amount(cid: int, amount: int) -> str:
+    """An amount inside a button. "p" says paise: a button sent before ₹ had
+    them carries whole rupees and must not be read as paise."""
+    return f"{amount}p" if _money.in_paise(cid) else str(amount)
+
+
+def _read_btn_amount(cid: int, text: str) -> int:
+    if text.endswith("p"):
+        return int(text[:-1])
+    return int(text) * _money.old_row_scale(cid)
+
+
 @bot.callback_query_handler(func=lambda call: call.data and call.data.startswith("settle_confirm:"))
 async def settle_confirm_callback(call):
     try:
@@ -467,7 +479,7 @@ async def settle_confirm_callback(call):
         if not await _settle_admin_ok(call):
             return
         _, rc_id_s, subsidy_s = call.data.split(":")
-        rollcall_id, subsidy = int(rc_id_s), int(subsidy_s)
+        rollcall_id, subsidy = int(rc_id_s), _read_btn_amount(cid, subsidy_s)
         await bot.answer_callback_query(call.id, "Closing…")
         from telebot.types import InlineKeyboardMarkup
         await safe_edit_markup(cid, call.message.message_id, InlineKeyboardMarkup())
@@ -1940,7 +1952,8 @@ async def set_round_step(message):
         args = _parse_args(message.text)
         if not args:
             raise parameterMissing("Usage: /set_round_step <step>  e.g. /set_round_step 5")
-        step = _money.parse(cid, args[0], what="Step")
+        step = (1 if args[0].lower() in ("exact", "off", "none", "0") and _money.in_paise(cid)
+                else _money.parse(cid, args[0], what="Step"))
         if step <= 0:
             raise incorrectParameter("Step must be more than zero.")
         result = dues_svc.set_round_step(
@@ -2002,7 +2015,7 @@ def _dues_setup_card(cid: int):
                  else "◻ Treasury UPI: optional (penalties/fund) — falls back to group UPI")
     lines.append(f"✅ Penalty tiers: {len(tiers)} defined (see `/penalties`)" if tiers
                  else "⚠️ Penalty tiers: none — `/add_penalty <name> <amount>`")
-    lines.append(f"✅ Rounding: {_money.fmt(cid, s['dues_round_step'])} per-head steps (`/set_round_step`)")
+    lines.append(f"✅ Rounding: {dues_svc.round_text(cid, s['dues_round_step'])} (`/set_round_step`)")
     lines.append("")
     if upi:
         lines.append("All set — `/src` starts a game, `/settle_dues` closes the books after.")
@@ -2149,7 +2162,8 @@ async def dues_nudges(message):
 
         arg = args[0].lower()
         if arg in ("on", "true", "1", "enable"):
-            _db.update_chat_settings(cid, dues_weekly_nudge=1)
+            dues_svc.set_weekly(cid, "nudge", True, message.from_user.id,
+                                message.from_user.first_name or "Admin")
             await bot.send_message(
                 cid,
                 "🗓 Weekly dues nudge ON — outstanding balances will be reminded "
@@ -2157,7 +2171,8 @@ async def dues_nudges(message):
                 "everyone is settled.",
             )
         elif arg in ("off", "false", "0", "disable"):
-            _db.update_chat_settings(cid, dues_weekly_nudge=0)
+            dues_svc.set_weekly(cid, "nudge", False, message.from_user.id,
+                                message.from_user.first_name or "Admin")
             await bot.send_message(cid, "🗓 Weekly dues nudge OFF.")
         else:
             raise incorrectParameter("Usage: /dues_nudges on · /dues_nudges off")
@@ -2374,7 +2389,8 @@ async def dues_report(message):
             return
         sub = args[0].lower()
         if sub in ("weekly", "on"):
-            _db.update_chat_settings(cid, dues_report_enabled=1)
+            dues_svc.set_weekly(cid, "report", True, message.from_user.id,
+                                message.from_user.first_name or "Admin")
             await bot.send_message(
                 cid,
                 "✅ Weekly dues report *enabled*. A snapshot will be posted every "
@@ -2382,7 +2398,8 @@ async def dues_report(message):
                 parse_mode="Markdown",
             )
         elif sub == "off":
-            _db.update_chat_settings(cid, dues_report_enabled=0)
+            dues_svc.set_weekly(cid, "report", False, message.from_user.id,
+                                message.from_user.first_name or "Admin")
             await bot.send_message(cid, "🔕 Weekly dues report *disabled*.", parse_mode="Markdown")
         else:
             await bot.send_message(
@@ -2406,7 +2423,7 @@ async def _send_close_qr(cid: int, upi: str, per_head: int) -> None:
         return
     try:
         from utils.card_gen import qr_png
-        buf     = qr_png(upi, per_head)
+        buf     = qr_png(upi, _money.number(cid, per_head))
         caption = f"💳 Pay *{_money.fmt(cid, per_head)}* to: `{upi}`\n_Scan QR or copy the VPA above._"
         await bot.send_photo(cid, buf, caption=caption, parse_mode="Markdown")
     except Exception:
@@ -2442,7 +2459,6 @@ async def _send_dues_dms(cid: int, result: dict) -> None:
     already noted in the group announcement.
     """
     from services import push as push_svc
-    upi     = result.get("upi_vpa")
     targets = result.get("dm_targets", [])
     sent    = 0
     failed  = []
@@ -2470,7 +2486,7 @@ async def _send_dues_dms(cid: int, result: dict) -> None:
             from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
             markup = InlineKeyboardMarkup()
             markup.add(InlineKeyboardButton(f"✅ I've paid {_money.fmt(cid, balance)}",
-                                            callback_data=f"selfpay:{cid}:{balance}"))
+                                            callback_data=f"selfpay:{cid}:{_btn_amount(cid, balance)}"))
 
         try:
             await send_md_fallback(uid, body, **({"reply_markup": markup} if markup else {}))
@@ -2486,7 +2502,9 @@ async def _send_dues_dms(cid: int, result: dict) -> None:
     # guest is the one way to reach them (services.push guest matching).
     for b in result.get("members_owed", []):
         if b.get("user_id") is None and b.get("member_name"):
-            body = f"You owe {_money.fmt(cid, b['balance'])} to the group." + (f" Pay to {upi}." if upi else "")
+            where = ", ".join(f"{_money.fmt(cid, p['amount'])} to {p['upi']}"
+                              for p in dues_svc.payees(cid, None, b["member_name"]) if p["upi"])
+            body = f"You owe {_money.fmt(cid, b['balance'])} to the group." + (f" Pay {where}." if where else "")
             await push_svc.notify_users(cid, [b["member_name"]], "📢 Dues reminder", body, tag="dues")
 
     if failed or sent:
@@ -2506,7 +2524,7 @@ async def self_pay_callback(call):
     tapper's own balance, capped at what they owe; announced in the group."""
     try:
         _, gid_s, amount_s = call.data.split(":")
-        gid, amount = int(gid_s), int(amount_s)
+        gid = int(gid_s)
         uid = call.from_user.id
         # Callback data is forgeable: read nothing that would create a chat
         # row for a made-up id. Someone who owes nothing there stops here.
@@ -2524,6 +2542,7 @@ async def self_pay_callback(call):
                 call.id, "That group records payments by an admin — ask them to mark you paid.",
                 show_alert=True)
             return
+        amount = _read_btn_amount(gid, amount_s)
         name = call.from_user.first_name or call.from_user.username or "Member"
         async with manager.get_chat_write_lock(gid):
             result = dues_svc.self_paid(gid, uid, name, amount=amount, source="Telegram")
@@ -2644,25 +2663,6 @@ async def import_dues(message):
             r = dues_svc.import_dues(cid, payload, message.from_user.id,
                                       message.from_user.first_name or "Admin")
 
-        rows = "\n".join(
-            f"  • {_esc_md(e['member_name'])} — "
-            f"{'+' if e['amount'] > 0 else '−'}{_money.fmt(cid, abs(e['amount']))} "
-            f"→ balance {_money.fmt(cid, e['balance'])}"
-            for e in r["entries"]
-        )
-        msg = [
-            f"🧾 *Dues imported* — {r['count']} entr{'y' if r['count'] == 1 else 'ies'}, "
-            f"net *{_money.fmt(cid, r['total'])}*",
-            rows,
-        ]
-        if r["new_names"]:
-            msg.append(
-                "\n_New names (no prior history): "
-                + ", ".join(_esc_md(n) for n in r["new_names"])
-                + "._ _Merge any misspellings in the web panel._"
-            )
-        msg.append("\n_Balances only — the fund is unchanged. Use /fund\\_topup "
-                   "if you also want collected cash reflected in the fund._")
-        await send_md_fallback(cid, "\n".join(msg))
+        await send_md_fallback(cid, r["announcement"])
     except Exception as e:
         await reply_error(message, e)

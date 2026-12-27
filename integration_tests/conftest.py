@@ -172,6 +172,12 @@ if _db_module.db_type == "postgresql":
     _db_module.get_connection = _get_shared_connection
     _db_module.release_connection = _release_noop
 
+# Most of this suite was written when a rupee was the smallest amount and
+# compares stored integers. test_paise_2026_12_27.py runs ₹ as production does;
+# other currencies' tests cover the decimal paths too.
+import money as _money_mod
+_money_mod.EXACT = False
+
 # -- 6. Import check_reminders for real, patch out background loop ------------
 import check_reminders as _cr_real
 _cr_real.start = AsyncMock()

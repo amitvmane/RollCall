@@ -141,9 +141,10 @@ def _text_h(draw: ImageDraw.Draw, text: str, font) -> int:
 
 # ── QR code ──────────────────────────────────────────────────────────────────
 
-def qr_png(vpa: str, amount: Optional[int] = None) -> BytesIO:
+def qr_png(vpa: str, amount=None) -> BytesIO:
     """Return a PNG BytesIO of a UPI QR for the given VPA and amount.
 
+    `amount` is what the payer reads, in rupees (money.number): 180, "171.43".
     `amount=None` (or 0) means "let the payer type the amount" — the `am`
     parameter is omitted entirely rather than interpolated, which is what
     produced `am=None` in the URL and a QR that every UPI app rejected.

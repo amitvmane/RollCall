@@ -21,7 +21,7 @@ Dues guard:
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 from fastapi.responses import Response
 
 import db as _db
@@ -42,10 +42,12 @@ from api.schemas.dues import (
     DuesFundHistoryResponse,
     DuesFundResponse,
     DuesFundTopupRequest,
+    DuesImportRequest,
     DuesMarkPaidRequest,
     DuesMarkPenaltyRequest,
     DuesMemberBalance,
     DuesMyResponse,
+    DuesNewSeasonRequest,
     DuesReimburseRequest,
     DuesSelfPaidRequest,
     DuesSetCollectorRequest,
@@ -62,7 +64,18 @@ from api.schemas.dues import (
 from rollcall_manager import manager as _mgr
 from services import dues as dues_svc
 
-router = APIRouter()
+def _page_reads_paise(request: Request) -> None:
+    """A page opened before ₹ had paise sends 300 for ₹300, which is now ₹3.
+    The page names the unit it uses; one that doesn't must reload first."""
+    if request.method not in ("POST", "PUT", "PATCH"):
+        return
+    chat = _db.get_chat_by_group_web_token(request.path_params.get("group_token") or "")
+    import money as _money
+    if chat and _money.in_paise(int(chat["chat_id"])) and request.headers.get("X-Money-Decimals") != "2":
+        raise HTTPException(status_code=409, detail="Amounts can have paise now. Refresh the page and try again.")
+
+
+router = APIRouter(dependencies=[Depends(_page_reads_paise)])
 log = logging.getLogger(__name__)
 
 
@@ -343,6 +356,8 @@ async def get_settings(
         currencies=sorted(_money.CURRENCIES),
         dues_round_step=settings.get("dues_round_step") or 10,
         dues_enabled=bool(chat.get("dues_enabled")),
+        **{k: settings.get(k) for k in ("treasury_upi", "weekly_nudge", "weekly_report", "collector_rotation")
+           if settings.get(k) is not None},
         dues_self_paid_mode=settings.get("dues_self_paid_mode") or "auto",
     )
 
@@ -830,9 +845,39 @@ async def add_adhoc(
     actor_name = _actor_name(chat_id, actor_uid)
 
     async with _mgr.get_chat_write_lock(chat_id):
-        result = dues_svc.add_adhoc(chat_id, body.member_name, actor_uid, actor_name)
+        known = None
+        if body.user_id is not None or body.proxy_name:
+            game = body.rollcall_id or (_db.get_latest_game_closure(chat_id) or {}).get("rollcall_id")
+            closure = _db.get_game_closure(game) if game else None
+            if not closure or int(closure["chat_id"]) != chat_id:
+                raise HTTPException(status_code=404, detail="That game isn't settled in this group.")
+            who = _penalty_person(chat_id, game, body.user_id, body.proxy_name)
+            known = who["_identity"]
+        result = dues_svc.add_adhoc(chat_id, body.member_name, actor_uid, actor_name,
+                                    rollcall_id=body.rollcall_id, known_identity=known)
     await _announce(chat_id, result.get("announcement"))
     return result
+
+
+@router.get(
+    "/web/group/{group_token}/dues/game/{rollcall_id}/addable",
+    summary="Who can be added to a settled game — not IN, not charged for it (admin only)",
+)
+async def game_addable(
+    group_token: str = Path(...),
+    rollcall_id: int = Path(...),
+    id_token: Optional[str] = Depends(identity_from_header),
+) -> dict:
+    chat = _resolve_chat(group_token)
+    _require_dues(chat)
+    chat_id = int(chat["chat_id"])
+    await _require_admin(chat_id, id_token)
+    closure = _db.get_game_closure(rollcall_id)
+    if not closure or int(closure["chat_id"]) != chat_id:
+        raise HTTPException(status_code=404, detail="That game isn't settled in this group.")
+    return {"per_head": closure["per_head"], "people": [
+        {"user_id": o["user_id"], "member_name": o["member_name"], "label": o["label"],
+         "guest": o["user_id"] is None} for o in dues_svc.adhoc_addable(chat_id, rollcall_id)]}
 
 
 @router.post(
@@ -917,9 +962,13 @@ async def upsert_tier(
     actor_uid = await _require_admin(chat_id, body.id_token)
     actor_name = _actor_name(chat_id, actor_uid)
 
-    return dues_svc.add_penalty_tier(
-        chat_id, tier_name, body.amount, body.description, actor_uid, actor_name
+    result = dues_svc.add_penalty_tier(
+        chat_id, tier_name, body.amount, body.description, actor_uid, actor_name,
+        late_minutes_threshold=body.late_minutes_threshold, is_ditch=body.is_ditch,
     )
+    # What a late or missing player pays is the group's business, as on Telegram.
+    await _announce(chat_id, result["announcement"])
+    return result
 
 
 @router.delete(
@@ -937,7 +986,8 @@ async def delete_tier(
     actor_uid = await _require_admin(chat_id, id_token)
     actor_name = _actor_name(chat_id, actor_uid)
 
-    dues_svc.remove_penalty_tier(chat_id, tier_name, actor_uid, actor_name)
+    result = dues_svc.remove_penalty_tier(chat_id, tier_name, actor_uid, actor_name)
+    await _announce(chat_id, result["announcement"])
 
 
 # ── Settings ──────────────────────────────────────────────────────────────────
@@ -959,8 +1009,23 @@ async def update_settings(
     if body.currency is not None:
         # First, so a step/handle in the same request is read in the new currency.
         dues_svc.set_currency(chat_id, body.currency, actor_uid, actor_name)
-    if body.upi_vpa is not None:
-        dues_svc.set_upi(chat_id, body.upi_vpa, actor_uid, actor_name)
+    # Where money goes, and who collects it, is told to the group (as
+    # /set_upi does) — only when it changed: the form sends every field.
+    now = dues_svc.get_dues_settings(chat_id)
+    said = []
+    if body.upi_vpa is not None and body.upi_vpa.strip() != (now.get("upi_vpa") or ""):
+        said.append(dues_svc.set_upi(chat_id, body.upi_vpa, actor_uid, actor_name)["announcement"])
+    if body.treasury_upi is not None and body.treasury_upi.strip() != (now.get("treasury_upi") or ""):
+        r = (dues_svc.set_treasury_upi(chat_id, body.treasury_upi, actor_uid, actor_name)
+             if body.treasury_upi.strip() else dues_svc.clear_treasury_upi(chat_id, actor_uid, actor_name))
+        said.append(r["announcement"])
+    if body.collector_rotation is not None and body.collector_rotation != now.get("collector_rotation"):
+        said.append(dues_svc.set_collector_rotation(chat_id, body.collector_rotation)["announcement"])
+        _db.log_admin_action(chat_id, actor_uid, actor_name, "collector_rotation",
+                             details="on" if body.collector_rotation else "off")
+    for what, on in (("nudge", body.weekly_nudge), ("report", body.weekly_report)):
+        if on is not None and on != now.get(f"weekly_{what}"):
+            dues_svc.set_weekly(chat_id, what, on, actor_uid, actor_name)
     if body.dues_round_step is not None:
         dues_svc.set_round_step(chat_id, body.dues_round_step, actor_uid, actor_name)
     if body.dues_self_paid_mode is not None:
@@ -969,6 +1034,103 @@ async def update_settings(
             raise HTTPException(status_code=422, detail="dues_self_paid_mode must be 'auto' or 'off'")
         _db.update_chat_settings(chat_id, dues_self_paid_mode=mode)
         _db.log_admin_action(chat_id, actor_uid, actor_name, "set_dues_self_paid_mode", details=mode)
+    if said:
+        await _announce(chat_id, "\n".join(said))
+
+
+# ── Reminder, export, import, new season ──────────────────────────────────────
+
+@router.post(
+    "/web/group/{group_token}/dues/remind",
+    summary="Remind everyone who owes, now: the group post and a message each (admin only)",
+)
+async def remind_now(
+    body: DuesEnableRequest,
+    group_token: str = Path(...),
+) -> dict:
+    chat = _resolve_chat(group_token)
+    _require_dues(chat)
+    chat_id = int(chat["chat_id"])
+    await _require_admin(chat_id, body.id_token)
+    result = dues_svc.remind_dues(chat_id)
+    owed = len(result["members_owed"])
+    if owed:
+        await _announce(chat_id, result["announcement"])
+        from handlers.dues import _send_dues_dms
+        from utils.tasks import spawn
+        spawn(_send_dues_dms(chat_id, result))
+    return {"reminded": owed}
+
+
+@router.get(
+    "/web/group/{group_token}/dues/export",
+    summary="All balances as a CSV file (admin only)",
+)
+async def export_csv(
+    group_token: str = Path(...),
+    id_token: Optional[str] = Depends(identity_from_header),
+) -> Response:
+    chat = _resolve_chat(group_token)
+    _require_dues(chat)
+    chat_id = int(chat["chat_id"])
+    await _require_admin(chat_id, id_token)
+    return Response(dues_svc.dues_export_csv(chat_id), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="dues.csv"',
+                             "Cache-Control": "no-store"})
+
+
+@router.post(
+    "/web/group/{group_token}/dues/import",
+    summary="Add old balances, one '<name> <amount> [reason]' per line (admin only)",
+)
+async def import_balances(
+    body: DuesImportRequest,
+    group_token: str = Path(...),
+) -> dict:
+    chat = _resolve_chat(group_token)
+    _require_dues(chat)
+    chat_id = int(chat["chat_id"])
+    actor_uid = await _require_admin(chat_id, body.id_token)
+    actor_name = _actor_name(chat_id, actor_uid)
+    async with _mgr.get_chat_write_lock(chat_id):
+        result = dues_svc.import_dues(chat_id, body.text, actor_uid, actor_name, preview=body.preview)
+    await _announce(chat_id, result.get("announcement"))
+    return result
+
+
+@router.get(
+    "/web/group/{group_token}/dues/new-season",
+    summary="What closing the season would clear; refused while a game is unsettled (admin only)",
+)
+async def season_preview(
+    group_token: str = Path(...),
+    id_token: Optional[str] = Depends(identity_from_header),
+) -> dict:
+    chat = _resolve_chat(group_token)
+    _require_dues(chat)
+    chat_id = int(chat["chat_id"])
+    await _require_admin(chat_id, id_token)
+    p = dues_svc.new_season_preview(chat_id)
+    return {k: p[k] for k in ("members", "owed_total", "credit_total", "fund_balance")}
+
+
+@router.post(
+    "/web/group/{group_token}/dues/new-season",
+    summary="Close the season: every balance to zero, history kept (admin only)",
+)
+async def close_season(
+    body: DuesNewSeasonRequest,
+    group_token: str = Path(...),
+) -> dict:
+    chat = _resolve_chat(group_token)
+    _require_dues(chat)
+    chat_id = int(chat["chat_id"])
+    actor_uid = await _require_admin(chat_id, body.id_token)
+    actor_name = _actor_name(chat_id, actor_uid)
+    async with _mgr.get_chat_write_lock(chat_id):
+        result = dues_svc.new_season(chat_id, body.zero_fund, actor_uid, actor_name)
+    await _announce(chat_id, result["announcement"])
+    return result
 
 
 # ── Member self-paid ──────────────────────────────────────────────────────────
@@ -1126,7 +1288,7 @@ async def dues_qr(
         # renders `str`/`bytes` only, so handing it the buffer raised
         # AttributeError: '_io.BytesIO' object has no attribute 'encode' AFTER
         # the try block — a 500 on every QR load, not the curated 500 below.
-        png_bytes = qr_png(vpa, amount if amount > 0 else None).getvalue()
+        png_bytes = qr_png(vpa, _money.number(chat_id, amount) if amount > 0 else None).getvalue()
     except Exception:
         log.exception("QR generation failed for chat %s", chat_id)
         raise HTTPException(status_code=500, detail="QR generation failed")

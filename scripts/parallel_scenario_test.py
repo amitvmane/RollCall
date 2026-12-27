@@ -67,7 +67,6 @@ MEMBERS_PER_GROUP = 12
 GROUND_COST = 900
 SUBSIDY = 100
 TOPUP = 1000
-ROUND_STEP = 10
 
 
 def _fixture(gid):
@@ -161,26 +160,28 @@ async def run_group(gid):
 
     if closure:
         in_count = int(closure["in_count"])
-        expected_net = GROUND_COST - SUBSIDY
+        import money
+        paise = money.scale(chat_id)            # stored amounts are in paise
+        expected_net = (GROUND_COST - SUBSIDY) * paise
         # per_head is the rounded-up share; remainder is what rounding produced
         per_head = int(closure["per_head"])
         rec(f"{g} subsidy recorded on the closure",
-            int(closure["subsidy"]) == SUBSIDY, f"got {closure['subsidy']}")
-        rec(f"{g} per-head covers the net cost ({expected_net}/{in_count} rounded to {ROUND_STEP})",
-            per_head * in_count >= expected_net and per_head % ROUND_STEP == 0,
+            int(closure["subsidy"]) == SUBSIDY * paise, f"got {closure['subsidy']}")
+        rec(f"{g} per-head covers the net cost ({expected_net}/{in_count} to the paisa)",
+            0 <= per_head * in_count - expected_net < in_count,
             f"per_head={per_head} in_count={in_count} net={expected_net}")
 
         # treasury: topup credited, subsidy debited
         bal = _db.get_fund_balance(chat_id)
         rec(f"{g} treasury balance = topup − subsidy (+rounding remainder)",
-            bal >= TOPUP - SUBSIDY, f"balance={bal} topup={TOPUP} subsidy={SUBSIDY}")
+            bal >= (TOPUP - SUBSIDY) * paise, f"balance={bal} topup={TOPUP} subsidy={SUBSIDY}")
 
         # explicit high limit: these default to 15 rows, which would silently
         # truncate the sum-vs-balance invariant below
         txns = _db.get_fund_transactions(chat_id, limit=1000)
         rec(f"{g} fund ledger has both a topup and a subsidy row",
             any(t["txn_type"] == "subsidy" for t in txns)
-            and any(int(t["amount"]) == TOPUP for t in txns),
+            and any(int(t["amount"]) == TOPUP * paise for t in txns),
             f"{[(t['txn_type'], t['amount']) for t in txns][:6]}")
         rec(f"{g} fund balance equals the sum of its transactions",
             bal == sum(int(t["amount"]) for t in txns),

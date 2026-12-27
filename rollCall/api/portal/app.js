@@ -680,6 +680,7 @@ async function _loadDuesSection(g){
   const cur=myDues.currency||{symbol:"₹",decimals:0};
   const m=n=>{n=Math.trunc(Number(n)||0);const d=Number(cur.decimals)||0;
     if(!d)return cur.symbol+n;const f=10**d,a=Math.abs(n);
+    if(a%f===0&&cur.code==="INR")return `${cur.symbol}${n<0?"-":""}${a/f}`;
     return `${cur.symbol}${n<0?"-":""}${Math.floor(a/f)}.${String(a%f).padStart(d,"0")}`;};
 
   // Hero balance — the one number this tab exists to answer.

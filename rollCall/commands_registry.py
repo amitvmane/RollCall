@@ -859,7 +859,7 @@ COMMANDS = [
             "  1. Reads player count from the IN list.\n"
             "  2. Reads ground cost from /ef (first digit group).\n"
             "  3. Splits cost equally; rounds each share UP to the nearest step "
-            "(set via /set_round_step, default ₹10).\n"
+            "(exact unless /set_round_step is used).\n"
             "  4. Rounding surplus goes to the group fund.\n"
             "  5. Optional [subsidy] deducts from fund balance before splitting.\n\n"
             "If an active rollcall is open, it's ended first (stats recorded).\n\n"
@@ -1127,9 +1127,10 @@ COMMANDS = [
         "args": "step", "sample": "/set_round_step 5",
         "summary": "Set the per-head fee rounding step",
         "details": (
-            "Per-head fees are rounded UP to the nearest multiple of this step "
-            "(default ₹10). The overage goes to the group fund.\n\n"
-            "Example: /set_round_step 5 rounds to the nearest ₹5."
+            "Shares are exact to the paisa (₹171.43) unless you set a step; then each is "
+            "rounded UP to a multiple of it and the extra goes to the group fund.\n\n"
+            "Example: /set_round_step 5 rounds up to the next ₹5; "
+            "/set_round_step exact turns rounding off."
         ),
     },
     {
@@ -1138,7 +1139,7 @@ COMMANDS = [
         "summary": "Set the group's currency (₹, $, €, £ …)",
         "details": (
             "Shows or sets the currency every amount in this group is in — dues, fund, "
-            "penalties, fees. INR (₹, whole rupees) unless changed.\n\n"
+            "penalties, fees. INR (₹, with paise) unless changed.\n\n"
             "Codes: INR USD EUR GBP AUD CAD NZD SGD AED CHF ZAR JPY LKR NPR PKR BDT. "
             "Currencies with cents accept amounts like 12.50.\n\n"
             "Only before the group has any money on record: once there are dues or fund "

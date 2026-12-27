@@ -151,7 +151,7 @@ class TestDuesGetRoutesRequireHeaderIdentity(unittest.TestCase):
     def test_tiers_delete_200_with_valid_header(self):
         with patch("api.routes.dues._db.get_chat_by_group_web_token", return_value=CHAT), \
              patch("api.routes.dues.check_web_admin_live", new_callable=AsyncMock, return_value=True), \
-             patch("api.routes.dues.dues_svc.remove_penalty_tier", return_value=None):
+             patch("api.routes.dues.dues_svc.remove_penalty_tier", return_value={"announcement": None}):
             r = _client().delete("/api/v1/web/group/grp123/dues/tiers/late_short",
                                   headers={"X-Identity-Token": self.token})
         self.assertEqual(r.status_code, 204)

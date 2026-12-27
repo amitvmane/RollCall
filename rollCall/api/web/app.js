@@ -221,19 +221,20 @@ function esc(s){return String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").
 // Money (rollCall/money.py): every amount from the server is a whole number
 // in the group's currency's smallest unit (₹ for INR, cents for USD). The
 // group payload carries {code, symbol, decimals}; INR shows exactly as before.
-let _cur={code:"INR",symbol:"₹",decimals:0};
+let _cur={code:"INR",symbol:"₹",decimals:0};     // until the group's own arrives
 function _setCurrency(c){if(c&&c.code)_cur={code:c.code,symbol:c.symbol,decimals:Number(c.decimals)||0};}
 function _moneyNum(n){
   n=Math.trunc(Number(n)||0);const d=_cur.decimals;
   if(!d)return String(n);
   const sign=n<0?"-":"",a=Math.abs(n),f=10**d;
+  if(a%f===0&&_cur.code==="INR")return `${sign}${a/f}`;      // ₹300, not ₹300.00
   return `${sign}${Math.floor(a/f)}.${String(a%f).padStart(d,"0")}`;
 }
 function _money(n){return _cur.symbol+_moneyNum(n);}
 // A fee is free text: add the currency only to a bare number ("₹600" showed
 // as "₹₹600").
 function _feeText(fee){const t=String(fee).trim();return /^\d/.test(t)?_cur.symbol+t:t;}
-// What someone typed → stored units, or NaN. "12.5" → 1250 in USD; INR whole.
+// What someone typed → stored units, or NaN. "12.5" → 1250.
 function _moneyIn(v){
   const t=String(v??"").trim().replace(/[,\s]/g,"").replace(/^[^0-9.+-]+/,"");
   if(!/^[+-]?\d+(\.\d+)?$/.test(t))return NaN;
@@ -5345,6 +5346,7 @@ window.shareGroupLink=function(){
 
 // ── Dues ───────────────────────────────────────────────────────────────────
 const DUES_API=`/api/v1/web/group/${URL_TOKEN}/dues`;
+let _duesTiers=[],_fundTx=null;   // penalty tiers; fund history (loaded on tap)
 let _duesSettings=null;    // cached settings (upi_vpa, mode)
 let _duesMemberData=null;  // my_dues response
 let _duesSummaryData=null; // summary response (admin)
@@ -5373,9 +5375,13 @@ async function _loadQrImages(){
   }
 }
 
-async function _duesPost(path,body={}){
+// The unit this page's amounts are in: the server refuses a page from before
+// ₹ had paise, whose 300 would be read as ₹3.
+const _duesHeaders=()=>({"Content-Type":"application/json","X-Money-Decimals":String(_cur.decimals)});
+const _duesPost=(path,body={})=>_duesSend("POST",path,body);
+async function _duesSend(method,path,body={}){
   const r=await fetch(`${DUES_API}${path}`,{
-    method:"POST",headers:{"Content-Type":"application/json"},
+    method,headers:_duesHeaders(),
     body:JSON.stringify({...body,id_token:_idToken||""}),
     signal:AbortSignal.timeout(12000),
   });
@@ -5385,7 +5391,7 @@ async function _duesPost(path,body={}){
 
 async function _duesPatch(path,body={}){
   const r=await fetch(`${DUES_API}${path}`,{
-    method:"PATCH",headers:{"Content-Type":"application/json"},
+    method:"PATCH",headers:_duesHeaders(),
     body:JSON.stringify({...body,id_token:_idToken||""}),
     signal:AbortSignal.timeout(10000),
   });
@@ -5413,7 +5419,7 @@ window.turnOnDues=async function(){
   }catch(e){toast(e.message||"Couldn't turn on dues",4500);}
 };
 async function _duesPostEmpty(path){       // a 204 answer: no body to read
-  const r=await fetch(`${DUES_API}${path}`,{method:"POST",headers:{"Content-Type":"application/json"},
+  const r=await fetch(`${DUES_API}${path}`,{method:"POST",headers:_duesHeaders(),
     body:JSON.stringify({id_token:_idToken||""}),signal:AbortSignal.timeout(12000)});
   if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.detail||"Request failed");}
 }
@@ -5455,10 +5461,14 @@ async function loadDuesSection(){
   // Admin: fetch settings, summary, and close preview
   if(_isWebAdmin){
     try{
-      [_duesSettings,_duesSummaryData]=await Promise.all([
+      let t;
+      [_duesSettings,_duesSummaryData,t]=await Promise.all([
         _duesGet("/settings"),
         _duesGet("/summary"),
+        _duesGet("/tiers").catch(()=>null),
       ]);
+      if(t)_duesTiers=t.tiers||[];
+      _fundTx=null;
       loadSettle();
       // Update fund row in member card now that summary is loaded
       const fundEl=document.getElementById("dues-fund-row");
@@ -5506,7 +5516,7 @@ function renderMemberDues(){
       // UPI (and its QR) is India's rail: INR groups only. Others get the
       // group's payment details to copy.
       let html=to.map((p,i)=>{
-        const upiLink=`upi://pay?pa=${encodeURIComponent(p.upi)}&am=${p.amount}&cu=INR&tn=RollCall`;
+        const upiLink=`upi://pay?pa=${encodeURIComponent(p.upi)}&am=${_moneyNum(p.amount)}&cu=INR&tn=RollCall`;
         const what=p.parts.map(x=>to.length>1||p.parts.length>1?`${x.label} ${_money(x.amount)}`:x.label).join(" · ");
         return (_upiOk()?`<a href="${esc(upiLink)}" class="dues-upi-btn">💳 Pay ${esc(_money(p.amount))}${p.receiver_name?" to "+esc(p.receiver_name):""}</a>`
           :`<div class="dues-upi-btn">💳 Pay ${esc(_money(p.amount))} to:</div>`)+
@@ -5713,11 +5723,12 @@ function renderCloseGame(){
   }
   if(_settleClosures.length){
     html+=`<div class="dues-lbl" style="margin-top:14px">Settled games</div><table class="dues-tbl"><tbody>`+
-      _settleClosures.map(c=>`<tr><td>${esc(c.title)}<br/><span style="font-size:.72rem;color:var(--sub)">${esc((c.closed_at||"").slice(0,10))} · ${c.in_count} × ${esc(_money(c.per_head))}</span></td><td><button class="btn btn-secondary dues-reverse" data-id="${c.rollcall_id}" data-title="${esc(c.title)}">↩ Reverse</button></td></tr>`).join("")+
+      _settleClosures.map(c=>`<tr><td>${esc(c.title)}<br/><span style="font-size:.72rem;color:var(--sub)">${esc((c.closed_at||"").slice(0,10))} · ${c.in_count} × ${esc(_money(c.per_head))}</span><div class="dues-game-acts"><button class="btn btn-secondary dues-addto" data-id="${c.rollcall_id}" data-title="${esc(c.title)}">➕ Add player</button><button class="btn btn-secondary dues-reverse" data-id="${c.rollcall_id}" data-title="${esc(c.title)}">↩ Reverse</button></div></td></tr>`).join("")+
       `</tbody></table>`;
   }
   el.innerHTML=html;
   el.querySelectorAll(".dues-reverse").forEach(b=>b.addEventListener("click",()=>reverseGame(+b.dataset.id,b.dataset.title)));
+  el.querySelectorAll(".dues-addto").forEach(b=>b.addEventListener("click",()=>addToGame(+b.dataset.id,b.dataset.title)));
   el.querySelector("#settle-pen")?.addEventListener("toggle",e=>{_penOpen=e.target.open;});
   el.querySelectorAll(".dues-pen-chip").forEach(b=>b.addEventListener("click",()=>removePenalty(+b.dataset.j)));
   el.querySelectorAll(".dues-pen-go").forEach(b=>b.addEventListener("click",()=>chargePenalty(+b.dataset.i)));
@@ -5867,7 +5878,7 @@ window.updateClosePreview=function(){
       const d=await _duesGet(`/game/${p.rollcall_id}`,{subsidy});
       document.getElementById("preview-per-head").textContent=_money(d.per_head);
       document.getElementById("preview-subsidy-display").textContent=_money(d.subsidy);
-      const r=document.getElementById("preview-remainder");if(r)r.textContent=`→ Fund +${_money(d.remainder)} rounding`;
+      const r=document.getElementById("preview-remainder");if(r)r.textContent=d.remainder?`→ Fund +${_money(d.remainder)} rounding`:"";
     }catch(_){}
   },400);
 };
@@ -5888,6 +5899,19 @@ window.doCloseGame=async function(){
     },
     {confirmLabel:"Close →",hideInput:true}
   );
+};
+
+// Someone who played but wasn't IN when the game was settled.
+window.addToGame=async function(id,title){
+  let d;
+  try{d=await _duesGet(`/game/${id}/addable`);}catch(e){toast(e.message,4000);return;}
+  if(!d.people.length){toast("Everyone in the group is already charged for this game.",3500);return;}
+  _showDuesModal(`Add a player — ${title}`,`They are charged ${_money(d.per_head)}, the same as everyone else.`,"",async()=>{
+    const o=d.people[+_duesModalChoice()];
+    await _duesPost("/add-adhoc",{..._who(o),rollcall_id:id});
+    toast(`➕ ${o.member_name} charged ${_money(d.per_head)}`,2800);
+    await refreshDues();
+  },{hideInput:true,confirmLabel:"Charge",choice:{label:"Who played?",options:d.people.map((o,i)=>[String(i),o.label||o.member_name])}});
 };
 
 window.reverseGame=function(id,title){
@@ -5917,7 +5941,7 @@ window.openMarkPaid=async function(b){
       if(isNaN(typed)||typed<=0)throw new Error(_cur.decimals?`Enter an amount like ${_cur.symbol}12.50.`:"Enter a whole amount.");
       const amt=typed;
       await fetch(`${DUES_API}/mark-paid`,{
-        method:"POST",headers:{"Content-Type":"application/json"},
+        method:"POST",headers:_duesHeaders(),
         body:JSON.stringify({id_token:_idToken,..._who(b),amount:amt,
           ...(who&&_duesModalChoice()?{receiver:_duesModalChoice()==="fund"?"fund":+_duesModalChoice()}:{})}),
         signal:AbortSignal.timeout(12000),
@@ -5947,8 +5971,28 @@ function renderFundAdmin(){
       <input id="fund-top-amount" type="text" inputmode="decimal" placeholder="Amount (${esc(_cur.symbol.trim())})"/>
       <input id="fund-top-desc" type="text" placeholder="Note (optional)"/>
       <button class="btn btn-primary" style="width:100%;padding:10px;border-radius:10px" data-on-click="doFundTopup">Add to Fund →</button>
-    </div>`;
+    </div>
+    <div id="fund-history"></div>`;
+  _drawFundHistory();
 }
+
+const _FUND_LABELS={remainder:"Rounding",penalty:"Penalty",expense:"Expense",topup:"Top-up",subsidy:"Subsidy",adjustment:"Adjustment",waiver:"Waived"};
+function _drawFundHistory(){
+  const el=document.getElementById("fund-history");
+  if(!el)return;
+  if(!_fundTx){el.innerHTML=`<button class="btn btn-secondary dues-wide" data-on-click="loadFundHistory">📜 Fund history</button>`;return;}
+  el.innerHTML=`<div class="dues-lbl" style="margin-top:14px">Fund history</div>`+(_fundTx.rows.length?`<table class="dues-ledger-table"><tbody>${
+    _fundTx.rows.map(t=>`<tr><td>${esc(t.description||_FUND_LABELS[t.txn_type]||t.txn_type)}<br/><span class="dues-settings-sub">${esc((t.created_at||"").slice(0,10))}${t.description?" · "+esc(_FUND_LABELS[t.txn_type]||t.txn_type):""}</span></td><td class="${t.amount<0?"owed":"credit"}">${t.amount<0?"−":"+"}${esc(_money(Math.abs(t.amount)))}</td></tr>`).join("")}</tbody></table>`
+    :`<p class="dues-ledger-empty">Nothing in or out yet.</p>`)+
+    (_fundTx.rows.length<_fundTx.total?`<button class="btn btn-secondary dues-wide" data-on-click="loadFundHistory">Show more</button>`:"");
+}
+window.loadFundHistory=async function(){
+  try{
+    const d=await _duesGet("/fund/history",{limit:15,offset:_fundTx?_fundTx.rows.length:0});
+    _fundTx={rows:[...(_fundTx?_fundTx.rows:[]),...d.transactions],total:d.total};
+    _drawFundHistory();
+  }catch(e){toast(e.message,4000);}
+};
 
 window.doLogExpense=async function(){
   const amt=_moneyIn(document.getElementById("fund-exp-amount")?.value||"");
@@ -5985,28 +6029,164 @@ function renderSettingsAdmin(){
   const step=_duesSettings.dues_round_step||10;
   const mode=_duesSettings.dues_self_paid_mode||"auto";
   const codes=_duesSettings.currencies||[_cur.code];
+  const row=(label,sub,ctl)=>`<div class="dues-settings-row"><div><div class="dues-settings-label">${label}</div><div class="dues-settings-sub">${sub}</div></div>${ctl}</div>`;
+  const tog=(key,on,label)=>`<label class="admin-toggle"><input type="checkbox" id="settings-${key}" aria-label="${label}" ${on?"checked":""} data-on-change="toggleDuesSetting" data-args="${rcArgs(key,RC_CHECKED)}"/><span class="admin-toggle-slider"></span></label>`;
+  const upi=_upiOk()?"UPI":"payment details",ph=_upiOk()?"name@bank":"where members pay";
+  const tiers=_duesTiers.map((t,i)=>row(esc(t.name),`${esc(_money(t.amount))}${t.is_ditch?" · no-show":t.late_minutes_threshold?` · from ${t.late_minutes_threshold} min late`:""}${t.description?" · "+esc(t.description):""}`,
+    `<span class="dues-tier-acts"><button class="btn btn-secondary dues-tier-edit" data-i="${i}" aria-label="Edit ${esc(t.name)}">✏️</button><button class="btn btn-secondary dues-tier-del" data-i="${i}" aria-label="Delete ${esc(t.name)}">🗑</button></span>`)).join("");
   el.innerHTML=`
-    <div class="dues-settings-row">
-      <div><div class="dues-settings-label">Currency</div><div class="dues-settings-sub">Only before any money is recorded</div></div>
-      <select class="dues-settings-input" id="settings-currency">${codes.map(c=>`<option value="${esc(c)}"${c===_cur.code?" selected":""}>${esc(c)}</option>`).join("")}</select>
+    <div class="dues-lbl">Where money goes</div>
+    ${row(`Game cost (${upi})`,"used when the collector has none",`<input class="dues-settings-input" id="settings-vpa" type="text" aria-label="Where game cost goes" value="${esc(vpa)}" placeholder="${ph}"/>`)}
+    ${row(`Penalties &amp; fund (${upi})`,"empty: same as game cost",`<input class="dues-settings-input" id="settings-treasury" type="text" aria-label="Where penalties go" value="${esc(_duesSettings.treasury_upi||"")}" placeholder="${ph}"/>`)}
+    ${row("Round up to",`each player's share, in ${esc(_cur.symbol.trim())}${_upiOk()?"; 0.01 = exact":_cur.decimals?"":"; 1 = no rounding"}`,`<input class="dues-settings-input" id="settings-step" type="text" inputmode="decimal" aria-label="Round up to" value="${esc(_moneyNum(step))}"/>`)}
+    ${row("Currency","only before any money is recorded",`<select class="dues-settings-input" id="settings-currency" aria-label="Currency">${codes.map(c=>`<option value="${esc(c)}"${c===_cur.code?" selected":""}>${esc(c)}</option>`).join("")}</select>`)}
+    <button class="btn btn-primary dues-wide" data-on-click="saveSettings">Save</button>
+
+    <div class="dues-lbl dues-set-h">Penalties</div>
+    ${tiers||`<p class="dues-ledger-empty">No penalties yet.</p>`}
+    <button class="btn btn-secondary dues-wide" data-on-click="editTier" data-args="[-1]">➕ Add a penalty</button>
+    <div id="tier-form" class="dues-fund-form hidden">
+      <input id="tier-name" type="text" maxlength="40" placeholder="Name, e.g. late15" aria-label="Penalty name"/>
+      <input id="tier-amount" type="text" inputmode="decimal" placeholder="Amount (${esc(_cur.symbol.trim())})" aria-label="Penalty amount"/>
+      <input id="tier-mins" type="text" inputmode="numeric" placeholder="From how many minutes late (optional)" aria-label="From how many minutes late"/>
+      <input id="tier-desc" type="text" maxlength="200" placeholder="Note (optional)" aria-label="Penalty note"/>
+      <label class="dues-check"><input id="tier-ditch" type="checkbox"/> This is the no-show penalty</label>
+      <button class="btn btn-primary dues-wide" data-on-click="saveTier">Save penalty</button>
     </div>
-    <div class="dues-settings-row">
-      <div><div class="dues-settings-label">${_upiOk()?"UPI VPA":"Payment details"}</div><div class="dues-settings-sub">${_upiOk()?"e.g. name@upi":"e.g. revolut.me/name"}</div></div>
-      <input class="dues-settings-input" id="settings-vpa" type="text" value="${esc(vpa)}" placeholder="${_upiOk()?"name@bank":"where members pay"}"/>
-    </div>
-    <div class="dues-settings-row">
-      <div><div class="dues-settings-label">Round step</div><div class="dues-settings-sub">per-head is rounded up to this (${esc(_cur.symbol.trim())})</div></div>
-      <input class="dues-settings-input" id="settings-step" type="text" inputmode="decimal" value="${esc(_moneyNum(step))}"/>
-    </div>
-    <div class="dues-settings-row">
-      <div><div class="dues-settings-label">Self-paid</div><div class="dues-settings-sub">Members can self-report payments</div></div>
-      <label class="admin-toggle">
-        <input type="checkbox" id="settings-self-paid" ${mode==="auto"?"checked":""} data-on-change="toggleSelfPaidMode" data-args="${rcArgs(RC_CHECKED)}"/>
-        <span class="admin-toggle-slider"></span>
-      </label>
-    </div>
-    <button class="btn btn-primary" style="width:100%;padding:10px;border-radius:10px;margin-top:12px" data-on-click="saveSettings">Save Settings</button>`;
+
+    <div class="dues-lbl dues-set-h">Reminders</div>
+    ${row("Sunday reminder","a group post, and a message to each person who owes",tog("weekly_nudge",_duesSettings.weekly_nudge,"Sunday reminder"))}
+    ${row("Sunday balances","post everyone's balance to the group",tog("weekly_report",_duesSettings.weekly_report,"Sunday balances"))}
+    <button class="btn btn-secondary dues-wide" data-on-click="remindDuesNow">🔔 Remind everyone who owes now</button>
+
+    <div class="dues-lbl dues-set-h">Collecting</div>
+    ${row("Take turns collecting","the next player who is IN collects, unless you pick someone",tog("collector_rotation",_duesSettings.collector_rotation,"Take turns collecting"))}
+    ${row("Members can mark themselves paid","off: only admins and collectors can",tog("self-paid",mode==="auto","Members can mark themselves paid"))}
+
+    <div class="dues-lbl dues-set-h">Records</div>
+    <button class="btn btn-secondary dues-wide" data-on-click="exportDues">⬇️ Download balances (CSV)</button>
+    <details class="dues-step"><summary>📥 Bring in old balances</summary>
+      <p class="dues-settings-sub">One person per line: name, amount, reason. Minus means they are owed.</p>
+      <textarea id="import-text" class="dues-import" rows="5" maxlength="20000" aria-label="Old balances" placeholder="Alice 300 June games&#10;Bob -50 overpaid"></textarea>
+      <button class="btn btn-secondary dues-wide" data-on-click="importDues">Check the list</button></details>
+    <button class="btn btn-secondary dues-wide" data-on-click="newSeason">🏁 Start a new season</button>
+    <button class="btn btn-secondary dues-wide" data-on-click="turnOffDues">⛔ Turn off dues</button>`;
+  el.querySelectorAll(".dues-tier-edit").forEach(b=>b.addEventListener("click",()=>editTier(+b.dataset.i)));
+  el.querySelectorAll(".dues-tier-del").forEach(b=>b.addEventListener("click",()=>deleteTier(_duesTiers[+b.dataset.i])));
 }
+
+let _tierEditing=null;
+window.editTier=function(i){
+  const t=_duesTiers[i];
+  _tierEditing=t?t.name:null;
+  const set=(id,v)=>{document.getElementById(id).value=v;};
+  set("tier-name",t?t.name:"");set("tier-amount",t?_moneyNum(t.amount):"");
+  set("tier-mins",t&&t.late_minutes_threshold||"");set("tier-desc",t&&t.description||"");
+  document.getElementById("tier-name").readOnly=!!t;
+  const d=document.getElementById("tier-ditch");
+  d.checked=!!(t&&t.is_ditch);d.disabled=d.checked;     // moved by ticking another one
+  const f=document.getElementById("tier-form");
+  f.classList.remove("hidden");f.scrollIntoView({block:"nearest"});
+  document.getElementById(t?"tier-amount":"tier-name").focus();
+};
+async function _reloadTiers(){
+  _duesTiers=(await _duesGet("/tiers")).tiers||[];
+  renderSettingsAdmin();
+  await loadSettle();
+}
+window.saveTier=async function(){
+  const v=id=>(document.getElementById(id)?.value||"").trim();
+  const name=v("tier-name").toLowerCase(),mins=v("tier-mins");
+  try{
+    if(!name)throw new Error("Give the penalty a name.");
+    if(name.includes("/"))throw new Error("The name can't contain “/”.");
+    if(_tierEditing===null&&_duesTiers.some(t=>t.name===name))throw new Error(`“${name}” already exists. Tap ✏️ to change it.`);
+    if(mins&&!/^[1-9]\d{0,3}$/.test(mins))throw new Error("Minutes late must be a whole number.");
+    const amount=_amountOrThrow(v("tier-amount"));
+    await _duesSend("PUT",`/tiers/${encodeURIComponent(name)}`,{amount,description:v("tier-desc"),
+      late_minutes_threshold:mins?+mins:null,is_ditch:document.getElementById("tier-ditch").checked});
+    toast(`✅ ${name}: ${_money(amount)}`,2500);
+    await _reloadTiers();
+  }catch(e){toast(e.message||"Couldn't save.",4000);}
+};
+window.deleteTier=async function(t){
+  if(!t||!await _confirmAction(`Delete the penalty “${t.name}”? Charges already made stay.`))return;
+  try{
+    const r=await fetch(`${DUES_API}/tiers/${encodeURIComponent(t.name)}`,{method:"DELETE",
+      headers:{"X-Identity-Token":_idToken||""},signal:AbortSignal.timeout(12000)});
+    if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.detail||"Couldn't delete.");}
+    toast(`🗑 ${t.name} deleted`,2500);
+    await _reloadTiers();
+  }catch(e){toast(e.message,4000);}
+};
+window.toggleDuesSetting=async function(key,on){
+  try{
+    await _duesPatch("/settings",key==="self-paid"?{dues_self_paid_mode:on?"auto":"off"}:{[key]:on});
+    if(_duesSettings){if(key==="self-paid")_duesSettings.dues_self_paid_mode=on?"auto":"off";else _duesSettings[key]=on;}
+    if(key==="self-paid"&&_duesMemberData){_duesMemberData.dues_self_paid_mode=on?"auto":"off";renderMemberDues();}
+    toast(on?"On":"Off",1800);
+  }catch(e){
+    toast(e.message||"Failed.",4000);
+    const t=document.getElementById(`settings-${key}`);if(t)t.checked=!on;
+  }
+};
+window.remindDuesNow=async function(){
+  if(!await _confirmAction("Remind everyone who owes?\n\nThis posts the list in the group and messages each person."))return;
+  try{
+    const r=await _duesPost("/remind",{});
+    toast(r.reminded?`🔔 Reminded ${r.reminded} ${r.reminded===1?"person":"people"}`:"✅ Nobody owes anything",3000);
+  }catch(e){toast(e.message,4000);}
+};
+window.exportDues=async function(){
+  try{
+    const r=await fetch(`${DUES_API}/export`,{headers:{"X-Identity-Token":_idToken||""},signal:AbortSignal.timeout(20000)});
+    if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.detail||"Couldn't download.");}
+    const url=URL.createObjectURL(await r.blob()),a=document.createElement("a");
+    a.href=url;a.download=`dues_${new Date().toISOString().slice(0,10)}.csv`;
+    document.body.appendChild(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),30000);
+    // Telegram's own browser can ignore a download without an error.
+    if(_inTelegramApp())toast("No file? Open this page in your browser, or send /dues_export in the group.",6000);
+  }catch(e){toast(e.message,4000);}
+};
+window.importDues=async function(){
+  const text=(document.getElementById("import-text")?.value||"").trim();
+  if(!text){toast("Add one person per line first.",2500);return;}
+  try{
+    const p=await _duesPost("/import",{text,preview:true});
+    const signed=n=>`${n<0?"−":"+"}${_money(Math.abs(n))}`;
+    const list=p.entries.slice(0,15).map(e=>`${e.member_name}: ${signed(e.amount)}${e.reason?` (${e.reason})`:""}`).join("\n")
+      +(p.count>15?`\n… and ${p.count-15} more`:"");
+    if(!await _confirmAction(`Add these ${p.count} to the balances?\n\n${list}\n\nThe fund doesn't change. The group sees the list.`))return;
+    await _duesPost("/import",{text,preview:false});
+    document.getElementById("import-text").value="";
+    toast(`✅ ${p.count} added`,2800);
+    await refreshDues();
+  }catch(e){toast(e.message,6000);}
+};
+window.newSeason=async function(){
+  let p;
+  try{p=await _duesGet("/new-season");}catch(e){toast(e.message,6000);return;}
+  if(!p.members&&!p.fund_balance){toast("Nothing to reset: all balances and the fund are at zero.",3500);return;}
+  _showDuesModal("Start a new season?",
+    `Clears ${p.members} balance${p.members===1?"":"s"}: ${_money(p.owed_total)} still owed is forgiven, ${_money(p.credit_total)} in credits is cleared. History is kept. This can't be undone.`,"",
+    async()=>{
+      await _duesPost("/new-season",{zero_fund:_duesModalChoice()==="zero"});
+      toast("🏁 New season started",3000);
+      await refreshDues();
+    },{hideInput:true,confirmLabel:"Start new season",
+       choice:{label:`Group fund (${_money(p.fund_balance)})`,options:[["carry","Keep it"],["zero","Empty it"]]}});
+};
+window.turnOffDues=async function(){
+  if(!await _confirmAction("Turn off dues for this group?\n\nBalances and history are kept, but nothing can be paid or settled until it's on again. Games that end while it's off are never charged."))return;
+  try{
+    await _duesPostEmpty("/disable");
+    groupData.dues_enabled=false;
+    toast("⛔ Dues is off",3000);
+    _syncViewTabs();
+    await loadDuesSection();
+  }catch(e){toast(e.message,4000);}
+};
 
 window.saveSettings=async function(){
   const vpa=(document.getElementById("settings-vpa")?.value||"").trim()||null;
@@ -6022,6 +6202,7 @@ window.saveSettings=async function(){
     if(!isNaN(step)&&step>0)body.dues_round_step=step;
   }
   if(vpa)body.upi_vpa=vpa;
+  body.treasury_upi=(document.getElementById("settings-treasury")?.value||"").trim();
   try{
     await _duesPatch("/settings",body);
     toast("✅ Settings saved",2500);
@@ -6029,19 +6210,6 @@ window.saveSettings=async function(){
     renderSettingsAdmin();
     await refreshDues();
   }catch(e){toast(e.message||"Save failed.",4000);}
-};
-
-window.toggleSelfPaidMode=async function(enabled){
-  try{
-    await _duesPatch("/settings",{dues_self_paid_mode:enabled?"auto":"off"});
-    if(_duesSettings)_duesSettings.dues_self_paid_mode=enabled?"auto":"off";
-    toast(enabled?"Self-paid ON":"Self-paid OFF",2000);
-    renderMemberDues();
-  }catch(e){
-    toast(e.message||"Failed.",4000);
-    const tog=document.getElementById("settings-self-paid");
-    if(tog)tog.checked=!enabled;
-  }
 };
 
 window.toggleDuesAdmin=function(){

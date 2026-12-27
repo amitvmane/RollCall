@@ -375,6 +375,15 @@ Payments from before 2026-12-27 were not counted: they stay as they are, and
 per-head fee shown before the game is the rounded share it will charge
 (`dues.expected_share`).
 
+## Dues settings: Telegram and web
+
+The web page (Dues Admin → Settings) has every dues setting Telegram has, on
+the same `services/dues.py` functions; a new one goes on both. The web form
+sends every field, so `PATCH …/dues/settings` tells the group only what
+changed (where money goes, rotation). `add_adhoc(rollcall_id=…,
+known_identity=…)` adds a player to exactly one settled game and refuses
+someone already charged for it.
+
 ## Dues & Treasury ledger rule
 
 `dues_entries` and `fund_transactions` are **append-only**. Never `UPDATE` or `DELETE` rows in these tables. Corrections are compensating entries (a new row with the opposite-signed amount). This invariant is the durability backbone of the financial system — if data is lost from the DB, the group-chat announcement history (which always posts, even in shh mode) is the reconstruction source.
@@ -399,8 +408,16 @@ A fee is free text. `models.per_head_fee()` is the one per-head answer (web:
 
 A group's currency is `chats.currency` (ISO code, `INR` default). Every amount
 — ledger, fund, closures, penalty tiers, round step — is a whole number of
-the currency's smallest unit as `rollCall/money.py` defines it: INR = whole
-rupees (decimals 0, as always), USD/EUR/GBP… = cents. Arithmetic stays exact
+the currency's smallest unit as `rollCall/money.py` defines it: INR = paise,
+USD/EUR/GBP… = cents. ₹ was whole rupees until 2026-12-27 and those rows are
+never edited: a money row written since carries `paise = 1`, one without it in
+a ₹ group is read ×100 (`db._AMOUNT` in SQL, `db._money_rows` for dicts — any
+new query on `amount` or a closure's amounts uses them; never a bare
+`SUM(amount)`). `chats.paise` marks a group that counts in paise (all, from the
+first start). Shares are exact by default (`dues_round_step` 1 = one paisa).
+An amount in a button carries its unit (`_btn_amount`), and the web page sends
+`X-Money-Decimals`, so a button or page from before is never read as paise.
+The older integration tests run with `money.EXACT = False`. Arithmetic stays exact
 integers; only the edges convert: `money.parse(chat, text)` for anything a
 person types (sign, ₹/$/€ or the code, commas, up to the currency's decimals),
 `money.fmt(chat, amount)` for anything shown, `money.as_number` for files, the

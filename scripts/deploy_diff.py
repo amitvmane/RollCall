@@ -75,6 +75,7 @@ def dump(code: str, snapshot: str, out: str) -> int:
     logging.disable(logging.WARNING)
     import db
     db.init_db()
+    import money
     from services import stats as stats_svc
 
     conn = sqlite3.connect(work)
@@ -115,9 +116,9 @@ def dump(code: str, snapshot: str, out: str) -> int:
             g["names"][key] = name
         bal = _safe(db.get_all_dues_balances, chat, nonzero_only=False)
         g["dues"] = ({(f"member {b['user_id']}" if b.get("user_id") is not None
-                       else _guest(b.get("member_name"))): b.get("balance") for b in bal}
+                       else _guest(b.get("member_name"))): money.number(chat, b.get("balance")) for b in bal}
                      if isinstance(bal, list) else bal)
-        g["fund"] = _safe(db.get_fund_balance, chat)
+        g["fund"] = money.number(chat, db.get_fund_balance(chat))
         result["groups"][str(chat)] = g
     with open(out, "w") as fh:
         json.dump(result, fh, ensure_ascii=False, default=str)

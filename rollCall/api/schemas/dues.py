@@ -48,6 +48,9 @@ class DuesReimburseRequest(BaseModel):
 class DuesAddAdhocRequest(BaseModel):
     id_token: str = Field(..., max_length=4096)
     member_name: str = Field(..., description="Player who joined after the game was closed", max_length=100)
+    rollcall_id: Optional[int] = Field(None, description="The settled game to add them to; omit for the latest")
+    user_id: Optional[int] = Field(None, description="Exactly this member (from GET dues/game/{id}/addable)")
+    proxy_name: Optional[str] = Field(None, max_length=100, description="Exactly this guest (when user_id is null)")
 
 
 class DuesCancelGameRequest(BaseModel):
@@ -87,6 +90,8 @@ class DuesUpsertTierRequest(BaseModel):
     id_token: str = Field(..., max_length=4096)
     amount: int = Field(..., gt=0, description="Penalty amount, group currency's smallest unit (see currency)")
     description: str = Field("", description="Human-readable description of when this tier applies", max_length=500)
+    late_minutes_threshold: Optional[int] = Field(None, ge=1, le=1440, description="Applies from this many minutes late; omit to keep")
+    is_ditch: bool = Field(False, description="This is the no-show penalty (one per group)")
 
 
 class DuesSelfPaidRequest(BaseModel):
@@ -100,6 +105,21 @@ class DuesSettingsPatchRequest(BaseModel):
     dues_round_step: Optional[int] = Field(None, gt=0, description="Rounding step for per-head calculation (group currency, smallest unit — see currency)")
     currency: Optional[str] = Field(None, description="ISO code (money.CURRENCIES); only while the group has no money on record", max_length=8)
     dues_self_paid_mode: Optional[str] = Field(None, description="'auto' or 'off'", max_length=16)
+    treasury_upi: Optional[str] = Field(None, description="Where penalties and fund money go; empty = the group's address", max_length=120)
+    weekly_nudge: Optional[bool] = Field(None, description="Sunday reminder to everyone who owes")
+    weekly_report: Optional[bool] = Field(None, description="Sunday post of all balances")
+    collector_rotation: Optional[bool] = Field(None, description="Pick the next IN member as collector at settle")
+
+
+class DuesImportRequest(BaseModel):
+    id_token: str = Field(..., max_length=4096)
+    text: str = Field(..., max_length=20000, description="One '<name> <amount> [reason]' per line")
+    preview: bool = Field(True, description="Read it back without writing anything")
+
+
+class DuesNewSeasonRequest(BaseModel):
+    id_token: str = Field(..., max_length=4096)
+    zero_fund: bool = Field(..., description="False carries the fund forward, true empties it")
 
 
 class DuesAdjustRequest(BaseModel):
@@ -199,6 +219,8 @@ class PenaltyTier(BaseModel):
     name: str
     amount: int
     description: Optional[str] = None
+    late_minutes_threshold: Optional[int] = None
+    is_ditch: bool = False
 
     model_config = {"extra": "ignore"}
 
@@ -224,4 +246,8 @@ class DuesSettingsResponse(BaseModel):
     currencies: List[str] = Field(default_factory=list)   # codes /currency accepts
     dues_round_step: int
     dues_enabled: bool
+    treasury_upi: Optional[str] = None
+    weekly_nudge: bool = False
+    weekly_report: bool = False
+    collector_rotation: bool = False
     dues_self_paid_mode: str = "auto"

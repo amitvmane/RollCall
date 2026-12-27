@@ -158,6 +158,12 @@ python scripts/smoke_test.py
 
 CI runs the same script as the `Smoke (real-import boot check)` job. Unit tests can't catch signature mismatches (telebot is mocked in `conftest.py`), so this layer is the one that surfaces issues like the v7.8 `use_class_middlewares=True` crash.
 
+## Postgres is tested weekly
+
+Pushes are checked on SQLite only; `.github/workflows/postgres.yml` runs the
+suites on Postgres every Monday (02:00 IST). After changing SQL in `db.py`, run
+it by hand: `gh workflow run postgres.yml`.
+
 ## Telegram rate limits (burst safety)
 
 Telegram throttles a bot to ~1 message/sec per chat (all messages, whatever

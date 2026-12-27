@@ -26,6 +26,7 @@ Legend: **you** = needs the owner (server, accounts, decisions) · **code** = ca
 | 10 | **Redesign the late / no-show review** (owner, 2026-12-21: "quite weird"; parked "for now"). Options discussed: A two short questions (who didn't show → who was late), B self check-in "📍 I'm here" with admin confirm, C review on the web page with a 3-way switch per person, D ask only for the exceptions. Recommended A (+ C for long lists). Owner to say what feels wrong first. The taps were made fast in 6b0235a. | you | Waiting on owner |
 | 13 | **Dues redesign** (owner, 2026-12-27). All four steps built: calculations, web settings + paise, web dues page, Telegram `/dues` as one message (penalties on one screen, where each part is paid). | you | Deploy: back up first; don't start an older build on the same database afterwards |
 | 14 | Old collector credits: run `scripts/data_audit.py <backup> --collector-credits --names`, decide which to correct with `/adjust_dues`. | you | Open |
+| 15 | Weekly Postgres test run (Mondays 02:00 IST, `postgres.yml`; no longer on every push): look at the result and fix what it finds that week. | code | Weekly |
 | 9 | Optional, stronger human check: create a Cloudflare Turnstile widget, set `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` and `HUMAN_CHECK=turnstile`. The default self-hosted proof of work needs nothing. | you | Optional |
 
 ## 2027 plan (agreed 2026-12-14)

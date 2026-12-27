@@ -92,6 +92,9 @@ def main() -> int:
     ap.add_argument("--accept-ledger", action="store_true",
                     help="after a human checked a reported ledger change (a restore, a merge): "
                          "record today's ledger as the new baseline")
+    ap.add_argument("--collector-credits", action="store_true",
+                    help="only list collectors who may still hold credit for money players already "
+                         "paid them (payments from before 2026-12-27); changes nothing")
     args = ap.parse_args()
     if args.accept_ledger and not args.state_dir:
         args.state_dir = os.environ.get("AUDIT_STATE_DIR") or "/app/data/audit-state"
@@ -121,6 +124,16 @@ def main() -> int:
         chats = data_audit.audited_chats()
         if args.chat:
             chats = [c for c in chats if c == args.chat]
+
+        if args.collector_credits:
+            import money
+            from services import dues
+            for chat in chats:
+                for r in dues.uncounted_collections(chat):
+                    who = r["collector_name"] if args.names else r["collector_uid"]
+                    print(f"chat {chat} · game {r['rollcall_id']} · collector {who}: players paid "
+                          f"{money.fmt(chat, r['amount'])}, not counted; balance now {money.fmt(chat, r['balance'])}")
+            return 0
 
         problems: list[str] = []
         for chat in chats:

@@ -67,7 +67,7 @@ const ROUTES = [
   [/\/identities/, { identities: [], groups: [], discarded: [], standalone: [], suggestions: [] }],
   [/\/ghost\/sessions/, { ghost_tracking_enabled: true, autoforgive_days: 7, sessions: [] }],
   [/\/admins$/, { admin_source: "platform", you_are_owner: true, admins: [] }],
-  [/\/dues\/my$/, { balance: 300, entries: [], upi_vpa: "demo@upi" }],
+  [/\/dues\/my$/, { balance: 300, entries: [], upi_vpa: "demo@upi", payees: [{ amount: 300, upi: "demo@upi", receiver_uid: null, receiver_name: null, parts: [{ rollcall_id: null, label: "Sunday", amount: 300 }] }] }],
   [/\/dues\//, { enabled: true, fund_balance: 0, balances: [], available: false, tiers: [] }],
   [/\/stats/, { sessions: 81, avg_attendance: 11.1, members: 40, leaderboard: [], recent: [] }],
   [/\/presence/, { viewers: 2 }],

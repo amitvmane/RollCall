@@ -229,6 +229,7 @@ async def get_my_dues(
         collector_name=dest["collector_name"],
         game_title=dest["game_title"],
         treasury_upi=dest["treasury"],
+        payees=dues_svc.payees(chat_id, user_id),
         dues_self_paid_mode=settings.get("dues_self_paid_mode") or "auto",
         currency=__import__("money").meta(chat_id),
     )
@@ -489,6 +490,27 @@ async def mark_penalty(
     return result
 
 
+@router.get(
+    "/web/group/{group_token}/dues/payees",
+    summary="What one member owes, by who gets it (admin or a collector)",
+)
+async def member_payees(
+    group_token: str = Path(...),
+    user_id: Optional[int] = Query(None),
+    proxy_name: Optional[str] = Query(None, max_length=100),
+    id_token: Optional[str] = Depends(identity_from_header),
+) -> dict:
+    chat = _resolve_chat(group_token)
+    _require_dues(chat)
+    chat_id = int(chat["chat_id"])
+    actor_uid = _require_identity(id_token, chat_id)
+    if not _db.has_ever_been_collector(chat_id, actor_uid):
+        await _require_admin(chat_id, id_token)
+    if _ledger_identity(chat_id, user_id, proxy_name) is None:
+        raise HTTPException(status_code=422, detail="Say whose dues.")
+    return {"payees": dues_svc.payees(chat_id, user_id, proxy_name if user_id is None else None)}
+
+
 @router.post(
     "/web/group/{group_token}/dues/mark-paid",
     summary="Record a payment from a member. Allowed for admin or the game's designated collector.",
@@ -508,7 +530,7 @@ async def mark_paid(
         known = _ledger_identity(chat_id, body.user_id, body.proxy_name)
         result = dues_svc.mark_paid(
             chat_id, body.member_name, actor_uid, actor_name,
-            amount=body.amount, is_admin=is_admin, known_identity=known,
+            amount=body.amount, is_admin=is_admin, known_identity=known, receiver=body.receiver,
         )
     await _post_payment(chat_id, result)
     return result
@@ -1079,6 +1101,7 @@ async def dues_qr(
     group_token: str = Path(...),
     id_token: str = Query(...),
     amount: int = Query(0, ge=0),
+    payee: int = Query(0, ge=0, description="Which of the member's payees (their order in /dues/my)"),
 ) -> "Response":
     from fastapi.responses import Response as _Resp
     chat = _resolve_chat(group_token)
@@ -1092,7 +1115,8 @@ async def dues_qr(
     # The same payee the card's text and Pay link name (the collector of
     # their last game, else the group) — a QR paying someone else is worse
     # than no QR.
-    vpa = dues_svc.pay_to(chat_id, user_id)["handle"]
+    owed = dues_svc.payees(chat_id, user_id)
+    vpa = (owed[payee]["upi"] if payee < len(owed) else None) or dues_svc.pay_to(chat_id, user_id)["handle"]
     if not vpa:
         raise HTTPException(status_code=404, detail="UPI VPA not configured. Ask an admin to run /set_upi.")
 

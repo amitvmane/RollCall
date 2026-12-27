@@ -5360,15 +5360,14 @@ async function _duesGet(path,params={}){
 // Populates the QR <img> once a short-lived, single-purpose token is minted
 // — fire-and-forget from the (synchronous) render path rather than making
 // the whole render chain async just for this one image.
-async function _loadQrImage(balance){
-  const img=document.getElementById("dues-qr-img");
-  if(!img)return;
+async function _loadQrImages(){
+  if(!document.querySelector(".dues-qr-img"))return;
   try{
     const{token}=await _duesGet("/qr-token");
     // Re-check the element is still in the DOM — a fast re-render (e.g.
     // switching tabs) could have replaced it while this fetch was in flight.
-    const stillThere=document.getElementById("dues-qr-img");
-    if(stillThere)stillThere.src=`${DUES_API}/qr?id_token=${encodeURIComponent(token)}&amount=${balance}&_t=${Date.now()}`;
+    document.querySelectorAll(".dues-qr-img").forEach(img=>{
+      img.src=`${DUES_API}/qr?id_token=${encodeURIComponent(token)}&amount=${img.dataset.amount}&payee=${img.dataset.i}&_t=${Date.now()}`;});
   }catch(e){
     console.warn("QR token fetch failed:",e.message);
   }
@@ -5500,35 +5499,37 @@ function renderMemberDues(){
   // Pay row (only when balance > 0 and VPA is set)
   const payEl=document.getElementById("dues-pay-row");
   if(payEl){
-    if(balance>0&&vpa){
+    // One block per person to pay (services.dues.payees): the game's cost to
+    // its collector, penalties to the fund. The amounts add up to the balance.
+    const to=(_duesMemberData.payees||[]).filter(p=>p.upi);
+    if(balance>0&&to.length){
       // UPI (and its QR) is India's rail: INR groups only. Others get the
       // group's payment details to copy.
-      const upiLink=`upi://pay?pa=${encodeURIComponent(vpa)}&am=${balance}&cu=INR&tn=RollCall`;
-      let html=_upiOk()?`<a href="${upiLink}" class="dues-upi-btn">💳 Pay ${esc(_money(balance))} via UPI</a>`
-        :`<div class="dues-upi-btn">💳 Pay ${esc(_money(balance))} to:</div>`;
-      html+=`<div class="dues-vpa-row">
-        <span class="dues-vpa-text">${esc(vpa)}</span>
-        <button class="dues-vpa-copy">📋 Copy</button>
-      </div>`;
-      const d=_duesMemberData;
-      if(d.collector_name)html+=`<div class="dues-pay-who">To ${esc(d.collector_name)}, who collected for ${esc(d.game_title||"your last game")}</div>`;
-      if(d.treasury_upi&&d.treasury_upi!==vpa)html+=`<div class="dues-pay-who">Penalties go to ${esc(d.treasury_upi)}</div>`;
-      // src is populated async below once a short-lived QR token is minted —
-      // the <img> tag itself can't send the X-Identity-Token header, so the
-      // long-lived id_token never goes in this URL (see dues_qr_token route).
-      if(_upiOk())html+=`<div class="dues-qr-wrap"><img id="dues-qr-img" alt="UPI QR" loading="lazy"/></div>`;
+      let html=to.map((p,i)=>{
+        const upiLink=`upi://pay?pa=${encodeURIComponent(p.upi)}&am=${p.amount}&cu=INR&tn=RollCall`;
+        const what=p.parts.map(x=>to.length>1||p.parts.length>1?`${x.label} ${_money(x.amount)}`:x.label).join(" · ");
+        return (_upiOk()?`<a href="${esc(upiLink)}" class="dues-upi-btn">💳 Pay ${esc(_money(p.amount))}${p.receiver_name?" to "+esc(p.receiver_name):""}</a>`
+          :`<div class="dues-upi-btn">💳 Pay ${esc(_money(p.amount))} to:</div>`)+
+        `<div class="dues-pay-who">${esc(what)}</div>
+        <div class="dues-vpa-row">
+          <span class="dues-vpa-text">${esc(p.upi)}</span>
+          <button class="dues-vpa-copy" data-i="${i}">📋 Copy</button>
+        </div>`+
+        // src is set below once a short-lived QR token is minted — an <img>
+        // can't send the X-Identity-Token header, so the long-lived id_token
+        // never goes in this URL (see dues_qr_token route).
+        (_upiOk()?`<div class="dues-qr-wrap"><img class="dues-qr-img" data-i="${_duesMemberData.payees.indexOf(p)}" data-amount="${p.amount}" alt="UPI QR" loading="lazy"/></div>`:"");
+      }).join("");
       if(mode==="auto"){
         html+=`<button class="dues-self-paid-btn" id="self-paid-btn" data-amount="${balance}">✅ I've paid ${esc(_money(balance))}</button>`;
       }
       payEl.innerHTML=html;
       payEl.classList.remove("hidden");
-      if(_upiOk())_loadQrImage(balance);
+      if(_upiOk())_loadQrImages();
       // Attach self-paid listener safely (avoids onclick-in-attribute XSS surface)
       const spBtn=payEl.querySelector("#self-paid-btn");
       if(spBtn)spBtn.addEventListener("click",()=>doSelfPaid(balance));
-      // Attach copy listener with VPA in closure (avoids JS-context escaping)
-      const cpBtn=payEl.querySelector(".dues-vpa-copy");
-      if(cpBtn)cpBtn.addEventListener("click",()=>copyVpa(vpa));
+      payEl.querySelectorAll(".dues-vpa-copy").forEach(c=>c.addEventListener("click",()=>copyVpa(to[+c.dataset.i].upi)));
     }else{
       payEl.classList.add("hidden");
     }
@@ -5569,7 +5570,7 @@ function renderMemberDues(){
 function _entryTypeLabel(t){
   const map={share:"Game share",adhoc:"Late joiner",penalty:"Penalty",penalty_late:"Late penalty",
     penalty_ditch:"No-show penalty",payment:"Payment",waiver:"Waiver",
-    reimbursement:"Reimbursement",cancel_credit:"Reversal",adjustment:"Adjustment"};
+    reimbursement:"Reimbursement",received:"Collected from players",cancel_credit:"Reversal",adjustment:"Adjustment"};
   return map[t]||t;
 }
 
@@ -5897,8 +5898,16 @@ window.reverseGame=function(id,title){
   },{confirmLabel:"Reverse",hideInput:true});
 };
 
-window.openMarkPaid=function(b){
+window.openMarkPaid=async function(b){
   const name=b.member_name,amount=b.balance;
+  // Who got the money: it comes off what the group owes that collector.
+  let who=null;
+  try{
+    const{payees}=await _duesGet("/payees",b.user_id!=null?{user_id:b.user_id}:{proxy_name:b.member_name});
+    const col=payees.filter(p=>p.receiver_uid!=null);
+    if(col.length)who=[["",payees.map(p=>`${_money(p.amount)} to ${p.receiver_name||"the fund"}`).join(" + ")],
+      ...(payees.length>1?col.map(p=>[String(p.receiver_uid),`All to ${p.receiver_name}`]):[]),["fund",payees.length>1?"All to the fund":"To the fund"]];
+  }catch(e){toast(e.message,4000);return;}
   _showDuesModal(
     `Mark paid — ${name}`,
     `Amount (${_cur.symbol.trim()}):`,
@@ -5909,13 +5918,15 @@ window.openMarkPaid=function(b){
       const amt=typed;
       await fetch(`${DUES_API}/mark-paid`,{
         method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({id_token:_idToken,..._who(b),amount:amt}),
+        body:JSON.stringify({id_token:_idToken,..._who(b),amount:amt,
+          ...(who&&_duesModalChoice()?{receiver:_duesModalChoice()==="fund"?"fund":+_duesModalChoice()}:{})}),
         signal:AbortSignal.timeout(12000),
       }).then(r=>{if(!r.ok)return r.json().then(d=>{throw new Error(d.detail||"Failed");});})
       .catch(e=>{throw e;});
       toast(`✅ ${_money(amt)} recorded for ${name}`,2800);
       await refreshDues();
-    }
+    },
+    {choice:who&&{label:"Who received it?",options:who}}
   );
 };
 
@@ -7082,6 +7093,7 @@ window.doUndiscardSelected=async function(){
 
 // ── Modal helper ──────────────────────────────────────────────────────────
 // opts: { confirmLabel?: string, hideInput?: bool }
+const _duesModalChoice=()=>document.getElementById("dm-choice")?.value||"";
 function _showDuesModal(title,sublabel,defaultVal,onConfirm,opts={}){
   let m=document.getElementById("dues-confirm-modal");
   if(!m){
@@ -7090,6 +7102,8 @@ function _showDuesModal(title,sublabel,defaultVal,onConfirm,opts={}){
       <div class="dues-modal-title" id="dm-title"></div>
       <div class="dues-modal-sub" id="dm-sub"></div>
       <input class="dues-modal-input" id="dm-input" type="text" inputmode="decimal"/>
+      <label class="dues-modal-sub hidden" id="dm-choice-lbl" for="dm-choice"></label>
+      <select class="dues-modal-input hidden" id="dm-choice"></select>
       <input class="dues-modal-input hidden" id="dm-reason" type="text" maxlength="200" placeholder="Reason (optional)"/>
       <div class="dues-modal-btns">
         <button class="btn btn-secondary" data-on-click="uiHide" data-args="${rcArgs('dues-confirm-modal')}">Cancel</button>
@@ -7104,6 +7118,10 @@ function _showDuesModal(title,sublabel,defaultVal,onConfirm,opts={}){
   const hideInput=!!opts.hideInput;
   inp.classList.toggle("hidden",hideInput);
   if(!hideInput){inp.value=defaultVal;inp.focus();}
+  const ch=document.getElementById("dm-choice"),chl=document.getElementById("dm-choice-lbl");
+  ch.classList.toggle("hidden",!opts.choice);chl.classList.toggle("hidden",!opts.choice);
+  chl.textContent=opts.choice?opts.choice.label:"";
+  ch.innerHTML=opts.choice?opts.choice.options.map(([v,l])=>`<option value="${esc(v)}">${esc(l)}</option>`).join(""):"";
   const rsn=document.getElementById("dm-reason");
   if(rsn){rsn.classList.toggle("hidden",!opts.reason);rsn.value="";}
   const confirmLabel=opts.confirmLabel||"Confirm";

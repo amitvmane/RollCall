@@ -358,6 +358,23 @@ fund rows, plus the late mark, and the no-show while its review is open.
 Payments go through `payment_panel.post_payment` on every surface: one silent
 message per chat, edited for 12 h; if it can't be edited a new one is sent.
 
+## Who a member pays, and who got the money
+
+`dues.payees(chat, user)` is the one split of what someone owes: each game's
+cost to its collector, penalties and the rest to the fund; the amounts add up
+to the balance. `/my_dues`, reminders, the web card and its QR, the portal and
+"Who received it?" all read it — never show the whole balance next to one
+address. `mark_paid(receiver=…)` (None = whoever they owe, "fund", a
+collector's id) and `self_paid` write a payment row per game (memo
+`collected by <name>` / `to the fund`), and a collector who paid the ground
+gets a matching `received` row (+): the cash pays their ground credit back.
+`_received_deltas` keeps those rows equal to what was collected, also when the
+collector changes or an account is merged; the nightly audit checks it.
+Payments from before 2026-12-27 were not counted: they stay as they are, and
+`scripts/data_audit.py --collector-credits` lists them. In a dues group the
+per-head fee shown before the game is the rounded share it will charge
+(`dues.expected_share`).
+
 ## Dues & Treasury ledger rule
 
 `dues_entries` and `fund_transactions` are **append-only**. Never `UPDATE` or `DELETE` rows in these tables. Corrections are compensating entries (a new row with the opposite-signed amount). This invariant is the durability backbone of the financial system — if data is lost from the DB, the group-chat announcement history (which always posts, even in shh mode) is the reconstruction source.

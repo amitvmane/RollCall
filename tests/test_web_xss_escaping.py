@@ -52,7 +52,7 @@ class TestPortalEscEscapesQuotes(unittest.TestCase):
         # Copy buttons pass the UPI id / link as data, never as JS source.
         self.assertNotIn("upi.replace(", self.src)
         self.assertNotIn("joinUrl.replace(", self.src)
-        self.assertIn("rcArgs(upi,", self.src)
+        self.assertIn("rcArgs(p.upi,", self.src)
         self.assertIn("rcArgs(joinUrl,", self.src)
 
 

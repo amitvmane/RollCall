@@ -365,6 +365,10 @@ class RollCall:
         _fee_num = parse_fee_amount(self.event_fee, _dec)
         if _fee_num is None:
             return None
+        from services.dues import expected_share
+        share = expected_share(_cid, self.event_fee, len(self.inList))
+        if share is not None:            # a dues group is charged this, rounded up
+            return f"{share / (10 ** _dec):.2f}".rstrip("0").rstrip(".")
         # The fee is read in the group's stored units (cents for USD); the
         # per-head figure is shown in whole units, 2 places at most.
         return f"{_fee_num / (10 ** _dec) / len(self.inList):.2f}".rstrip("0").rstrip(".")

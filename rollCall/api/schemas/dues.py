@@ -1,5 +1,5 @@
 """Schemas for Dues & Treasury API endpoints."""
-from typing import List, Optional
+from typing import List, Literal, Optional, Union
 from pydantic import BaseModel, Field
 
 
@@ -24,6 +24,7 @@ class DuesMarkPaidRequest(BaseModel):
     proxy_name: Optional[str] = Field(None, description="A guest's name from the balances list (when user_id is null)", max_length=100)
     member_name: str = Field(..., description="First name, @username, or proxy name", max_length=100)
     amount: Optional[int] = Field(None, gt=0, description="Amount paid (group currency, smallest unit — see currency); omit to use full outstanding balance")
+    receiver: Optional[Union[int, Literal["fund"]]] = Field(None, description="Who got the money: a collector's user id or \"fund\"; omit for whoever they owe")
 
 
 class DuesWaiveRequest(BaseModel):
@@ -152,6 +153,7 @@ class DuesMyResponse(BaseModel):
     collector_name: Optional[str] = None   # upi_vpa is this collector's (latest game they played)
     game_title: Optional[str] = None
     treasury_upi: Optional[str] = None     # penalties/fund, when different
+    payees: List[dict] = Field(default_factory=list, description="What they owe by who gets it: amount, upi, receiver_name, parts. Adds up to the balance")
     dues_self_paid_mode: str = "auto"
     currency: Optional[dict] = None      # money.meta: how to show the amounts
 

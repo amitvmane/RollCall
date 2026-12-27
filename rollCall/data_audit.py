@@ -272,7 +272,16 @@ def check_money(chat_id: int, names: bool = False) -> list[str]:
     if db.get_fund_balance(chat_id) != fund_rows:
         fails.append(f"fund balance {_money.fmt(chat_id, db.get_fund_balance(chat_id))} ≠ transactions {_money.fmt(chat_id, fund_rows)}")
 
+    from services import dues as dues_svc
     for c in _rows(f"SELECT * FROM game_closures WHERE chat_id = {ph}", chat_id):
+        # What players handed a collector who paid the ground is counted
+        # against that collector, once.
+        handed = dues_svc._collected(c["rollcall_id"]) if c["collector_paid_ground"] and c["collector_uid"] else 0
+        counted = _one(f"SELECT COALESCE(SUM(amount), 0) FROM dues_entries WHERE rollcall_id = {ph} "
+                       f"AND entry_type = 'received'", c["rollcall_id"])
+        if handed != counted:
+            fails.append(f"game {c['rollcall_id']}: collector was handed {_money.fmt(chat_id, handed)}, "
+                         f"{_money.fmt(chat_id, counted)} counted")
         net = int(c["ground_cost"]) - int(c["subsidy"] or 0)
         per_head, n, rem = int(c["per_head"]), int(c["in_count"]), int(c["remainder"] or 0)
         if per_head < 0 or rem < 0:

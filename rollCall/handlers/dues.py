@@ -1283,6 +1283,9 @@ async def mark_paid(message):
             return
 
         amount = None
+        to_fund = len(args) >= 2 and args[-1].lower() == "fund"
+        if to_fund:
+            args = args[:-1]
         if len(args) >= 2 and _money.looks_like_amount(args[-1]):
             amount = _money.parse(cid, args[-1])
             args = args[:-1]
@@ -1297,6 +1300,7 @@ async def mark_paid(message):
                 actor_name=message.from_user.first_name or "someone",
                 amount=amount,
                 is_admin=is_admin,
+                **({"receiver": "fund"} if to_fund else {}),
             )
         from handlers.payment_panel import post_payment
         if await post_payment(cid, result):
@@ -1494,15 +1498,15 @@ async def my_dues(message):
                 lines.append(f"  {sign}{_money.fmt(cid, e['amount'])} {_esc_md(dues_svc.entry_text(e))}")
 
         if balance > 0:
-            dest = dues_svc.pay_to(cid, uid)
-            if dest["game"]:
-                who = (f" ({_esc_md(dest['collector_name'])}, for {_esc_md(dest['game_title'] or 'the last game')})"
-                       if dest["collector_name"] else "")
-                label = "Game fees" if dest["treasury"] else "Pay"
-                lines.append(f"\n💳 {label} → `{dest['game']}`{who}")
-            if dest["treasury"]:
-                lines.append(f"🏦 Penalties → `{dest['treasury']}`" if dest["game"]
-                             else f"\n💳 Pay → `{dest['treasury']}`")
+            lines.append("")
+            for p in dues_svc.payees(cid, uid):
+                what = ", ".join(_esc_md(x["label"]) for x in p["parts"])
+                who = f" ({_esc_md(p['receiver_name'])})" if p["receiver_name"] else ""
+                if not p["upi"]:
+                    if p["receiver_name"]:
+                        lines.append(f"💵 Pay {_money.fmt(cid, p['amount'])} to {_esc_md(p['receiver_name'])} — {what}")
+                else:
+                    lines.append(f"💳 Pay {_money.fmt(cid, p['amount'])} → `{p['upi']}`{who} — {what}")
 
         await send_md_fallback(cid, "\n".join(lines))
     except Exception as e:
@@ -2458,8 +2462,9 @@ async def _send_dues_dms(cid: int, result: dict) -> None:
         else:
             body = f"📢 *Dues reminder*\nYou owe *{_money.fmt(cid, balance)}* to the group."
 
-        if upi:
-            body += f"\n💳 Pay {_money.fmt(cid, balance)} to: `{upi}`"
+        where = dues_svc.pay_lines(cid, t.get("payees") or []).lstrip("\n")
+        if where:
+            body += "\n" + where
         markup = None
         if not is_proxy and self_paid_on:
             from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton

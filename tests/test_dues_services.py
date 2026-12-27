@@ -1482,6 +1482,7 @@ class TestRemindDues(unittest.TestCase):
         ]
         with patch.multiple("services.dues.db",
                             get_all_dues_balances=MagicMock(return_value=balances),
+                            get_dues_entries=MagicMock(return_value=[{"entry_type": "share", "amount": 90}]),
                             get_or_create_chat=MagicMock(return_value=self._settings())):
             r = remind_dues(1)
         self.assertEqual(len(r["members_owed"]), 1)

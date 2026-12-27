@@ -233,6 +233,7 @@ class TestDuesHandlers(unittest.IsolatedAsyncioTestCase):
         from handlers.dues import my_dues
         entries = [{"amount": 90, "entry_type": "share", "memo": None}]
         with patch("handlers.dues.dues_svc.my_dues", return_value={"balance": 90, "entries": entries}), \
+             patch("services.dues.db.get_dues_entries", return_value=entries), \
              patch("handlers.dues.dues_svc.get_dues_settings", return_value={"upi_vpa": "pay@upi"}):
             await my_dues(_msg("/my_dues"))
         text = self._sent_text()
@@ -543,6 +544,10 @@ class TestMyDuesPaymentRouting(unittest.IsolatedAsyncioTestCase):
         p2 = patch("services.dues.db.get_latest_closure_with_share", return_value=None)
         p2.start()
         self.addCleanup(p2.stop)
+        self.entries = [{"amount": 90, "entry_type": "share", "memo": None}]
+        p3 = patch("services.dues.db.get_dues_entries", side_effect=lambda *a, **k: self.entries)
+        p3.start()
+        self.addCleanup(p3.stop)
 
     def _sent_text(self):
         return self.bot_state.bot.send_message.call_args_list[0][0][1]
@@ -562,12 +567,12 @@ class TestMyDuesPaymentRouting(unittest.IsolatedAsyncioTestCase):
 
     async def test_my_dues_shows_both_upi_when_distinct(self):
         from handlers.dues import my_dues
-        with self._patch_my_dues(upi_vpa="group@upi", treasury_upi="treasurer@hdfc"):
+        self.entries.append({"amount": 50, "entry_type": "penalty", "memo": None})
+        with self._patch_my_dues(balance=140, upi_vpa="group@upi", treasury_upi="treasurer@hdfc"):
             await my_dues(_msg("/my_dues"))
         text = self._sent_text()
-        self.assertIn("group@upi", text)
-        self.assertIn("treasurer@hdfc", text)
-        self.assertIn("Game fees", text)
+        self.assertIn("₹90 → `group@upi`", text)
+        self.assertIn("₹50 → `treasurer@hdfc`", text)
         self.assertIn("Penalties", text)
 
     async def test_my_dues_single_line_when_same_upi(self):

@@ -7432,6 +7432,14 @@ def get_nth_game_closure(chat_id: int, n: int = 0) -> Optional[Dict]:
         return None
 
 
+def get_game_closures(chat_id: int) -> List[Dict]:
+    """Every settled game of a chat, oldest first."""
+    with _cursor() as cursor:
+        ph = "%s" if db_type == "postgresql" else "?"
+        cursor.execute(f"SELECT * FROM game_closures WHERE chat_id = {ph} ORDER BY id", (chat_id,))
+        return [dict(r) for r in cursor.fetchall()]
+
+
 def get_latest_game_closure(chat_id: int) -> Optional[Dict]:
     """Return the most recent closure for a chat (for /add_adhoc and defaults)."""
     try:

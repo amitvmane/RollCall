@@ -684,15 +684,15 @@ async function _loadDuesSection(g){
 
   // Hero balance — the one number this tab exists to answer.
   const bal=myDues.balance||0;
-  const upi=myDues.upi_vpa||null;
+  const payTo=(myDues.payees||[]).filter(p=>p.upi);
   const heroCls=bal>0?"dues-owed":bal<0?"dues-credit":"dues-settled";
   const heroLbl=bal>0?"You owe":bal<0?"You have a credit":"✅ You're all settled";
   html+=`<div class="dues-hero ${heroCls}">
   <div class="dues-hero-lbl">${heroLbl}</div>
   ${bal!==0?`<div class="dues-hero-val">${esc(m(Math.abs(bal)))}</div>`:""}
-  ${(bal>0&&upi)?`<div class="dues-hero-upi">💳 Pay to <code class="dues-upi">${esc(upi)}</code>
-    <button data-on-click="copyText" data-args="${rcArgs(upi,'UPI copied!')}" class="copy-link-btn">Copy</button>
-  </div>`:""}
+  ${bal>0?payTo.map(p=>`<div class="dues-hero-upi">💳 Pay ${esc(m(p.amount))} to <code class="dues-upi">${esc(p.upi)}</code>
+    <button data-on-click="copyText" data-args="${rcArgs(p.upi,'UPI copied!')}" class="copy-link-btn">Copy</button>
+  </div>`).join(""):""}
 </div>`;
 
   // Recent own entries (last 3) — secondary to the hero, own subhead.

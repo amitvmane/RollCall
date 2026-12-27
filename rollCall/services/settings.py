@@ -394,7 +394,7 @@ def get_individual_fee(chat_id: int, rc_number: int = 0) -> dict:
     in_count = len(rc.inList)
     # Read like /settle_dues and the end summary read it: the first amount.
     # Joining every digit made "600 + 200" 600200 and "120.50" 12050.
-    from services.dues import parse_fee_amount
+    from services.dues import expected_share, parse_fee_amount
     import money as _money
     dec = _money.decimals(chat_id)
     units = parse_fee_amount(rc.event_fee, dec)
@@ -402,6 +402,9 @@ def get_individual_fee(chat_id: int, rc_number: int = 0) -> dict:
         raise incorrectParameter(
             f"Couldn't read an amount from the fee '{rc.event_fee}'. Set it with /event_fee, e.g. /event_fee 1200.")
     individual = round(units / 10 ** dec / in_count, 2) if in_count > 0 else 0.0
+    share = expected_share(chat_id, rc.event_fee, in_count)
+    if share is not None:
+        individual = share / 10 ** dec      # what a dues group is charged, rounded up
     return {
         "event_fee": str(rc.event_fee),
         "in_count": in_count,

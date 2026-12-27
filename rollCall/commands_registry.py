@@ -832,7 +832,7 @@ COMMANDS = [
     },
     {
         "name": "mark_paid", "aliases": ["paid"], "scope": "user", "category": "Dues & Fund",
-        "args": "[name] [amount]", "sample": "/paid Alice",
+        "args": "[name] [amount] [fund]", "sample": "/paid Alice",
         "summary": "Record a payment received from a member",
         "details": (
             "Records a payment, clearing dues.\n\n"
@@ -840,7 +840,9 @@ COMMANDS = [
             "• Designated collector (set via /set_collector): can record payment too.\n"
             "• Amount defaults to the member's full outstanding balance.\n"
             "  Overpayments are accepted and appear as negative balance (credit).\n\n"
-            "Example: /paid Alice 90\n\n"
+            "• The game's cost counts as paid to that game's collector, penalties\n"
+            "  as paid to the fund. Add 'fund' if the fund got all of it.\n\n"
+            "Example: /paid Alice 90 · /paid Alice 90 fund\n\n"
             "Run /mark_paid with no arguments (admins and anyone who has collected) "
             "for the \"Who still owes\" panel — tap a name to mark it paid in full, "
             "mark a partial amount, or view their recent ledger history. The same "

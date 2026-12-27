@@ -2135,7 +2135,9 @@ const WIDTHS = [
       }
       if (/\/web\/group\/testtoken123$/.test(u)) return json(req, { ...GROUP, dues_enabled: true });
       if (/\/dues\/my$/.test(u)) return json(req, { balance: 300, entries: [{ entry_type: "share", amount: 300, member_name: "Amit" }],
-        upi_vpa: "coll@okaxis", collector_name: "Priya", game_title: "Last Sunday", treasury_upi: "fund@ybl", dues_self_paid_mode: "auto" });
+        upi_vpa: "coll@okaxis", collector_name: "Priya", game_title: "Last Sunday", treasury_upi: "fund@ybl",
+        payees: [{ amount: 250, upi: "coll@okaxis", receiver_uid: 2, receiver_name: "Priya", parts: [{ rollcall_id: 37, label: "Last Sunday", amount: 250 }] },
+                 { amount: 50, upi: "fund@ybl", receiver_uid: null, receiver_name: null, parts: [{ rollcall_id: null, label: "Penalties", amount: 50 }] }], dues_self_paid_mode: "auto" });
       if (/\/dues\/fund$/.test(u)) return json(req, { fund_balance: 500 });
       if (/\/dues\/settings$/.test(u)) return json(req, { upi_vpa: "group@upi", dues_round_step: 10, dues_self_paid_mode: "auto", currency: { code: "INR", symbol: "₹", decimals: 0 } });
       if (/\/dues\/summary$/.test(u)) return json(req, { fund_balance: 500, balances: [
@@ -2146,6 +2148,9 @@ const WIDTHS = [
       if (/\/dues\/closures$/.test(u)) return json(req, { closures: [{ rollcall_id: 37, title: "Last Sunday", per_head: 250, in_count: 12, closed_at: "2030-08-30 15:00" }] });
       if (/\/dues\/game\/41$/.test(u)) return json(req, game());
       if (/\/dues\/tiers$/.test(u)) return json(req, { tiers: [] });
+      if (/\/dues\/qr-token$/.test(u)) return json(req, { token: "t" });
+      if (/\/dues\/payees$/.test(u)) return json(req, { payees: [
+        { amount: 250, upi: "coll@okaxis", receiver_uid: 2, receiver_name: "Priya", parts: [] }, { amount: 50, upi: "fund@ybl", receiver_uid: null, receiver_name: null, parts: [] }] });
       req.continue();
     });
     const errs = [];
@@ -2168,13 +2173,26 @@ const WIDTHS = [
       const s1 = await p.evaluate(() => ({
         games: document.querySelectorAll("#settle-game option").length,
         hint: /no-show review/i.test(document.getElementById("dues-close-body").innerText),
-        payWho: /Priya/.test(document.getElementById("dues-pay-row").innerText),
+        payWho: /Pay ₹250 to Priya[^]*Pay ₹50/.test(document.getElementById("dues-pay-row").innerText)
+          && [...document.querySelectorAll("#dues-pay-row .dues-upi-btn")].map(a => /pa=([^&]+)&am=(\d+)/.exec(a.href)?.slice(1).join()).join("|") === "coll%40okaxis,250|fund%40ybl,50",
         overflow: document.documentElement.scrollWidth - window.innerWidth,
       }));
       if (s1.games !== 2) failures.push(`dues: game picker shows ${s1.games} games, expected 2`);
       if (!s1.hint) failures.push("dues: open no-show review not mentioned on the settle card");
       if (!s1.payWho) failures.push("dues: member card doesn't say which collector to pay");
       if (s1.overflow > 1) failures.push(`dues: page overflows by ${s1.overflow}px at 320`);
+
+      // Mark paid asks who got the money and sends the answer.
+      await p.evaluate(() => document.querySelector("#dues-balances-body .mark-paid-btn").click());
+      await p.waitForFunction(() => document.getElementById("dm-choice")?.offsetParent, { timeout: 4000 }).catch(() => {});
+      const who = await p.evaluate(() => { const s = document.getElementById("dm-choice");
+        if (!s || !s.offsetParent) return null;
+        const r = s.getBoundingClientRect(), v = [...s.options].map(o => o.value).join(); s.value = "2";
+        const small = r.height < 40 || parseFloat(getComputedStyle(s).fontSize) < 16;
+        document.getElementById("dm-confirm-btn").click(); return { v, small, over: document.documentElement.scrollWidth - innerWidth }; });
+      await new Promise(r => setTimeout(r, 600));
+      const mp = posts.find(x => x.path === "/mark-paid");
+      if (!who || who.v !== ",2,fund" || who.small || who.over > 1 || mp?.body.receiver !== 2) failures.push(`dues: "Who received it?" ${JSON.stringify(who)} sent ${JSON.stringify(mp)}`);
 
       await p.type("#settle-fee", "1200");
       await p.evaluate(() => [...document.querySelectorAll("#dues-close-body button")].find(b => /Save ground cost/.test(b.textContent)).click());

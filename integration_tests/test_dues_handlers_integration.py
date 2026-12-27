@@ -319,6 +319,7 @@ class TestMyDuesUPIDisplayIntegration(IntegrationBase):
         _enable_dues(upi="game@hdfc")
         db.update_chat_settings(CHAT_ID, treasury_upi="fund@sbi")
         self._seed_balance()
+        db.add_dues_entry(CHAT_ID, None, USERS[0]["id"], "User1", "penalty", 50, None, ADMIN_ID, "Admin")
 
         await self.dues_my_dues(self.msg("/my_dues", user=USERS[0]))
 

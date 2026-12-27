@@ -20,6 +20,8 @@ Not changed, per the decision to keep mark_paid's existing behavior as-is.
 Callback data prefixes ({key} is the row's stable identity, see _row_key):
   pay_pick:{idx}:{key}     — select a player from the list
   pay_full:{idx}:{key}     — mark their full balance as paid
+  pay_to:{idx}:{key}:{who}:{p|a} — paid to that collector (user id) or the
+                             fund ("f"): just their part, or everything
   pay_partial:{idx}:{key}  — prompt for a partial amount (reply)
   pay_history:{idx}:{key}  — show their recent ledger entries
   pay_back:{idx}:{key}     — history view -> back to player-action view
@@ -105,10 +107,34 @@ def _player_action_view(session: "_PaymentSession", idx: int) -> Tuple[str, Inli
     key = _row_key(row)
     text = f"💰 *{_esc_md(row.get('label') or row['member_name'])}* owes {_money.fmt(session.chat_id, row['balance'])}\nMark as paid:"
     kb = InlineKeyboardMarkup(row_width=2)
-    kb.add(
-        InlineKeyboardButton(f"✅ Full {_money.fmt(session.chat_id, row['balance'])}", callback_data=f"pay_full:{idx}:{key}"),
-        InlineKeyboardButton("✏️ Partial", callback_data=f"pay_partial:{idx}:{key}"),
-    )
+    cid = session.chat_id
+    owed = dues_svc.payees(cid, row["user_id"], row["member_name"] if row["user_id"] is None else None)
+    collectors = [p for p in owed if p["receiver_uid"] is not None]
+    if len(owed) > 1:
+        text += "\n" + "\n".join(
+            f"• {_money.fmt(cid, p['amount'])} to {_esc_md(p['receiver_name'] or 'the fund')} — "
+            + ", ".join(_esc_md(x["label"]) for x in p["parts"]) for p in owed)
+    if collectors:
+        # Who got the money: it comes off what the group owes that collector.
+        text = text.replace("\nMark as paid:", "\nWho received it?")
+        full = _money.fmt(cid, row["balance"])
+
+        def to(label, who, how):
+            return InlineKeyboardButton(label[:64], callback_data=f"pay_to:{idx}:{key}:{who}:{how}")
+        if len(owed) > 1:
+            kb.add(InlineKeyboardButton(f"✅ {full}: each their part", callback_data=f"pay_full:{idx}:{key}"))
+            for p in owed:
+                kb.add(to(f"✅ {_money.fmt(cid, p['amount'])} → {p['receiver_name'] or 'fund'}",
+                          p["receiver_uid"] or "f", "p"))
+        for p in collectors:
+            kb.add(to(f"{'All ' if len(owed) > 1 else '✅ '}{full} → {p['receiver_name']}", p["receiver_uid"], "a"))
+        kb.add(to(f"🏦 {'All ' if len(owed) > 1 else ''}{full} → fund", "f", "a"))
+        kb.add(InlineKeyboardButton("✏️ Another amount", callback_data=f"pay_partial:{idx}:{key}"))
+    else:
+        kb.add(
+            InlineKeyboardButton(f"✅ Full {_money.fmt(cid, row['balance'])}", callback_data=f"pay_full:{idx}:{key}"),
+            InlineKeyboardButton("✏️ Partial", callback_data=f"pay_partial:{idx}:{key}"),
+        )
     kb.row(
         InlineKeyboardButton("📜 History", callback_data=f"pay_history:{idx}:{key}"),
         InlineKeyboardButton("⬅ Back", callback_data="pay_tolist"),
@@ -276,7 +302,14 @@ async def payment_panel_callback(call):
             await safe_edit_markup(cid, mid, kb)
             await bot.answer_callback_query(call.id)
 
-        elif data.startswith("pay_full:"):
+        elif data.startswith(("pay_full:", "pay_to:")):
+            receiver = how = None
+            if data.startswith("pay_to:"):
+                try:
+                    receiver, how = ("fund" if parts[3] == "f" else int(parts[3])), parts[4]
+                except (IndexError, ValueError):
+                    await bot.answer_callback_query(call.id, "That entry is stale — go back to the list.")
+                    return
             actor = call.from_user
             actor_name = actor.first_name or actor.username or "Admin"
             async with manager.get_chat_write_lock(cid):
@@ -289,9 +322,18 @@ async def payment_panel_callback(call):
                     return
                 row = found[1]
                 known = row["user_id"] if row["user_id"] is not None else row["member_name"]
+                amount = None
+                if receiver is not None:
+                    owed = dues_svc.payees(cid, row["user_id"],
+                                           row["member_name"] if row["user_id"] is None else None)
+                    part = next((p for p in owed if (p["receiver_uid"] or "fund") == receiver), None)
+                    if how == "p" and part is None:
+                        await bot.answer_callback_query(call.id, "That entry is stale — go back to the list.")
+                        return
+                    amount = part["amount"] if how == "p" else None
                 result = dues_svc.mark_paid(
                     cid, row["member_name"], actor.id, actor_name,
-                    amount=None, is_admin=role == "admin", known_identity=known,
+                    receiver=receiver, amount=amount, is_admin=role == "admin", known_identity=known,
                 )
             await post_payment(cid, result)
             await _refresh_list(cid, mid, session)

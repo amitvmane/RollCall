@@ -79,9 +79,13 @@ class TestFunctionalTestCanTargetPostgres(unittest.TestCase):
         self.assertIn('os.environ.setdefault("DATABASE_URL"', src)
         self.assertNotIn('os.environ["DATABASE_URL"] = f"sqlite', src)
 
+    def test_postgres_runs_every_week(self):
+        """Off the push run since 2026-12-27, so the schedule is all that
+        still runs it."""
+        self.assertIn("- cron:", _read(".github", "workflows", "postgres.yml"))
+
     def test_ci_runs_functional_against_postgres(self):
-        ci = _read(".github", "workflows", "ci.yml")
-        postgres_job = ci[ci.index("  postgres:"):]
+        postgres_job = _read(".github", "workflows", "postgres.yml")
         self.assertIn("scripts/functional_test.py", postgres_job,
                       "the Postgres CI job should run the functional suite too")
 
@@ -97,8 +101,7 @@ class TestSmokeCanTargetPostgres(unittest.TestCase):
         self.assertNotIn('os.environ["DATABASE_URL"] = f"sqlite', src)
 
     def test_ci_runs_smoke_against_postgres(self):
-        ci = _read(".github", "workflows", "ci.yml")
-        postgres_job = ci[ci.index("  postgres:"):]
+        postgres_job = _read(".github", "workflows", "postgres.yml")
         self.assertIn("scripts/smoke_test.py", postgres_job,
                       "the Postgres CI job should boot the app against Postgres")
 

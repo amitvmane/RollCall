@@ -40,6 +40,7 @@ _AUDIT_LABELS = {
     "delete_user":           "🗑️ Delete User",
     "set_status":            "🔄 Set Status",
     "rename_user":           "✏️ Rename",
+    "split_guest":           "✂️ Split guest",
     "toggle_ghost_tracking": "👻 Ghost Tracking",
     "buzz":                  "📢 Buzz",
     "shh_on":                "🤫 Quiet Mode ON",
@@ -262,7 +263,47 @@ async def rename_user(message):
     if not done["changed"]:
         await bot.send_message(message.chat.id, f"ℹ️ Already called {done['new']}.")
         return
-    await bot.send_message(message.chat.id, f"✏️ {done['old']} is now shown as {done['new']} in this group.")
+    text = f"✏️ {done['old']} is now shown as {done['new']} in this group."
+    if done["past_games"]:
+        text += (f"\nEarlier games of {done['old']} count for {done['new']} too ({done['past_games']}). "
+                 f"Two different people? /split {done['new']}")
+    await bot.send_message(message.chat.id, text)
+
+
+_SPLIT_HELP = "/split Name — lists their games.\n/split Name = Other name : 12, 15 — those games were Other name's."
+
+
+@bot.message_handler(func=lambda message: message.text.split("@")[0].split(" ")[0].lower() == "/split")
+@guarded
+async def split_guest(message):
+    """One guest name that was two people: list their games, then move some."""
+    if message.chat.id > 0:
+        raise incorrectParameter("Use /split in the group.")
+    if await admin_rights(message, manager) is False:
+        raise insufficientPermissions("Only an admin can do that.")
+    from services import rename as rename_svc
+    cid = message.chat.id
+    rest = message.text.partition(" ")[2].strip()
+    if not rest:
+        raise parameterMissing(_SPLIT_HELP)
+    who, eq, right = rest.partition("=")
+    if not eq:
+        r = rename_svc.games(cid, who.strip())
+        lines = [f"✂️ {r['guest']} — games on record:"]
+        lines += [f"{g['rollcall_id']} · {g['day']} · {g['title']}{' (open)' if g['open'] else ''}" for g in r["games"]]
+        lines += ["", "If some were another person's, send their numbers:",
+                  f"/split {r['guest']} = Other name : {r['games'][0]['rollcall_id'] if r['games'] else 12}"]
+        await send_long(cid, "\n".join(lines))
+        return
+    other, _, nums = right.rpartition(":")
+    ids = nums.replace(",", " ").split()
+    if not other.strip() or not ids or not all(n.isascii() and n.isdigit() and len(n) < 16 for n in ids):
+        raise parameterMissing(_SPLIT_HELP)
+    done = await rename_svc.split(cid, who.strip(), other.strip(), ids, admin_user_id=message.from_user.id,
+                                  admin_name=message.from_user.first_name or "Admin")
+    n = done["moved"]
+    await bot.send_message(cid, f"✂️ {n} game{'s' if n != 1 else ''} now {'count' if n != 1 else 'counts'} for "
+                                f"{done['other']}; the rest stay with {done['guest']}.")
 
 
 @bot.message_handler(func=lambda message: message.text.split("@")[0].split(" ")[0].lower() == "/set_status")

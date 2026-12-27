@@ -5683,17 +5683,22 @@ def get_bot_attendance_totals() -> Dict:
 
 
 def find_proxy_in_chat(chat_id: int, name: str) -> bool:
-    """Return True if a proxy named `name` exists in any rollcall of this chat.
+    """Return True if a proxy named `name` exists in any rollcall of this chat,
+    under this name or one linked to it: a guest renamed after their games is
+    on the leaderboard as the new name, which no game row carries yet.
     Used by resolve_user_for_stats to fall through to proxy lookup."""
     try:
+        from services import identity as identity_svc
+        group = identity_svc.get_alias_group(chat_id, proxy_name=name)
+        names = [n for n in {name, group["proxy_name"], *group["aliases"]} if n]
         with _cursor() as cursor:
             ph = '%s' if db_type == 'postgresql' else '?'
             cursor.execute(f"""
                 SELECT 1 FROM proxy_users pu
                 JOIN rollcalls r ON pu.rollcall_id = r.id
-                WHERE r.chat_id = {ph} AND LOWER(pu.name) = LOWER({ph})
+                WHERE r.chat_id = {ph} AND LOWER(pu.name) IN ({','.join([f'LOWER({ph})'] * len(names))})
                 LIMIT 1
-            """, (chat_id, name))
+            """, (chat_id, *names))
             return cursor.fetchone() is not None
     except Exception as e:
         logging.exception(f"Error finding proxy in chat: {e}")
@@ -6272,6 +6277,38 @@ def rename_guest_on_rollcall(rollcall_id: int, old: str, new: str, rekey) -> Non
                            f"WHERE rollcall_id = {p} AND version_no = {p}",
                            (rekey(sheet, old_key, new_key, new), rekey(lineup, old_key, new_key, new),
                             rollcall_id, no))
+
+
+def get_guest_games(chat_id: int, names) -> List[Dict]:
+    """Every game (open ones too) with one of these guest names on it, newest
+    first; `guest` is the name as stored there. Any capitals."""
+    want = {(n or "").casefold() for n in names}
+    with _cursor() as cursor:
+        cursor.execute(
+            f"SELECT r.id, r.title, r.finalize_date, r.created_at, r.ended_at, r.timezone, r.is_active, "
+            f"r.is_cancelled, pu.name AS guest, pu.status FROM proxy_users pu "
+            f"JOIN rollcalls r ON r.id = pu.rollcall_id WHERE r.chat_id = {ph()} ORDER BY r.id DESC", (chat_id,))
+        return [r for r in map(dict, cursor.fetchall()) if (r["guest"] or "").casefold() in want]
+
+
+def refile_guest_marks(chat_id: int, rollcall_id: int, old: str, new: str) -> None:
+    """One game's no-show and late mark, moved from one guest to another
+    (services/rename.split), with the no-show count that came from it."""
+    p = ph()
+    with _cursor(commit=True) as cursor:
+        cursor.execute(f"SELECT id, proxy_name FROM ghost_events WHERE rollcall_id = {p} "
+                       f"AND proxy_name IS NOT NULL", (rollcall_id,))
+        events = [r for r in map(dict, cursor.fetchall()) if r["proxy_name"].casefold() == old.casefold()]
+        for r in events:
+            cursor.execute(f"UPDATE ghost_events SET proxy_name = {p}, user_name = {p} WHERE id = {p}",
+                           (new, new, r["id"]))
+        cursor.execute(f"UPDATE late_arrivals SET who_key = {p}, proxy_name = {p} "
+                       f"WHERE rollcall_id = {p} AND who_key = {p}",
+                       ("p" + new.strip().lower(), new, rollcall_id, "p" + old.strip().lower()))
+    for _ in events:
+        if get_ghost_count_by_proxy_name(chat_id, old) > 0:    # else forgiven or cleared since
+            decrement_ghost_count(chat_id, -1, proxy_name=old)
+            increment_ghost_count(chat_id, -1, new, proxy_name=new)
 
 
 def mark_member_inactive(chat_id: int, user_id: int) -> None:

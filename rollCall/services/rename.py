@@ -14,6 +14,10 @@ no-shows follow, and only open rollcalls are re-filed. The link is marked
 (services/proxy._known_spelling).
 
 The money ledger is never touched; it finds people by id or through the link.
+
+A rename means "the same person". When one name turns out to be two people,
+`split` gives the picked games to the other one: the only place a past game's
+guest name is rewritten. Dues follow as opposite rows, never edits.
 """
 from __future__ import annotations
 
@@ -105,7 +109,119 @@ async def rename(chat_id: int, new_name: Optional[str], *, user_id: Optional[int
                     rc._load_users_from_db()   # names and their labels, as after a restart
                 except Exception:
                     logging.exception("rename: rollcall %s not re-read", rc_db_id(rc))
-    return {"old": old, "new": new, "changed": old != new}
+    return {"old": old, "new": new, "changed": old != new,
+            "past_games": len([g for g in games(chat_id, new)["games"] if not g["open"]])
+            if guest is not None and old != new else 0}
+
+
+def games(chat_id: int, guest: str) -> dict:
+    """The games on record for one guest, all their names together, newest
+    first: {"guest", "games": [{rollcall_id, title, day, name, status, open}]}"""
+    from services import review
+    who = _person(chat_id, guest)
+    tz = review._group_tz(chat_id)
+    out = {}
+    for r in db.get_guest_games(chat_id, who["names"]):
+        out.setdefault(r["id"], {
+            "rollcall_id": r["id"], "title": r["title"] or "Rollcall",
+            "day": str(review.game_day(r, tz) or ""), "name": r["guest"], "status": r["status"],
+            "open": bool(r["is_active"])})
+    return {"guest": who["guest"], "games": list(out.values())}
+
+
+def _person(chat_id: int, guest: str) -> dict:
+    from services.identity import get_alias_group
+    known = _known_guest(chat_id, " ".join((guest or "").split()))
+    if not known:
+        raise incorrectParameter(f"No guest called '{guest}' in this group.")
+    group = get_alias_group(chat_id, proxy_name=known)
+    if group["kind"] == "user":
+        raise incorrectParameter(f"'{known}' is merged into {group['display_name']} — undo that merge first "
+                                 "(web page: Admin → Merge identities).")
+    return {"guest": group["proxy_name"], "names": [group["proxy_name"], *group["aliases"]]}
+
+
+async def split(chat_id: int, guest: str, other: str, rollcall_ids, *,
+                admin_user_id: int, admin_name: str) -> dict:
+    """One guest name was two people: the picked games are `other`'s, the rest
+    stay with `guest`. Votes, no-shows, late marks, team spots and the dues of
+    those games move; an entry with no game stays with the name it was written
+    under. Returns {"guest", "other", "moved", "guest_balance", "other_balance"}."""
+    other = _clean(other)
+    picked = {int(i) for i in rollcall_ids}
+    if not picked:
+        raise parameterMissing("Pick the games that were someone else's.")
+    async with manager.get_chat_write_lock(chat_id):
+        who = _person(chat_id, guest)
+        lead = who["guest"]
+        if other.casefold() == lead.casefold():
+            raise incorrectParameter("Give the other person a different name.")
+        shared = other.casefold() in {n.casefold() for n in who["names"]}    # one of their names today
+        if not shared:
+            from services.identity import resolve_canonical
+            to = resolve_canonical(chat_id, proxy_name=other)
+            if to["kind"] == "user" or to["proxy_name"].casefold() != other.casefold():
+                raise incorrectParameter(f"'{other}' is merged into someone else — use another name.")
+            other = _known_guest(chat_id, other) or other
+        on: dict = {}
+        titles = {}
+        for r in db.get_guest_games(chat_id, {*who["names"], other}):
+            on.setdefault(r["id"], {})[r["guest"].casefold()] = r["guest"]
+            titles[r["id"]] = r["title"]
+        key, mine = other.casefold(), {n.casefold() for n in who["names"]}
+        theirs = {i for i, names in on.items() if mine & set(names)}
+        if picked - theirs:
+            raise incorrectParameter(f"{lead} isn't on one of those games — open the list again.")
+        if picked == theirs and not shared:
+            raise incorrectParameter("Those are all their games — rename them instead.")
+        moves = []                                     # (game, from, to)
+        for i in sorted(theirs):
+            if key in on[i] and len(on[i]) > 1:        # both on that list: each keeps their own
+                if i in picked and not shared:
+                    raise incorrectParameter(f"{other} is already on '{titles[i]}' — leave that game out.")
+                continue
+            names = list(on[i].values())
+            if i in picked and key not in on[i]:
+                if len(names) > 1:
+                    raise incorrectParameter(f"{lead} is on '{titles[i]}' twice — leave that game out.")
+                moves.append((i, names[0], other))
+            elif i not in picked and key in on[i]:
+                moves.append((i, names[0], lead))
+        with db.transaction():
+            if shared:
+                db.delete_identity_link(chat_id, other)
+            db.undiscard_identity_name(chat_id, other)
+            for i, old, new in moves:
+                db.rename_guest_on_rollcall(i, old, new, _rekey)
+                db.refile_guest_marks(chat_id, i, old, new)
+                _move_dues(chat_id, i, mine - {key} if new == other else {key}, new, admin_user_id, admin_name)
+            db.log_admin_action(chat_id, admin_user_id, admin_name, "split_guest",
+                                target_name=lead, details=f"{other}: {len(picked)} game(s)")
+        for rc in manager.get_rollcalls(chat_id):
+            if rc_db_id(rc) in {m[0] for m in moves}:
+                try:
+                    rc._load_users_from_db()
+                except Exception:
+                    logging.exception("split: rollcall %s not re-read", rc_db_id(rc))
+    return {"guest": lead, "other": other, "moved": len(picked),
+            "guest_balance": db.get_dues_balance(chat_id, member_name=lead),
+            "other_balance": db.get_dues_balance(chat_id, member_name=other)}
+
+
+def _move_dues(chat_id, rollcall_id, from_keys, new, uid, admin_name) -> None:
+    """A game's dues, from one guest to another: each kind of row is written
+    back under the old name and again under the new, so the game still
+    settles, reverses and adds up as before."""
+    nets: dict = {}
+    for e in db.get_dues_entries_for_rollcall(rollcall_id):
+        name = e.get("member_name") or ""
+        if e.get("user_id") is None and name.casefold() in from_keys:
+            k = (name, e["entry_type"], e.get("memo"))
+            nets[k] = nets.get(k, 0) + e["amount"]
+    for (name, kind, memo), net in nets.items():
+        if net:
+            db.add_dues_entry(chat_id, rollcall_id, None, name, kind, -net, memo, uid, admin_name)
+            db.add_dues_entry(chat_id, rollcall_id, None, new, kind, net, memo, uid, admin_name)
 
 
 def _member(chat_id: int, user_id: int, new: Optional[str]) -> tuple[str, str]:

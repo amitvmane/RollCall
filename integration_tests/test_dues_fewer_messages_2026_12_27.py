@@ -118,6 +118,63 @@ class TestRepeatedTaps(_Dues):
         self.assertEqual((self._balance(A["id"]), db.get_fund_balance(CHAT_ID)), (0, fund))
 
 
+class TestRenamedAfterTheGame(_Dues):
+    """Owner's group, 2026-12-27: a guest renamed after their game was charged
+    the same penalty twice when the list was saved again, and their stats card
+    (and the nightly audit) said they didn't exist."""
+    NEW = "Mohn ( Boss Friend )"
+
+    async def game(self):
+        rc = await self.start_rc("Turf")
+        rc.event_fee = "300"
+        rc.save()
+        for u in (A, B):
+            await self.vote_in(u)
+        await self.set_in_for(self.msg("/sif Mohn", ADMIN_USER))
+        rc_id = rc.id
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
+        return rc_id
+
+    def penalty(self, rc, tier):
+        return dues_svc.save_penalties(CHAT_ID, rc, [({"_identity": "Mohn", "member_name": "Mohn"}, tier)], 1, "Admin")
+
+    async def check(self, rc, balance):
+        import data_audit
+        fund = db.get_fund_balance(CHAT_ID)
+        self.assertEqual(balance(), 200)
+        self.assertIsNone(self.penalty(rc, "ditch")["announcement"])          # saved again: nothing
+        self.assertEqual((balance(), db.get_fund_balance(CHAT_ID)), (200, fund))
+        self.assertTrue(self.penalty(rc, None)["removed"])
+        self.assertEqual((balance(), db.get_fund_balance(CHAT_ID)), (0, fund - 200))
+        self.assertEqual({k: v for k, v in data_audit.run_chat(CHAT_ID).items() if v}, {})
+
+    async def test_guest_renamed(self):
+        from services import rename, stats
+        rc = await self.game()
+        self.penalty(rc, "ditch")
+        await rename.rename(CHAT_ID, self.NEW, guest="Mohn", admin_user_id=1, admin_name="Admin")
+        await self.check(rc, lambda: db.get_dues_balance(CHAT_ID, member_name=self.NEW))
+        for name in (self.NEW, "Mohn", self.NEW.lower()):
+            self.assertEqual(stats.proxy_stats(CHAT_ID, name)["sessions_attended"], 1, name)
+        self.assertFalse(db.find_proxy_in_chat(CHAT_ID, "Nobody"))
+
+    async def test_guest_merged_into_a_member(self):
+        rc = await self.game()
+        self.penalty(rc, "ditch")
+        db.upsert_chat_member(CHAT_ID, C["id"], "User3")
+        db.merge_identity_link(CHAT_ID, "Mohn", canonical_user_id=C["id"], created_by=1, created_by_name="Admin")
+        await self.check(rc, lambda: self._balance(C["id"]))
+
+    async def test_member_renamed(self):
+        from services import rename
+        rc = await self.game()
+        who = {"_identity": A["id"], "member_name": "User1"}
+        dues_svc.save_penalties(CHAT_ID, rc, [(who, "ditch")], 1, "Admin")
+        await rename.rename(CHAT_ID, "Ace", user_id=A["id"], admin_user_id=1, admin_name="Admin")
+        dues_svc.save_penalties(CHAT_ID, rc, [({**who, "member_name": "Ace"}, "ditch")], 1, "Admin")
+        self.assertEqual(self._balance(A["id"]), 200)
+
+
 class TestAmountOnTheButton(_Dues):
     """A person's screen left open while a new game was charged: the button
     still says the old amount, and used to record the new one."""

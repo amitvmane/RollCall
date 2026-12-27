@@ -2744,15 +2744,20 @@ def ledger_key(chat_id: int, user_id, member_name: str) -> tuple:
 def standing_penalties(chat_id: int, rollcall_id: int) -> list[dict]:
     """The penalties one game still charges: [{key, user_id, member_name,
     tier, amount}]. Rows are never edited, so it is the sum per person and
-    tier (taking one off writes the opposite row)."""
+    tier (taking one off writes the opposite row). A person is who they are
+    NOW: someone renamed or merged after being charged was not recognised, so
+    saving the list again charged them twice."""
+    from services.account_merge import resolve_merged
     nets: dict = {}
     for e in db.get_dues_entries_for_rollcall(rollcall_id):
         if e.get("entry_type") != "penalty" or e.get("chat_id") != chat_id:
             continue
-        key = _identity_key(e.get("user_id"), e.get("member_name"))
+        who = _canonicalize_member(chat_id, None if e.get("user_id") is None else resolve_merged(e["user_id"]),
+                                   e.get("member_name") or "")
+        key = _identity_key(who["user_id"], who["member_name"])
         slot = nets.setdefault((key, e.get("memo") or ""), {
-            "key": key, "user_id": e.get("user_id"), "tier": e.get("memo") or "", "amount": 0})
-        slot["member_name"] = e.get("member_name")
+            "key": key, "user_id": who["user_id"], "tier": e.get("memo") or "", "amount": 0})
+        slot["member_name"] = who["member_name"]
         slot["amount"] += e["amount"]
     return [n for n in nets.values() if n["amount"] > 0]
 

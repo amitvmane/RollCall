@@ -616,7 +616,20 @@ COMMANDS = [
             "• /rename Old Name = New Name (guests too)\n"
             "• /rename @username off — back to their Telegram name\n\n"
             "The new name shows on lists, teams, stats and dues, in this group only; votes, "
-            "games and balances stay with the person. Also on the web page: Admin → Rename people."
+            "games and balances stay with the person. Also on the web page: Admin → Rename people.\n"
+            "Two different people under one name? See /split."
+        ),
+        "menu": False,
+    },
+    {
+        "name": "split", "aliases": [], "scope": "admin", "category": "User Management",
+        "args": "<guest> [= <other name> : <game numbers>]", "sample": "/split Alex = Alex K : 12, 15",
+        "summary": "One guest name was two people: move some games to the other",
+        "details": (
+            "• /split Alex — lists Alex's games with their numbers\n"
+            "• /split Alex = Alex K : 12, 15 — games 12 and 15 were Alex K's\n\n"
+            "Stats, no-shows, late marks and the dues of those games move. "
+            "Also on the web page: Admin → Rename people → Two people?"
         ),
         "menu": False,
     },

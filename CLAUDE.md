@@ -300,7 +300,10 @@ one; the member middleware puts it on `from_user`, and `services/voting` applies
 it to every vote. A guest rename is an `identity_links` row with `renamed = 1`
 (history is not rewritten; only open rollcalls are re-filed), and typing the old
 name means the new one. A new table that stores a copy of a member's name joins
-`db.set_member_name` — never `dues_entries`.
+`db.set_member_name` — never `dues_entries`. When one guest name is two people,
+`rename.split` (`/split`, web Rename people → Two people?) re-files the picked
+games — the only rewrite of a past game's guest name; dues move as opposite
+rows. A new per-game table keyed on a guest's name joins it.
 
 ## Links from Telegram to the web page
 

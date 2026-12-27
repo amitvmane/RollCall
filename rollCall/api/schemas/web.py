@@ -651,6 +651,36 @@ class WebRenameResponse(BaseModel):
     old: str
     new: str
     changed: bool
+    past_games: int = 0      # a guest's earlier games that came along
+
+
+class WebGuestGame(BaseModel):
+    rollcall_id: int
+    title: str
+    day: str
+    name: str
+    status: str
+    open: bool
+
+
+class WebGuestGamesResponse(BaseModel):
+    guest: str
+    games: list[WebGuestGame]
+
+
+class WebSplitRequest(BaseModel):
+    id_token: str = Field(..., description="Signed identity token of the acting web admin", max_length=4096)
+    guest: str = Field(..., max_length=64)
+    other: str = Field(..., max_length=64, description="Who the picked games belong to")
+    rollcall_ids: list[int] = Field(..., max_length=2000)
+
+
+class WebSplitResponse(BaseModel):
+    guest: str
+    other: str
+    moved: int
+    guest_balance: int
+    other_balance: int
 
 
 class WebUnmergeIdentityRequest(BaseModel):

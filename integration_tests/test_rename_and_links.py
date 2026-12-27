@@ -189,7 +189,136 @@ class TestCommand(_Base):
         self.assertEqual((self._shown(A), self._shown(B)), (A["first_name"], A["first_name"]))
 
 
+class TestSplit(_Base):
+    """A guest renamed while meant as someone else (2026-12-27): the old
+    guest's whole history went to the new name. split gives it back by game."""
+    OLD, NEW = "Mohn", "Mohn (friend)"
+
+    async def _game(self, *guests, no_show=None, late=None, end=True):
+        from services import ghost, late_arrivals
+        rc = await self.start_rc("Turf")
+        rc.event_fee = "300"
+        rc.save()
+        for u in (A, B):
+            await self.vote_in(u)
+        for g in guests:
+            await proxy_svc.set_in_for(CHAT_ID, 1, "Boss", g)
+        i = rc.id
+        if end:
+            await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
+        if no_show:
+            ghost.apply_marking(CHAT_ID, i, {no_show}, ghost.candidates(i))
+        if late:
+            late_arrivals.set_late(CHAT_ID, i, proxy_name=late, late=True, marked_by=1)
+        return i
+
+    def _card(self, name):
+        s = stats_svc.proxy_stats(CHAT_ID, name)
+        return s["sessions_attended"], s["ghost_count"], s["late_arrivals"]
+
+    def _clean(self):
+        import data_audit
+        self.assertEqual({k: v for k, v in data_audit.run_chat(CHAT_ID).items() if v}, {})
+
+    async def _split(self, guest, other, ids):
+        return await rename_svc.split(CHAT_ID, guest, other, ids, **BY)
+
+    async def test_renamed_after_the_game_then_given_back(self):
+        first, second = await self._game(self.OLD, late=self.OLD), await self._game(self.OLD, no_show=self.OLD)
+        last = await self._game(self.OLD)
+        done = await rename_svc.rename(CHAT_ID, self.NEW, guest=self.OLD, **BY)
+        self.assertEqual(done["past_games"], 3)
+        self.assertEqual(self._card(self.NEW), (2, 1, 1))
+        self.assertEqual([g["rollcall_id"] for g in rename_svc.games(CHAT_ID, self.NEW)["games"]],
+                         [last, second, first])
+        await self._split(self.NEW, self.OLD, [first, second])       # the old name again
+        self.assertEqual((self._card(self.OLD), self._card(self.NEW)), ((1, 1, 1), (1, 0, 0)))
+        self._clean()
+        rc = await self.start_rc("Next")
+        for n in (self.OLD, self.NEW):
+            await proxy_svc.set_in_for(CHAT_ID, 1, "Boss", n)
+        self.assertEqual(_names(rc), [self.OLD, self.NEW])           # two people from now on
+
+    async def test_renamed_while_open_comes_out_the_same(self):
+        first = await self._game(self.OLD)
+        await self._game(self.OLD, end=False)
+        await rename_svc.rename(CHAT_ID, self.NEW, guest=self.OLD, **BY)
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
+        await self._split(self.NEW, self.OLD, [first])
+        self.assertEqual((self._card(self.OLD)[0], self._card(self.NEW)[0]), (1, 1))
+        self._clean()
+
+    async def test_only_the_open_rollcall(self):
+        await self._game(self.OLD)
+        i = await self._game(self.OLD, end=False)
+        await self._split(self.OLD, self.NEW, [i])
+        self.assertEqual(_names(manager.get_rollcalls(CHAT_ID)[0])[-1], self.NEW)
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
+        self.assertEqual((self._card(self.OLD)[0], self._card(self.NEW)[0]), (1, 1))
+        self._clean()
+
+    async def test_the_money_of_those_games_moves_and_no_row_is_edited(self):
+        from services import dues
+        dues.enable(CHAT_ID)
+        if not any(t["name"] == "ditch" for t in db.get_penalty_tiers(CHAT_ID)):
+            dues.add_penalty_tier(CHAT_ID, "ditch", 200, "", 1, "Boss")
+        db.upsert_chat_member(CHAT_ID, A["id"], A["first_name"], A["username"])
+        first, last = await self._game(self.OLD), await self._game(self.OLD)
+        for i in (first, last):
+            dues.save_penalties(CHAT_ID, i, [({"_identity": self.OLD, "member_name": self.OLD}, "ditch")], 1, "Boss")
+            await dues.close_game(CHAT_ID, 0, 1, "Boss", target_rollcall_id=i)
+        dues.set_collector(CHAT_ID, "", True, 1, "Boss", rollcall_id=last, known_identity=A["id"])
+        dues.mark_paid(CHAT_ID, self.OLD, 1, "Boss", amount=250, is_admin=True, known_identity=self.OLD,
+                       receiver=A["id"])
+        with db._cursor() as c:
+            c.execute("SELECT * FROM dues_entries ORDER BY id")
+            before = [tuple(r) for r in c.fetchall()]
+        total = db.get_dues_balance(CHAT_ID, member_name=self.OLD)
+        fund = db.get_fund_balance(CHAT_ID)
+        done = await self._split(self.OLD, self.NEW, [last])
+        with db._cursor() as c:
+            c.execute("SELECT * FROM dues_entries ORDER BY id")
+            self.assertEqual([tuple(r) for r in c.fetchall()][:len(before)], before)
+        self.assertEqual(done["guest_balance"] + done["other_balance"], total)
+        owed = sum(e["amount"] for e in db.get_dues_entries_for_rollcall(last) if e["member_name"] == self.NEW)
+        self.assertEqual(done["other_balance"], owed)
+        self.assertNotEqual(owed, 0)
+        self.assertEqual(db.get_fund_balance(CHAT_ID), fund)
+        self.assertEqual([p["member_name"] for p in dues.standing_penalties(CHAT_ID, last)], [self.NEW])
+        self._clean()
+
+    async def test_refused_and_nothing_changes(self):
+        first, last = await self._game(self.OLD, "Ravi"), await self._game(self.OLD)
+        for other, ids in ((self.OLD, [first]), ("Ravi", [first]), ("X", []), ("X", [999999]),
+                           ("X", [first, last]), ("a/b", [first])):
+            with self.assertRaises(Exception, msg=str((other, ids))):
+                await self._split(self.OLD, other, ids)
+        self.assertEqual((self._card(self.OLD)[0], self._card("Ravi")[0]), (2, 1))
+        await self._split(self.OLD, "Ravi", [last])                   # an existing guest is fine
+        self.assertEqual((self._card(self.OLD)[0], self._card("Ravi")[0]), (1, 2))
+
+
 class TestWeb(_WebBase):
+    async def test_split_from_the_web_admins_only(self):
+        ids = []
+        for t in ("One", "Two"):
+            rc = await self.start_rc(t)
+            await proxy_svc.set_in_for(CHAT_ID, 1, "Boss", "Mohn")
+            ids.append(rc.id)
+            await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
+        url = f"/api/v1/web/group/{self.gt}/identities"
+        body = {"guest": "Mohn", "other": "Mohn K", "rollcall_ids": ids[:1], "id_token": self._tok()}
+        hdr = {"X-Identity-Token": self._tok()}
+        with patch("api.routes.web.check_web_admin_live", return_value=False):
+            self.assertEqual(self.client.get(f"{url}/games?guest=Mohn", headers=hdr).status_code, 403)
+            self.assertEqual(self.client.post(f"{url}/split", json=body).status_code, 403)
+        with patch("api.routes.web.check_web_admin_live", return_value=True):
+            r = self.client.get(f"{url}/games?guest=Mohn", headers=hdr).json()
+            self.assertEqual([g["title"] for g in r["games"]], ["Two", "One"])
+            r = self.client.post(f"{url}/split", json=body)
+            self.assertEqual((r.status_code, r.json()["moved"]), (200, 1), r.text)
+        self.assertEqual(stats_svc.proxy_stats(CHAT_ID, "Mohn K")["sessions_attended"], 1)
+
     def _post(self, body, uid=None):
         return self.client.post(f"/api/v1/web/group/{self.gt}/identities/rename",
                                 json={**body, "id_token": self._tok(uid)})

@@ -6708,7 +6708,7 @@ window.toggleIdentityUnmatched=function(){
 
 // Called when the Merge identities panel is opened from the admin menu.
 // ── Rename people (services/rename.py; /rename in Telegram) ────────────────
-let _renameList=[], _renameOpen=null;
+let _renameList=[], _renameOpen=null, _split=null;
 async function loadRenamePeople(){
   const body=$("rename-body");
   if(!body||!_idToken)return;
@@ -6731,17 +6731,72 @@ window.renderRenameList=function(){
   body.innerHTML=rows.map(i=>{
     const key=_renameKey(i);
     const tag=i.kind==="proxy"?"guest":i.account_name?`really ${i.account_name}`:"";
+    if(_split&&key==="p"+_split.guest)return _splitHtml();
     if(key===_renameOpen)return `<div class="gr-row rename-row" style="cursor:default">
       <input id="rename-input" class="add-guest-input" type="text" maxlength="40" value="${esc(i.display_name)}" aria-label="New name for ${esc(i.display_name)}" autocomplete="off" data-on-keydown="renameKeydown" data-args='[{"$":"event"}]'/>
       <div class="rename-btns"><button class="btn btn-secondary" data-on-click="saveRename">Save</button>
       ${i.account_name?`<button class="btn btn-secondary" data-on-click="saveRename" data-args="[true]">Use their own name</button>`:""}
+      ${i.kind==="proxy"?`<button class="btn btn-secondary" data-on-click="openSplit" data-args="${rcArgs(i.proxy_name)}">Two people?</button>`:""}
       <button class="btn btn-secondary" data-on-click="openRename" data-args="[null]">Cancel</button></div></div>`;
     return `<div class="gr-row" style="cursor:default"><span class="gr-name">${esc(i.display_name)}${tag?` <span class="gr-tag">${esc(tag)}</span>`:""}</span>
       <button class="btn btn-secondary" style="padding:6px 10px;font-size:.78rem" aria-label="Rename ${esc(i.display_name)}" data-on-click="openRename" data-args="${rcArgs(key)}">Rename</button></div>`;
   }).join("")||'<div class="sched-empty">No one by that name.</div>';
 };
+// One guest name that was two people (services/rename.split).
+function _splitHtml(){
+  const s=_split;
+  return `<div class="gr-row rename-row" id="split-box" style="cursor:default">
+    <div style="flex:1 0 100%"><b>${esc(s.guest)}</b> — tick the games that were someone else's.</div>
+    <div style="flex:1 0 100%;max-height:280px;overflow:auto">${s.games.map(g=>`<label class="gr-row"><input type="checkbox" value="${g.rollcall_id}" ${s.on.has(g.rollcall_id)?"checked":""} data-on-change="splitTick" data-args="[${g.rollcall_id}]"/><span class="gr-name">${esc(g.title)} <span class="gr-tag">${esc(g.day)}${g.open?" · open":""}</span></span></label>`).join("")}</div>
+    <input id="split-name" class="add-guest-input" type="text" maxlength="40" value="${esc(s.name)}" placeholder="Whose games are they?" aria-label="Name of the other person" autocomplete="off" data-on-input="splitName"/>
+    <div class="rename-btns"><button class="btn btn-secondary" data-on-click="saveSplit">Move ${s.on.size} game${s.on.size===1?"":"s"}</button>
+    <button class="btn btn-secondary" data-on-click="splitAll">${s.on.size===s.games.length?"Untick all":"Tick all"}</button>
+    <button class="btn btn-secondary" data-on-click="closeSplit">Cancel</button></div></div>`;
+}
+window.openSplit=async function(guest){
+  try{
+    const res=await fetch(`${API_GROUP}/identities/games?guest=${encodeURIComponent(guest)}`,{headers:{"X-Identity-Token":_idToken},signal:AbortSignal.timeout(8000)});
+    const d=await res.json().catch(()=>({}));
+    if(!res.ok)throw new Error(d.detail||"Couldn't load their games");
+    if(!d.games.length){toast("No games on record for them",3000);return;}
+    _split={guest,games:d.games,on:new Set(),name:""};
+    renderRenameList();
+  }catch(e){toast(e.message||"Couldn't load their games",4500);}
+};
+window.splitName=function(){if(_split)_split.name=$("split-name").value;};
+window.splitTick=function(id){
+  if(!_split)return;
+  _split.on.has(id)?_split.on.delete(id):_split.on.add(id);
+  const b=$("split-box").querySelectorAll(".rename-btns button"), n=_split.on.size;
+  b[0].textContent=`Move ${n} game${n===1?"":"s"}`;
+  b[1].textContent=n===_split.games.length?"Untick all":"Tick all";
+};
+window.splitAll=function(){
+  _split.on=new Set(_split.on.size===_split.games.length?[]:_split.games.map(g=>g.rollcall_id));
+  renderRenameList();
+};
+window.closeSplit=function(){_split=null;_renameOpen=null;renderRenameList();};
+window.saveSplit=async function(){
+  const s=_split;
+  if(!s||_renameBusy)return;
+  if(!s.on.size){toast("Tick the games that were someone else's",3000);return;}
+  if(!s.name.trim()){toast("Type whose games they are",3000);$("split-name").focus();return;}
+  _renameBusy=true;
+  try{
+    const res=await fetch(`${API_GROUP}/identities/split`,{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({id_token:_idToken,guest:s.guest,other:s.name.trim(),rollcall_ids:[...s.on]}),
+      signal:AbortSignal.timeout(20000)});
+    const d=await res.json().catch(()=>({}));
+    if(!res.ok)throw new Error(d.detail||"Couldn't separate them");
+    toast(`✂️ ${d.moved} game${d.moved===1?"":"s"} moved to ${d.other}`,3500);
+    _split=null;_renameOpen=null;_identitiesCache=null;
+    await loadRenamePeople();
+    loadGroup().catch(()=>{});
+  }catch(e){toast(e.message||"Couldn't separate them",5000);}
+  finally{_renameBusy=false;}
+};
 window.openRename=function(key){
-  _renameOpen=key;renderRenameList();
+  _split=null;_renameOpen=key;renderRenameList();
   const inp=$("rename-input");
   if(inp){inp.focus();inp.select();}
 };
@@ -6762,7 +6817,7 @@ window.saveRename=async function(own){
       signal:AbortSignal.timeout(10000)});
     const d=await res.json().catch(()=>({}));
     if(!res.ok)throw new Error(d.detail||"Couldn't rename them");
-    toast(d.changed?`✏️ ${d.old} is now ${d.new}`:`Already called ${d.new}`,3000);
+    toast(d.changed?`✏️ ${d.old} is now ${d.new}`+(d.past_games?` — ${d.past_games} earlier game${d.past_games===1?"":"s"} came along. Two different people? Rename → Two people?`:""):`Already called ${d.new}`,d.past_games?6500:3000);
     _renameOpen=null;_identitiesCache=null;
     await loadRenamePeople();
     loadGroup().catch(()=>{});

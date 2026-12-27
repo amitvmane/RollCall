@@ -2753,7 +2753,7 @@ const WIDTHS = [
       { kind: "proxy", user_id: null, proxy_name: "Mohn", display_name: "Mohn", merged_into: null },
       { kind: "proxy", user_id: null, proxy_name: "Ajya", display_name: "Ajya", merged_into: { kind: "user", user_id: 7, proxy_name: null } },
     ];
-    const sent = [];
+    const sent = [], split = [];
     await page.setRequestInterception(true);
     page.on("request", req => {
       const u = req.url();
@@ -2763,6 +2763,13 @@ const WIDTHS = [
         const b = JSON.parse(req.postData()); sent.push(b);
         people[1].proxy_name = people[1].display_name = b.new_name || "x";
         return json({ old: "Mohn", new: b.new_name || "Amit", changed: true });
+      }
+      if (/\/identities\/games\?/.test(u)) return json({ guest: "Mohan", games: [
+        { rollcall_id: 12, title: "Turf <b> with a long name that wraps", day: "2026-12-20", name: "Mohn", status: "in", open: false },
+        { rollcall_id: 9, title: "Turf", day: "2026-12-13", name: "Mohn", status: "in", open: false }] });
+      if (/\/identities\/split$/.test(u)) {
+        split.push(JSON.parse(req.postData()));
+        return json({ guest: "Mohan", other: "Mohn", moved: 1, guest_balance: 0, other_balance: 0 });
       }
       if (/\/identities$/.test(u)) return json({ identities: people, groups: [], discarded: [], standalone: [] });
       if (/\/admin-status/.test(u)) return json({ is_admin: true });
@@ -2796,6 +2803,18 @@ const WIDTHS = [
     await page.evaluate(() => [...document.querySelectorAll("#rename-body button")].find(b => /own name/.test(b.innerText)).click());
     await wait(300);
     if (sent.length !== 2 || sent[1].user_id !== 7 || sent[1].new_name !== null) failures.push(`rename people: own name sent ${JSON.stringify(sent[1])}`);
+    const press = t => page.evaluate(t => [...document.querySelectorAll("#rename-body button")].find(b => b.innerText.includes(t)).click(), t);
+    await page.evaluate(() => document.querySelectorAll("#rename-body button")[1].click());
+    await press("Two people?"); await wait(300);
+    await page.evaluate(() => document.querySelectorAll("#split-box input[type=checkbox]")[1].click());
+    await page.type("#split-name", "Mohn");
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/split.png` });
+    const splitWide = await page.evaluate(() => document.documentElement.scrollWidth);
+    if (splitWide > 320) failures.push(`split guest: page is ${splitWide}px wide at 320px`);
+    await press("Move 1 game"); await wait(300);
+    if (split.length !== 1 || split[0].guest !== people[1].proxy_name || split[0].other !== "Mohn" || String(split[0].rollcall_ids) !== "9")
+      failures.push(`split guest: sent ${JSON.stringify(split)}`);
+    if (await page.evaluate(() => !!document.getElementById("split-box"))) failures.push("split guest: the list stayed open");
     if (errs.length) failures.push(`rename people: JS error — ${errs[0]}`);
     console.log("  rename people: list, rename, back to own name, 320px");
     await page.close();

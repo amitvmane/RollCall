@@ -77,6 +77,9 @@ from api.schemas.web import (
     WebMergeIdentityRequest,
     WebRenameRequest,
     WebRenameResponse,
+    WebGuestGamesResponse,
+    WebSplitRequest,
+    WebSplitResponse,
     WebPresenceResponse,
     WebProxyVoteRequest,
     WebRemoveUserRequest,
@@ -1450,6 +1453,38 @@ async def web_rename_identity(
     from services import rename as rename_svc
     return WebRenameResponse(**await rename_svc.rename(
         chat_id, body.new_name, user_id=body.user_id, guest=body.guest,
+        admin_user_id=actor_user_id, admin_name=actor_name))
+
+
+@router.get(
+    "/web/group/{group_token}/identities/games",
+    response_model=WebGuestGamesResponse,
+    summary="One guest's games, to pick those that were someone else's (requires web-admin identity)",
+)
+async def web_guest_games(
+    guest: str = Query(..., max_length=64),
+    group_token: str = Path(...),
+    id_token: Optional[str] = Depends(identity_from_header),
+) -> WebGuestGamesResponse:
+    chat_id, _ = await _require_web_admin(group_token, id_token)
+    from services import rename as rename_svc
+    return WebGuestGamesResponse(**rename_svc.games(chat_id, guest))
+
+
+@router.post(
+    "/web/group/{group_token}/identities/split",
+    response_model=WebSplitResponse,
+    summary="One guest name was two people: give the picked games to the other (requires web-admin identity)",
+)
+async def web_split_guest(
+    body: WebSplitRequest,
+    group_token: str = Path(...),
+) -> WebSplitResponse:
+    chat_id, actor_user_id = await _require_web_admin(group_token, body.id_token)
+    actor_name = await _actor_display_name(chat_id, actor_user_id)
+    from services import rename as rename_svc
+    return WebSplitResponse(**await rename_svc.split(
+        chat_id, body.guest, body.other, body.rollcall_ids,
         admin_user_id=actor_user_id, admin_name=actor_name))
 
 

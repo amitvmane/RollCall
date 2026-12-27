@@ -842,6 +842,15 @@ async def phase_remaining_surface():
     out = await feed("/set_status Bob out", ALICE)
     record("/set_status changes a member's vote", bool(out))
 
+    await feed("/sif Zubin", ALICE)
+    out = await feed("/split Zubin", ALICE)
+    record("/split lists a guest's games", "games on record" in text_of(out))
+    out = await feed(f"/split Zubin = Zubin K : {manager.get_rollcalls(CHAT_ID)[0].id}", ALICE)
+    record("/split refuses when it would move every game", "rename them" in text_of(out))
+    out = await feed("/split Zubin = Zubin K", ALICE)
+    record("/split without game numbers explains itself", "/split Name" in text_of(out))
+    await feed("/delete_user Zubin", ALICE)
+
     out = await feed("/rename Carol = Caz", ALICE)
     record("/rename confirms the new name", "Caz" in text_of(out))
     bot_state._rate_limits.clear()

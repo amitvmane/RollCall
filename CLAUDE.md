@@ -379,6 +379,10 @@ Confirm on the web): it was nearly always one payment entered twice. A balance
 below zero is "in credit" on every surface, always with why
 (`dues.credit_reason`), never left out of a list. `dues.pay_back` records money
 returned (at most the credit; the collector's `received` rows follow).
+A payment button records the amount it shows: if the balance moved since, or the
+panel was rebuilt after a restart, it redraws and records nothing.
+`integration_tests/test_dues_random_season_2026_12_27.py` runs random seasons of
+money actions, books checked after each (`DUES_SEEDS=150` for a long run).
 
 Every dues reminder — weekly, `/remind_dues`, `/dues`, web — is
 `handlers.dues.send_dues_reminder`: one group post tagging each person once

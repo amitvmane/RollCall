@@ -1615,7 +1615,7 @@ def credit_reason(chat_id: int, user_id: int | None, member_name: str | None = N
     if cross is None:
         return ""
     e, before = cross
-    kind, memo = e["entry_type"], (e.get("memo") or "").strip()
+    kind, memo = e["entry_type"], (e.get("memo") or "").strip()[:80]
     amount = _money.fmt(chat_id, abs(e["amount"]))
     if kind == "payment":
         why = f"paid {amount} when {_money.fmt(chat_id, before) if before else 'nothing'} was owed"
@@ -2868,9 +2868,7 @@ def save_penalties(chat_id: int, rollcall_id: int, wanted: list, actor_uid: int,
                 if tier is None or t != tier["name"]:
                     drop_penalty(chat_id, rollcall_id, t, uid, m["member_name"], actor_uid, actor_name)
                     removed.append((t, name))
-                    owed_now = _owed(chat_id, _canonicalize_member(chat_id, uid, m["member_name"]))
-                    if owed_now < 0:
-                        kept[name] = -owed_now
+                    kept[name] = _canonicalize_member(chat_id, uid, m["member_name"])
         except Exception as exc:
             errors.append((m["member_name"], exc))
             continue
@@ -2903,8 +2901,9 @@ def save_penalties(chat_id: int, rollcall_id: int, wanted: list, actor_uid: int,
         if removed:
             lines.append("↩️ Taken off: " + ", ".join(f"{_esc_md(n)} ({_esc_md(t)})" for t, n in removed))
         # They had paid it already: say so, or the credit looks like a mistake.
-        lines += [f"💳 {_esc_md(n)} is now {_money.fmt(chat_id, c)} in credit — it comes off the next game"
-                  for n, c in kept.items()]
+        # Read now, after any new penalty was charged.
+        lines += [f"💳 {_esc_md(n)} is now {_money.fmt(chat_id, -bal)} in credit — it comes off the next game"
+                  for n, bal in ((n, _owed(chat_id, who)) for n, who in kept.items()) if bal < 0]
         fund = pay_addresses(chat_id)["fund"]
         if added and fund:
             lines.append(f"🏦 Fines go to the fund: `{fund}`")

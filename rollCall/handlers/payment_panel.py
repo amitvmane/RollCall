@@ -54,6 +54,7 @@ import money as _money
 from exceptions import duesTooMuch
 
 _MAX_SESSIONS = 64
+_MAX_CREDIT_LINES = 8   # each says why: more would pass Telegram's message limit
 _MAX_LISTED = 20   # no pagination in this round — same scope boundary as the settle_dues picker
 
 
@@ -132,7 +133,9 @@ def _list_view(session: "_PaymentSession") -> Tuple[str, InlineKeyboardMarkup]:
     # People in credit used to be left out here without a word, while the web
     # page showed them (owner, 2026-12-27).
     credit = "".join(f"\n🟢 {_esc_md(r.get('label') or r['member_name'])}: {_money.fmt(session.chat_id, -r['balance'])} "
-                     f"in credit ({_esc_md(r['why'])})" for r in session.credit[:_MAX_LISTED])
+                     f"in credit ({_esc_md(r['why'])})" for r in session.credit[:_MAX_CREDIT_LINES])
+    if len(session.credit) > _MAX_CREDIT_LINES:
+        credit += f"\n🟢 +{len(session.credit) - _MAX_CREDIT_LINES} more in credit: /dues → Money → All balances"
     if session.home:
         for i, r in enumerate(session.credit[:_MAX_LISTED], len(session.balances)):
             kb.row(InlineKeyboardButton(f"🟢 {r.get('label') or r['member_name']} — in credit"[:64],
@@ -395,8 +398,10 @@ async def payment_panel_callback(call):
             return
 
         session = _sessions.get((cid, mid))
+        rebuilt = False
         if session is None and db.get_or_create_chat(cid).get("dues_enabled"):
             session = _rebuild(call)
+            rebuilt = session is not None
         if session is None:
             await bot.answer_callback_query(call.id, "Panel expired — run /mark_paid again.")
             return
@@ -419,7 +424,25 @@ async def payment_panel_callback(call):
         if found is None:
             await bot.answer_callback_query(call.id, "That entry is stale — go back to the list.")
             return
-        idx, _ = found
+        idx, row = found
+
+        if data.startswith(("pay_full:", "pay_to:", "pay_gave:")) and (
+                rebuilt or row["balance"] != db.get_dues_balance(
+                    cid, user_id=row["user_id"], member_name=row["member_name"] if row["user_id"] is None else None)):
+            # Left open while a game was charged or a payment came in: the
+            # button shows one amount and would record another. Show it again.
+            _list_now(session)
+            found = _resolve_row(session, idx, key)
+            if found is None:
+                await _refresh_list(cid, mid, session)
+                await bot.answer_callback_query(call.id, "They're settled now — nothing recorded.", show_alert=True)
+                return
+            session.drawn = None
+            text, kb = _player_action_view(session, found[0])
+            await safe_edit_text(cid, mid, text, reply_markup=kb, parse_mode="Markdown")
+            await bot.answer_callback_query(call.id, "This was out of date, so nothing was recorded. "
+                                                     "Check the amount and tap again.", show_alert=True)
+            return
 
         if data.startswith("pay_pick:"):
             session.drawn = None   # on one person now: live_sync leaves it alone

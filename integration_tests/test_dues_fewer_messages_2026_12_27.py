@@ -118,6 +118,43 @@ class TestRepeatedTaps(_Dues):
         self.assertEqual((self._balance(A["id"]), db.get_fund_balance(CHAT_ID)), (0, fund))
 
 
+class TestAmountOnTheButton(_Dues):
+    """A person's screen left open while a new game was charged: the button
+    still says the old amount, and used to record the new one."""
+
+    async def test_out_of_date_records_nothing_then_works(self):
+        charge(A, 100)
+        await self.tap("dueshub:owe")
+        await self.tap(self.button("pay_pick:"))
+        charge(A, 100)
+        full = f"pay_full:0:u{A['id']}"
+        await self.tap(full)
+        self.assertEqual(self._balance(A["id"]), 200)
+        self.assertIn("nothing was recorded", self.alert())
+        self.assertIn("owes ₹200", self.screen()[0])
+        await self.tap(full)
+        self.assertEqual(self._balance(A["id"]), 0)
+
+    async def test_paid_meanwhile_by_someone_else(self):
+        charge(A, 100)
+        await self.tap("dueshub:owe")
+        await self.tap(self.button("pay_pick:"))
+        paid(A)
+        self.quiet()
+        await self.tap(f"pay_full:0:u{A['id']}")
+        self.assertEqual(self._balance(A["id"]), 0)
+        self.assertEqual(self.sent_count(), 0, "no error posted in the group")
+
+    async def test_many_credits_stay_under_telegrams_limit(self):
+        for i in range(30):
+            db.add_dues_entry(CHAT_ID, None, 9000 + i, "A fairly long player name", "adjustment", -100,
+                              "a long note about why this was recorded " * 4, 1, "Admin")
+        session = self.pay._PaymentSession(chat_id=CHAT_ID, balances=[])
+        text, _kb = self.pay._list_now(session)
+        self.assertLess(len(text), 3000)
+        self.assertIn("+22 more in credit", text)
+
+
 class TestCreditIsExplained(_Dues):
 
     async def test_reasons(self):
@@ -137,6 +174,16 @@ class TestCreditIsExplained(_Dues):
         self.assertIn("Turf was reversed after they paid", why(C))
         charge(C, 500)
         self.assertEqual(why(C), "")                      # owes again: nothing to explain
+
+    async def test_a_paid_penalty_changed_to_a_smaller_one_says_the_real_credit(self):
+        rc = await self._ended_game("Turf", "300", USERS[:3])
+        who = {"_identity": A["id"], "member_name": "User1"}
+        dues_svc.save_penalties(CHAT_ID, rc, [(who, "ditch")], 1, "Admin")
+        paid(A)
+        res = dues_svc.save_penalties(CHAT_ID, rc, [(who, "late_short")], 1, "Admin")
+        left = -self._balance(A["id"])
+        self.assertLess(left, 200)
+        self.assertIn(f"now ₹{left} in credit", res["announcement"])
 
     async def test_telegram_lists_whoever_the_web_does(self):
         charge(A, 150)

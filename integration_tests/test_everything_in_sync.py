@@ -185,11 +185,11 @@ class TestPenaltyPanelFollowsTheLedger(_Base):
         a = next(m for m in session.members if m["user_id"] == A["id"])
         dues_svc.charge_tier(CHAT_ID, rc_id, "late_short", [a], ADMIN_USER["id"], "Admin")   # web card
         await self.sync()
-        self.assertTrue(any("late" in t and "1 marked" in t for t in _edits_to(mid)), _edits_to(mid))
-        # The same player can't be charged a second tier here.
+        self.assertTrue(any("late" in t and f": {A['first_name']}" in t.split("\n\n")[-1] and "\n\n" in t for t in _edits_to(mid)), _edits_to(mid))
+        # They are shown with it, so nobody charges them again by mistake.
         await penalty_panel_callback(make_call(f"pen_t:{rc_id}:ditch", ADMIN_USER, message_id=mid))
         labels = [b.text for b in self.last_edited_markup().keyboard]
-        self.assertTrue(any(l.startswith("🔒") and A["first_name"] in l for l in labels), labels)
+        self.assertTrue(any(l.startswith("🟡₹") and A["first_name"] in l for l in labels), labels)
 
     async def test_settled_elsewhere_closes_the_panel(self):
         from handlers.penalty_panel import _sessions

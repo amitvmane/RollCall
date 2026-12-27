@@ -61,6 +61,7 @@ class _PaymentSession:
     chat_id: int
     balances: List[dict]  # [{"user_id":.., "member_name":.., "balance":..}, ...] index-stable
     more: int = 0                   # how many owe beyond the ones listed
+    home: bool = False              # inside the /dues message: a way back
     drawn: Optional[tuple] = None   # (text, keyboard) of the list on screen; None = on a person
 
 # keyed by (chat_id, message_id)
@@ -92,9 +93,16 @@ def _fmt_balance_label(chat_id: int, row: dict) -> str:
 
 
 def _list_view(session: "_PaymentSession") -> Tuple[str, InlineKeyboardMarkup]:
-    kb = InlineKeyboardMarkup(row_width=1)
-    for idx, row in enumerate(session.balances):
-        kb.add(InlineKeyboardButton(_fmt_balance_label(session.chat_id, row), callback_data=f"pay_pick:{idx}:{_row_key(row)}"))
+    kb = InlineKeyboardMarkup(row_width=2)
+    labels = [_fmt_balance_label(session.chat_id, row) for row in session.balances]
+    # Two a row when they fit a phone: 18 rows of names filled the screen.
+    cols = 2 if all(len(x) <= 20 for x in labels) else 1
+    buttons = [InlineKeyboardButton(x, callback_data=f"pay_pick:{i}:{_row_key(session.balances[i])}")
+               for i, x in enumerate(labels)]
+    for i in range(0, len(buttons), cols):
+        kb.row(*buttons[i:i + cols])
+    if session.home:
+        kb.row(InlineKeyboardButton("⬅ Dues", callback_data="dueshub:home"))
     if not session.balances:
         return "✅ No outstanding balances — everyone has paid.", kb
     more = (f"\n(+{session.more} more — /mark\\_paid <name>, or the full ledger in /dues)"
@@ -164,15 +172,21 @@ def _history_view(session: "_PaymentSession", idx: int) -> Tuple[str, InlineKeyb
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
-async def send_payment_panel(chat_id: int) -> None:
-    """Send the payment-marking panel — bare /mark_paid, the /dues hub, and
-    right after a game is settled ("who still owes"). Updates in place as
-    people are marked paid."""
-    session = _PaymentSession(chat_id=chat_id, balances=[])
+async def send_payment_panel(chat_id: int, mid: Optional[int] = None) -> None:
+    """Send the payment-marking panel — bare /mark_paid, and right after a
+    game is settled ("who still owes"). Updates in place as people are marked
+    paid. mid — draw it in that message (the /dues one)."""
+    session = _PaymentSession(chat_id=chat_id, balances=[], home=mid is not None)
     text, kb = _list_now(session)
     session.drawn = (text, markup_sig(kb))
-    sent = await bot.send_message(chat_id, text, parse_mode="Markdown", reply_markup=kb)
-    _sessions[(chat_id, sent.message_id)] = session
+    from handlers.dues_hub import release
+    release(chat_id, mid)
+    if mid is not None:
+        _sessions[(chat_id, mid)] = session
+    if mid is None or not await safe_edit_text(chat_id, mid, text, reply_markup=kb, parse_mode="Markdown"):
+        _sessions.pop((chat_id, mid), None)
+        sent = await bot.send_message(chat_id, text, parse_mode="Markdown", reply_markup=kb)
+        _sessions[(chat_id, sent.message_id)] = session
     while len(_sessions) > _MAX_SESSIONS:
         _sessions.pop(next(iter(_sessions)))
 
@@ -235,8 +249,7 @@ def _list_now(session: "_PaymentSession") -> Tuple[str, InlineKeyboardMarkup]:
 async def _refresh_list(cid: int, mid: int, session: "_PaymentSession") -> None:
     text, kb = _list_now(session)
     session.drawn = (text, markup_sig(kb))
-    await safe_edit_text(cid, mid, text, parse_mode="Markdown")
-    await safe_edit_markup(cid, mid, kb)
+    await safe_edit_text(cid, mid, text, reply_markup=kb, parse_mode="Markdown")
 
 
 async def sync_panels(cid: int) -> None:
@@ -255,8 +268,7 @@ async def sync_panels(cid: int) -> None:
             session.balances = balances_before
             continue
         session.drawn = (text, markup_sig(kb))
-        await safe_edit_text(cid, mid, text, parse_mode="Markdown")
-        await safe_edit_markup(cid, mid, kb)
+        await safe_edit_text(cid, mid, text, reply_markup=kb, parse_mode="Markdown")
 
 
 # ── Callback handler ──────────────────────────────────────────────────────────
@@ -298,8 +310,7 @@ async def payment_panel_callback(call):
         if data.startswith("pay_pick:"):
             session.drawn = None   # on one person now: live_sync leaves it alone
             text, kb = _player_action_view(session, idx)
-            await safe_edit_text(cid, mid, text, parse_mode="Markdown")
-            await safe_edit_markup(cid, mid, kb)
+            await safe_edit_text(cid, mid, text, reply_markup=kb, parse_mode="Markdown")
             await bot.answer_callback_query(call.id)
 
         elif data.startswith(("pay_full:", "pay_to:")):
@@ -358,15 +369,13 @@ async def payment_panel_callback(call):
         elif data.startswith("pay_history:"):
             session.drawn = None   # on one person now: live_sync leaves it alone
             text, kb = _history_view(session, idx)
-            await safe_edit_text(cid, mid, text, parse_mode="Markdown")
-            await safe_edit_markup(cid, mid, kb)
+            await safe_edit_text(cid, mid, text, reply_markup=kb, parse_mode="Markdown")
             await bot.answer_callback_query(call.id)
 
         elif data.startswith("pay_back:"):
             session.drawn = None   # on one person now: live_sync leaves it alone
             text, kb = _player_action_view(session, idx)
-            await safe_edit_text(cid, mid, text, parse_mode="Markdown")
-            await safe_edit_markup(cid, mid, kb)
+            await safe_edit_text(cid, mid, text, reply_markup=kb, parse_mode="Markdown")
             await bot.answer_callback_query(call.id)
 
         else:

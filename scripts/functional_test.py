@@ -606,10 +606,16 @@ async def phase_dues():
 
     out = await feed("/dues", ALICE)
     record("/dues is a hub with a button per job",
-           {"dueshub:settle", "dueshub:owe", "dueshub:fund"} <= set(buttons_of(out)), str(buttons_of(out)))
+           {"dueshub:settle", "dueshub:owe", "dueshub:money", "dueshub:settings"} <= set(buttons_of(out)), str(buttons_of(out)))
     out = await feed_cb("dueshub:owe", ALICE)
     ok, d = contains(out, "owes")
     record("hub → Who owes opens the payment panel", ok, d)
+    for view, want in (("money", "Fund"), ("ledger", "balance"), ("fund", "Fund"), ("games", "Settled games"),
+                       ("settings", "Dues settings"), ("pen", "Penalties"), ("remind", "emind"), ("home", "Dues")):
+        out = await feed_cb(f"dueshub:{view}", ALICE)
+        ok, d = contains(out, want)
+        names = [n for n, *_ in out]
+        record(f"hub → {view} is drawn in the same message", ok and "send_message" not in names, f"{names} {d}")
 
     out = await feed("/my_dues", CAROL)
     t = text_of(out)

@@ -649,7 +649,7 @@ class TestSettleDuesPicker(IntegrationBase):
         await self.dues_settle_dues(self.msg("/settle_dues", ADMIN_USER))
 
         texts = self.sent_texts()
-        self.assertTrue(any("penalty marking" in t.lower() for t in texts), texts)
+        self.assertTrue(any("late or a no-show" in t.lower() for t in texts), texts)
         self.assertFalse(any("games waiting" in t.lower() for t in texts), texts)
         self.assertIsNone(db.get_nth_game_closure(CHAT_ID, 0))
 
@@ -744,7 +744,11 @@ class TestSettleDuesPicker(IntegrationBase):
         await self.dues_settle_confirm_callback(self.call(f"settle_confirm:{rollcall_id}:0", ADMIN_USER))
 
         texts = self.sent_texts()
-        self.assertTrue(any("1 more unsettled game" in t for t in texts), texts)
+        self.assertTrue(any("is settled" in t for t in self.edited_texts()), texts)
+        other = next(g for g in unsettled if g["id"] != target["id"])
+        nxt = [b.callback_data for _a, kw in get_mock_bot().edit_message_text.call_args_list
+               for b in getattr(kw.get("reply_markup"), "keyboard", [])]
+        self.assertIn(f"settle_pick:{other['id']}", nxt, "the settled card offers the next game")
 
 
 class TestSettleDuesZeroInAndConfirmCard(IntegrationBase):
@@ -820,7 +824,7 @@ class TestSettleDuesZeroInAndConfirmCard(IntegrationBase):
         self.assertIsNone(db.get_nth_game_closure(CHAT_ID, 0))
         self.assertEqual(len(db.get_unsettled_rollcalls(CHAT_ID)), 1)
 
-    async def test_custom_subsidy_reply_closes_with_typed_amount(self):
+    async def test_custom_subsidy_reply_is_shown_then_settled(self):
         _enable_dues()
         await self.dues_fund_topup(self.msg("/fund_topup 200", ADMIN_USER))
         await self._end_unsettled_game("Only Game", fee="300", n_in=3)
@@ -834,6 +838,11 @@ class TestSettleDuesZeroInAndConfirmCard(IntegrationBase):
         await self.dues_settle_subsidy_reply(self.msg("60", ADMIN_USER))
 
         self.assertNotIn((CHAT_ID, ADMIN_ID), self.bs._pending_subsidy_input)
+        self.assertIsNone(db.get_nth_game_closure(CHAT_ID, 0), "shown first, not charged by a reply")
+        data = next(b.callback_data for b in self.last_edited_markup().keyboard
+                    if b.callback_data.startswith("settle_confirm:"))
+        self.assertEqual(data, f"settle_confirm:{rollcall_id}:60:80")
+        await self.dues_settle_confirm_callback(self.call(data, ADMIN_USER))
         closure = db.get_nth_game_closure(CHAT_ID, 0)
         self.assertIsNotNone(closure)
         self.assertEqual(closure["subsidy"], 60)
@@ -1004,9 +1013,9 @@ class TestPenaltyPanelFirstTimeProxy(IntegrationBase):
         await self.penalty_panel_callback(self.call(f"pen_a:{rollcall_id}", ADMIN_USER, message_id=mid))
 
         texts = self.sent_texts()
-        self.assertFalse(any("could not be applied" in t.lower() for t in texts), texts)
+        self.assertFalse(any("could not be saved" in t.lower() for t in texts), texts)
         self.assertFalse(any("not found" in t.lower() for t in texts), texts)
-        self.assertTrue(any("applied to" in t.lower() and "A1" in t for t in texts), texts)
+        self.assertTrue(any("Penalties" in t and "A1" in t for t in texts), texts)
 
         entries = db.get_dues_entries(CHAT_ID, member_name="A1")
         penalty_entries = [e for e in entries if e["entry_type"] == "penalty"]

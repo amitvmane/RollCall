@@ -140,7 +140,7 @@ class TestMissingFeeTelegram(_Base):
 
         await settle_fee_callback(self.call(f"settle_fee:{rc_id}"))
         await settle_subsidy_reply(self.msg("600"))
-        self.assertTrue(any("₹200/head" in t for t in self.sent_texts()), self.sent_texts())
+        self.assertTrue(any("₹200/head" in t for t in self.edited_texts()), self.edited_texts())
         await settle_confirm_callback(self.call(f"settle_confirm:{rc_id}:0"))
         closure = db.get_game_closure(rc_id)
         self.assertEqual(closure["ground_cost"], 600)

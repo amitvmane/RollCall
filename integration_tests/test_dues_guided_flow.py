@@ -72,8 +72,10 @@ class GuidedFlowBase(IntegrationBase):
         return None
 
     def _sent_markups(self):
-        return [kw.get("reply_markup")
-                for _a, kw in get_mock_bot().send_message.call_args_list]
+        """Buttons of every message sent or redrawn."""
+        bot = get_mock_bot()
+        return [kw.get("reply_markup") for _a, kw in
+                bot.send_message.call_args_list + bot.edit_message_text.call_args_list]
 
     def _buttons_with_prefix(self, prefix):
         datas = []
@@ -176,10 +178,10 @@ class TestNoTierDeadEndFixed(GuidedFlowBase):
         # No panel (nothing to mark), but the confirm card MUST appear
         self.assertFalse(any(cid == CHAT_ID for (cid, _m) in self.penalty_panel_sessions))
         confirms = self._buttons_with_prefix("settle_confirm:")
-        self.assertIn(f"settle_confirm:{rc_id}:0", confirms,
+        self.assertIn(f"settle_confirm:{rc_id}:0:100", confirms,
                       "confirm card did not appear — guided flow dead-ended")
         # ...and the admin is told why the penalty step was skipped
-        self.assertTrue(any("/add_penalty" in t for t in self.sent_texts()))
+        self.assertTrue(any("/add_penalty" in t for t in self.edited_texts()))
 
         # Closing still works end-to-end
         await self.dues_settle_confirm_callback(

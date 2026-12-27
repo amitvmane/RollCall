@@ -339,7 +339,7 @@ reaches open rollcalls), `charge_tier` (penalties; a late tier also writes
 the late-arrival record), `set_collector(rollcall_id=…)`, then
 `close_game(target_rollcall_id=…)`. The web never ends an open rollcall from
 the dues card. Where a member pays is `pay_to` (collector of the latest game
-they played, else the group handle). `/dues` is the hub; most dues commands
+they played, else the group handle). `/dues` is the hub (next section); most dues commands
 are typed-only. After a settle — Telegram or web, one
 `handlers.dues._finish_settle_dues` — the announcement, QR, receipt, the settle
 reminder unpinned and the "Who still owes" payment panel are posted (admins
@@ -357,6 +357,23 @@ tier); `dues.drop_penalty` is the only way one comes off — opposite dues and
 fund rows, plus the late mark, and the no-show while its review is open.
 Payments go through `payment_panel.post_payment` on every surface: one silent
 message per chat, edited for 12 h; if it can't be edited a new one is sent.
+
+## /dues is one message (Telegram)
+
+`handlers/dues_hub.py`: each screen is a view `(cid, arg) → (text, keyboard)`
+drawn by `show` in the message that was tapped (the game-over reminder too);
+`live_sync` → `sync_views` redraws what changed. A tap never adds a message:
+only results are posted (penalties saved, the settled game, a reminder, a new
+address). A new screen is a view in `_VIEWS`, with a way back. Something else
+taking the message over calls `release`, which also drops a question waiting
+for a reply there; `ask` puts one. Penalties are one screen on both surfaces —
+everyone once, pick a penalty, tap names, one save through
+`dues.save_penalties` (one penalty a player, one group post). The Settle button
+carries the share it showed: if the amounts changed since, it shows them again
+instead of charging. Nothing is settled by a typed reply. Where money goes is
+two lines at most (`money_lines` / `_moneyGoes`, from `dues.pay_addresses`):
+ground share → collector, fines → fund; one line when it is one address.
+Picking a collector is not posted; the settled game's post names them.
 
 ## Who a member pays, and who got the money
 
@@ -378,9 +395,9 @@ per-head fee shown before the game is the rounded share it will charge
 ## The web dues page
 
 Manage dues has four parts (`duesTab`): To do / Settle / Money / Settings.
-Settle walks Players → Penalties → Cost → Check; what's typed on Cost is a
-draft (`_settleDraft`, survives a background redraw) that `_saveCost` sends
-once, on Next, and only what changed: setting a collector posts to the group.
+Settle walks Players (and penalties) → Cost → Check; what's picked or typed is a
+draft (`_penSet`, `_settleDraft`; both survive a background redraw) that Next
+sends once, and only what changed.
 Check shows the server's own sums (`game_preview`), never the page's.
 `web_layout_check.js` walks it at 320px (`DUES_SHOTS=<dir>` saves pictures).
 

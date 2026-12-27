@@ -746,11 +746,6 @@ body.tg-mode .comment-input{background:var(--card);color:var(--text);border-colo
 .dues-step{margin:8px 0;font-size:.83rem}
 .dues-step>summary{cursor:pointer;font-weight:700;color:var(--sub);padding:6px 0}
 .dues-step .btn{padding:8px;border-radius:8px;margin-top:6px}
-.dues-pen-row{display:flex;gap:6px;align-items:center;padding:4px 0}
-.dues-pen-row>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dues-pen-row>span:has(.dues-pen-chip){white-space:normal}
-.dues-pen-chip{border:1px solid var(--border);background:var(--bg);color:var(--text);border-radius:8px;font:inherit;font-size:.74rem;padding:4px 8px;min-height:40px;cursor:pointer}
-.dues-pen-row .btn{margin-top:0;padding:6px 10px;font-size:.78rem}
 .linklike{background:none;border:none;color:var(--accent,var(--sub));text-decoration:underline;cursor:pointer;font-size:.75rem;padding:0 0 0 4px}
 .dues-close-preview{background:var(--bg);border-radius:8px;padding:12px;margin:8px 0;font-size:.82rem}
 .dues-close-preview-row{display:flex;justify-content:space-between;padding:3px 0}
@@ -1171,7 +1166,7 @@ body.tg-mode .brand-group-sel{background:rgba(127,127,127,.16);color:var(--text)
 .dues-import{width:100%;box-sizing:border-box;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;background:var(--card);color:var(--text);font-family:inherit}
 .dues-addto,.dues-reverse{min-height:40px;padding:6px 10px;font-size:.78rem;flex:1}
 .dues-game-acts{display:flex;gap:8px;margin-top:6px}
-.dues-pen-row .btn,.dues-step .btn,.dues-more-row .dues-act{min-height:40px}
+.dues-step .btn,.dues-more-row .dues-act{min-height:40px}
 .dues-tbl .dues-more-btn{min-height:40px;min-width:40px}
 .linklike{min-height:40px;min-width:40px}
 #settle-fee,#close-subsidy{font-size:16px}
@@ -1219,6 +1214,12 @@ body.tg-mode .brand-group-sel{background:rgba(127,127,127,.16);color:var(--text)
 .dues-stepbody .dues-lbl{margin-top:12px}
 .dues-names{list-style:none;margin:8px 0;padding:0;display:flex;flex-wrap:wrap;gap:6px}
 .dues-names li{background:var(--bg);border-radius:8px;padding:6px 10px;font-size:.84rem;max-width:100%;overflow-wrap:anywhere}
+.dues-tiers,.dues-chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 12px}
+.dues-tier,.dues-chip{min-height:40px;min-width:48px;max-width:100%;padding:6px 10px;border:1.5px solid var(--border);border-radius:10px;background:var(--card);color:var(--text);font:inherit;font-size:.84rem;overflow-wrap:anywhere;cursor:pointer}
+.dues-tier[aria-checked=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.dues-chip{background:var(--bg)}
+.dues-chip.late{border-color:#d97706;box-shadow:inset 0 0 0 1px #d97706}
+.dues-chip.ditch{border-color:var(--dues-owed);box-shadow:inset 0 0 0 1px var(--dues-owed)}
 .dues-nav{display:flex;gap:10px;margin-top:16px}
 .dues-nav .btn{flex:1;min-height:48px;border-radius:12px}
 .dues-nav .btn-primary{flex:2}
@@ -1233,6 +1234,6 @@ body.tg-mode .brand-group-sel{background:rgba(127,127,127,.16);color:var(--text)
 .dues-fund-form .dues-wide{margin-top:0}
 .dues-step>summary{min-height:40px;line-height:28px}
 .dues-tbl .mark-paid-btn{min-height:40px}
-@media(max-width:360px){.dues-tabs{gap:0}.dues-tabs button{font-size:.78rem}.dues-tbl td,.dues-tbl th{padding-left:2px;padding-right:2px}.dues-tbl .mark-paid-btn{padding:3px 7px}.dues-pen-row{flex-wrap:wrap}.dues-pen-row>span{flex:1 0 100%}.dues-pen-row .dues-select{flex:1}}
+@media(max-width:360px){.dues-tabs{gap:0}.dues-tabs button{font-size:.78rem}.dues-tbl td,.dues-tbl th{padding-left:2px;padding-right:2px}.dues-tbl .mark-paid-btn{padding:3px 7px}}
 /* Scrolled to, they stop below the sticky header. */
 #dues-admin-card,#dues-close-body{scroll-margin-top:84px}

@@ -180,14 +180,14 @@ class TestDollarPanels(_Dollars):
         kb = bot.send_message.call_args.kwargs["reply_markup"]
         labels = [b.text for b in kb.keyboard]
         self.assertIn(f"{A['first_name']} — $31.00", labels)
-        from handlers.penalty_panel import _tier_view, _PenaltySession
+        from handlers.penalty_panel import _player_view, _PenaltySession
         import inspect
         tiers = db.get_penalty_tiers(CHAT_ID)
         fields = inspect.signature(_PenaltySession).parameters
         session = _PenaltySession(**{k: v for k, v in dict(
             chat_id=CHAT_ID, rollcall_id=1, title="Sunday 5s", members=[], ghost_eligible=False,
         ).items() if k in fields})
-        _text, kb = _tier_view(session, tiers)
+        _text, kb = _player_view(session, tiers[0], tiers)
         tier_labels = " ".join(b.text for b in kb.keyboard)
         self.assertIn("$5.00", tier_labels)
         self.assertNotIn("₹", tier_labels)

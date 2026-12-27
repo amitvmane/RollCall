@@ -63,10 +63,10 @@ class TestPenaltyPanelAdminGate(unittest.IsolatedAsyncioTestCase):
         mgr = MagicMock()
         mgr.get_admin_rights.return_value = True
         with patch("bot_state.manager", mgr):
-            # No session registered → passes the gate, then "panel expired"
+            # No session registered → passes the gate, then "out of date"
             await penalty_panel.penalty_panel_callback(_call("pen_t:1:ditch"))
         args, _ = self.bot_state.bot.answer_callback_query.call_args
-        self.assertIn("expired", args[1].lower())
+        self.assertIn("out of date", args[1].lower())
 
     async def test_admin_mode_off_skips_gate(self):
         from handlers import penalty_panel
@@ -74,9 +74,9 @@ class TestPenaltyPanelAdminGate(unittest.IsolatedAsyncioTestCase):
         mgr.get_admin_rights.return_value = False   # chat runs without admin mode
         with patch("bot_state.manager", mgr):
             await penalty_panel.penalty_panel_callback(_call("pen_t:1:ditch"))
-        # Gate skipped → falls through to "panel expired" (no session)
+        # Gate skipped → falls through to "out of date" (no session)
         args, _ = self.bot_state.bot.answer_callback_query.call_args
-        self.assertIn("expired", args[1].lower())
+        self.assertIn("out of date", args[1].lower())
         self.bot_state.bot.get_chat_member.assert_not_called()
 
 

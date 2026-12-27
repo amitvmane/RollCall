@@ -681,7 +681,7 @@ class TestSettleNudge(unittest.IsolatedAsyncioTestCase):
              patch("handlers.dues._db.get_rollcall", return_value={"title": "Sunday"}), \
              patch("handlers.dues._begin_settlement", new=AsyncMock()) as begin:
             await settle_now_callback(call)
-        begin.assert_awaited_once_with(100, 42, "Sunday")
+        begin.assert_awaited_once_with(100, 42, "Sunday", mid=777)
 
     async def test_settle_now_button_already_settled(self):
         from handlers.dues import settle_now_callback, _settle_nudge_msgs

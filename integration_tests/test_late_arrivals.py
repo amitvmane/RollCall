@@ -423,7 +423,7 @@ class TestNamesakesToldApart(_Review):
         tier = db.get_penalty_tiers(CHAT_ID)[0]
         _, kb = _player_view(session, tier)
         texts = [b.text for b in kb.keyboard]
-        for want in ("◻ Amit (amit_k)", "◻ amit (1)", "◻ Amit (2)", "◻ AMIT (guest)"):
+        for want in ("Amit (amit_k)", "amit (1)", "Amit (2)", "AMIT (guest)"):
             self.assertIn(want, texts)
         # The recorded name is untouched — the label is only for the button.
         self.assertEqual({m["member_name"] for m in session.members if m["_identity"] in (501, 502, 503)},

@@ -208,7 +208,7 @@ class TestDuesScreens(_Base):
             _, kb = _player_view(s, tier)
         except TypeError:
             _, kb = _player_view(s, s.active_tier, tier)
-        return next(b.callback_data for b in kb.keyboard if "Apply" in b.text)
+        return next(b.callback_data for b in kb.keyboard if "Save" in b.text)
 
     async def test_a_panel_for_a_huge_game_stays_under_100_buttons(self):
         from handlers import penalty_panel as pp

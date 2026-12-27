@@ -304,9 +304,14 @@ class IntegrationBase(unittest.IsolatedAsyncioTestCase):
         return kwargs.get("reply_markup")
 
     def last_edited_markup(self):
-        """reply_markup from the most recent bot.edit_message_reply_markup call
-        (safe_edit_markup's 3rd positional arg or its reply_markup kwarg)."""
-        args, kwargs = get_mock_bot().edit_message_reply_markup.call_args
+        """The buttons last put on a message that was already there: edited
+        with its text, or on their own (safe_edit_markup's 3rd positional
+        arg or its reply_markup kwarg)."""
+        bot = get_mock_bot()
+        name, args, kwargs = next(c for c in reversed(bot.mock_calls)
+                                  if c[0] in ("edit_message_text", "edit_message_reply_markup"))
+        if name == "edit_message_text":
+            return kwargs.get("reply_markup")
         if "reply_markup" in kwargs:
             return kwargs["reply_markup"]
         return args[2] if len(args) > 2 else None

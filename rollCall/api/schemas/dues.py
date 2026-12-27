@@ -143,10 +143,23 @@ class DuesGamePenaltyRequest(BaseModel):
     proxy_name: Optional[str] = Field(None, max_length=100, description="An IN guest's name")
 
 
+class DuesPenaltyPick(BaseModel):
+    user_id: Optional[int] = None
+    proxy_name: Optional[str] = Field(None, max_length=100)
+    tier_name: Optional[str] = Field(None, max_length=100, description="The penalty they should have; null = none")
+
+
+class DuesGamePenaltiesRequest(BaseModel):
+    id_token: str = Field(..., max_length=4096)
+    people: list[DuesPenaltyPick] = Field(..., min_length=1, max_length=200)
+
+
 class DuesGameCollectorRequest(BaseModel):
     id_token: str = Field(..., max_length=4096)
     user_id: int = Field(..., description="An IN player's user id (guests can't collect)")
     paid_ground: bool = Field(False, description="True if they fronted the ground cost")
+    upi: Optional[str] = Field(None, max_length=120, description="Where this game's cost is paid; \"\" = the "
+                               "group's address, omitted = keep it (a new collector: the one they last used)")
 
 
 class DuesEnableRequest(BaseModel):

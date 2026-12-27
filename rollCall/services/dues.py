@@ -1623,7 +1623,7 @@ def payees(chat_id: int, user_id: int | None, member_name: str | None = None) ->
 
     settings = get_dues_settings(chat_id)
     group_upi = settings.get("upi_vpa")
-    fund_upi = settings.get("treasury_upi") or group_upi
+    fund_upi = pay_addresses(chat_id)["fund"]
     out: list[dict] = []
 
     def add(amount, upi, uid, name, rc, label):
@@ -1650,6 +1650,14 @@ def payees(chat_id: int, user_id: int | None, member_name: str | None = None) ->
     if other:
         add(other, group_upi or fund_upi, None, None, None, "Other balance")
     return out
+
+
+def pay_addresses(chat_id: int, collector_upi: str | None = None) -> dict:
+    """The addresses `payees` uses: a game's share goes to its collector's,
+    else the group's; fines to the treasury's, else the group's."""
+    s = get_dues_settings(chat_id)
+    return {"game": collector_upi or s.get("upi_vpa"), "fund": s.get("treasury_upi") or s.get("upi_vpa"),
+            "own": bool(collector_upi)}
 
 
 def _allocate(chat_id: int, user_id, member_name: str, amount: int, receiver) -> tuple[list[dict], str | None]:
@@ -2542,6 +2550,9 @@ def game_preview(chat_id: int, rollcall_id: int, subsidy: int = 0) -> dict:
         "collector_uid": row.get("collector_uid"),
         "collector_name": row.get("collector_name"),
         "collector_paid_ground": bool(row.get("collector_paid_ground")),
+        # Where each part will be paid (the settle cards' two short lines).
+        "pay_to": pay_addresses(chat_id, row.get("collector_upi") if row.get("collector_uid") else None),
+        "collector_upi": row.get("collector_upi") if row.get("collector_uid") else None,
         "review_open": review_open,
         "players": [{"user_id": m["user_id"], "member_name": m["member_name"]} for m in members],
         "penalties": [{k: p[k] for k in ("user_id", "member_name", "tier", "amount")}
@@ -2650,6 +2661,78 @@ def drop_penalty(chat_id: int, rollcall_id: int, tier_name: str, user_id, member
                               proxy_name=None if isinstance(i, int) else i, late=False, marked_by=actor_uid)
     return {"member_name": hit["member_name"], "tier_name": hit["tier"], "amount": hit["amount"],
             "no_show_removed": no_show_removed}
+
+
+def save_penalties(chat_id: int, rollcall_id: int, wanted: list, actor_uid: int, actor_name: str) -> dict:
+    """What the penalty screens save (Telegram and web): one game's penalties
+    for the people changed, in one go. wanted: [(member as charge_tier takes
+    it, tier name or None)] — the one penalty each should have now; whatever
+    else they have for this game comes off first. Saving the same thing twice
+    changes nothing.
+
+    The no-show penalty is also the no-show while the game's review is open
+    (services.ghost.recorded). Returns {added: [(tier, names)], removed:
+    [(tier name, name)], errors: [(name, exc)], no_shows: {identity…},
+    announcement: one post for all of it, None when nothing changed}."""
+    from services import ghost as ghost_svc
+    tiers = {t["name"].lower(): t for t in db.get_penalty_tiers(chat_id)}
+    row = db.get_rollcall_in_chat(rollcall_id, chat_id) or {}
+    review_open = bool(manager.get_ghost_tracking_enabled(chat_id) and not row.get("absent_marked"))
+    has: dict = {}
+    for p in standing_penalties(chat_id, rollcall_id):
+        has.setdefault(p["key"], []).append(p["tier"])
+    add: dict = {}
+    added, removed, errors, no_shows = [], [], [], set()
+    for m, want in wanted:
+        ident = m.get("_identity")
+        name = m.get("label") or m["member_name"]
+        uid = ident if isinstance(ident, int) else None
+        now = has.get(ledger_key(chat_id, uid, m["member_name"]), [])
+        tier = tiers.get(want.strip().lower()) if want else None
+        if want and tier is None:
+            errors.append((m["member_name"], incorrectParameter(f"the penalty “{want}” was deleted")))
+            continue
+        try:        # off before on: never both, and the old one stands if this fails
+            for t in now:
+                if tier is None or t != tier["name"]:
+                    drop_penalty(chat_id, rollcall_id, t, uid, m["member_name"], actor_uid, actor_name)
+                    removed.append((t, name))
+        except Exception as exc:
+            errors.append((m["member_name"], exc))
+            continue
+        if tier is not None and tier["name"] not in now:
+            add.setdefault(tier["name"], []).append(m)
+    for t, members in add.items():
+        tier = tiers[t.lower()]
+        res = charge_tier(chat_id, rollcall_id, t, members, actor_uid, actor_name)
+        errors += res["errors"]
+        if not res["applied"]:
+            continue
+        charged = [members[i] for i in res["applied"]]
+        added.append((tier, [m.get("label") or m["member_name"] for m in charged]))
+        if tier.get("is_ditch") and review_open:
+            # Who was IN or dropped out. Someone added who never voted has no
+            # place in this game's record: charged only.
+            rows = ghost_svc.candidates(rollcall_id)
+            who = {r["proxy_name"] if r.get("proxy_name") is not None else r.get("user_id") for r in rows}
+            who &= {m["_identity"] for m in charged if m.get("_identity") is not None}
+            if who:
+                ghost_svc.apply_marking(chat_id, rollcall_id, who, rows)
+                no_shows |= who
+    lines = []
+    if added or removed:
+        lines.append(f"⚠️ *Penalties* — {_esc_md(row.get('title') or 'Game')}")
+        for tier, names in added:
+            lines.append(f"{'🔴' if tier.get('is_ditch') else '🟡'} *{_esc_md(tier['name'])}* "
+                         f"{_money.fmt(chat_id, tier['amount'])}: {', '.join(_esc_md(n) for n in names)}"
+                         + (" (no-show recorded)" if tier.get("is_ditch") and no_shows else ""))
+        if removed:
+            lines.append("↩️ Taken off: " + ", ".join(f"{_esc_md(n)} ({_esc_md(t)})" for t, n in removed))
+        fund = pay_addresses(chat_id)["fund"]
+        if added and fund:
+            lines.append(f"🏦 Fines go to the fund: `{fund}`")
+    return {"added": added, "removed": removed, "errors": errors, "no_shows": no_shows,
+            "announcement": "\n".join(lines) or None}
 
 
 def charge_tier(chat_id: int, rollcall_id: int, tier_name: str, members: list[dict],

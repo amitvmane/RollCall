@@ -1,6 +1,6 @@
 """
-Tests for the penalty panel's cross-tier player exclusivity (a player selected
-or applied in one tier must not be selectable in another tier until freed).
+Tests for the penalty panel's rule of one penalty a player (picking another
+replaces it, never adds a second).
 """
 import os
 import sys
@@ -72,19 +72,15 @@ class TestPenaltyPanelTierExclusivity(unittest.IsolatedAsyncioTestCase):
         patcher4.start()
         self.addCleanup(patcher4.stop)
 
-    async def test_pending_selection_locks_other_tiers(self):
-        # Select Alice (idx 0) in "late" tier
+    async def test_a_second_penalty_replaces_the_first(self):
+        """One penalty a player: picking another moves them, never adds."""
         self.session.active_tier = "late"
         await self.pp.penalty_panel_callback(_call("pen_g:1:0"))
         self.assertIn(0, self.session.selections["late"])
-
-        # Switching to "ditch" tier and trying to toggle idx 0 should be rejected
         self.session.active_tier = "ditch"
         await self.pp.penalty_panel_callback(_call("pen_g:1:0"))
-        self.assertNotIn(0, self.session.selections.get("ditch", set()))
-        # rejection came with an alert
-        call_kwargs = self.bot_state.bot.answer_callback_query.call_args
-        self.assertTrue(call_kwargs.kwargs.get("show_alert") or (len(call_kwargs.args) > 2 and call_kwargs.args[2]))
+        self.assertEqual((self.session.selections["late"], self.session.selections["ditch"]), (set(), {0}))
+        self.assertEqual(self.pp._changed(self.session), {0})
 
     async def test_unselecting_frees_player_for_other_tiers(self):
         self.session.active_tier = "late"
@@ -99,7 +95,7 @@ class TestPenaltyPanelTierExclusivity(unittest.IsolatedAsyncioTestCase):
         await self.pp.penalty_panel_callback(_call("pen_g:1:0"))
         self.assertIn(0, self.session.selections["ditch"])
 
-    async def test_applied_player_stays_locked_out_of_other_tiers(self):
+    async def test_moving_a_charged_player_takes_the_old_penalty_off(self):
         # Applied = what the ledger holds for the game (whoever charged it).
         ledger = []
         def _charge(chat_id, tier, name, *a, **k):
@@ -117,10 +113,11 @@ class TestPenaltyPanelTierExclusivity(unittest.IsolatedAsyncioTestCase):
 
             self.assertIn(0, self.session.applied_indices["late"])
 
-        # Alice (idx 0) is now locked out of the ditch tier
+        # Now the no-show penalty instead: the late one comes off with it.
         self.session.active_tier = "ditch"
         await self.pp.penalty_panel_callback(_call("pen_g:1:0"))
-        self.assertNotIn(0, self.session.selections.get("ditch", set()))
+        self.assertEqual(self.session.selections["ditch"], {0})
+        self.assertEqual(self.session.removals["late"], {0})
 
     async def test_locked_callback_does_not_mutate_state(self):
         self.session.selections["late"] = {0}

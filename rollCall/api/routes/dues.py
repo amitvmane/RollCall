@@ -33,7 +33,7 @@ from api.schemas.dues import (
     DuesAdjustRequest,
     DuesGameCollectorRequest,
     DuesGameFeeRequest,
-    DuesGamePenaltyRequest,
+    DuesGamePenaltiesRequest, DuesGamePenaltyRequest,
     DuesCancelGameRequest,
     DuesCloseGameRequest,
     DuesClosePreviewResponse,
@@ -727,6 +727,40 @@ async def game_penalty(
 
 
 @router.post(
+    "/web/group/{group_token}/dues/game/{rollcall_id}/penalties",
+    summary="Save the penalties of an unsettled game for several people at once, in one group post (admin only)",
+)
+async def game_penalties(
+    rollcall_id: int,
+    body: DuesGamePenaltiesRequest,
+    group_token: str = Path(...),
+) -> dict:
+    chat = _resolve_chat(group_token)
+    _require_dues(chat)
+    chat_id = int(chat["chat_id"])
+    actor_uid = await _require_admin(chat_id, body.id_token)
+    async with _mgr.get_chat_write_lock(chat_id):
+        dues_svc.game_preview(chat_id, rollcall_id)   # this group's, ended, unsettled
+        wanted = []
+        for p in body.people:
+            if p.user_id is None and not p.proxy_name:
+                raise HTTPException(status_code=422, detail="Say who the penalty is for.")
+            # Nobody is looked up to take one off: they may have left since.
+            who = (_penalty_person(chat_id, rollcall_id, p.user_id, p.proxy_name) if p.tier_name else
+                   {"_identity": p.user_id if p.user_id is not None else p.proxy_name,
+                    "member_name": p.proxy_name or str(p.user_id)})
+            wanted.append((who, p.tier_name))
+        res = dues_svc.save_penalties(chat_id, rollcall_id, wanted, actor_uid, _actor_name(chat_id, actor_uid))
+    if res["announcement"]:
+        await _announce(chat_id, res["announcement"])
+    elif res["errors"]:
+        raise res["errors"][0][1]
+    from handlers.penalty_panel import error_lines
+    return {"charged": sum(len(names) for _t, names in res["added"]), "removed": len(res["removed"]),
+            "no_shows": len(res["no_shows"]), "errors": error_lines(chat_id, res["errors"])}
+
+
+@router.post(
     "/web/group/{group_token}/dues/game/{rollcall_id}/penalty/remove",
     summary="Take a penalty off an unsettled game (admin only)",
 )
@@ -772,11 +806,14 @@ async def game_collector(
         current = (_db.get_rollcall_in_chat(rollcall_id, chat_id) or {}).get("collector_uid")
         remembered = (_db.get_last_collector_upi(chat_id, ident)
                       if ident != current and _m.upi_ok(chat_id) else None)
-        result = dues_svc.set_collector(
+        upi = remembered
+        if body.upi is not None:
+            upi = dues_svc._payment_handle(chat_id, body.upi, "ravi@okbank") if body.upi.strip() else ""
+        # Not posted here, as on Telegram's card: the settled game's post
+        # names the collector and where to pay.
+        return dues_svc.set_collector(
             chat_id, name, body.paid_ground, actor_uid, _actor_name(chat_id, actor_uid),
-            rollcall_id=rollcall_id, known_identity=ident, collector_upi=remembered)
-    await _announce(chat_id, result.get("announcement"))
-    return result
+            rollcall_id=rollcall_id, known_identity=ident, collector_upi=upi)
 
 
 @router.post(
@@ -826,6 +863,8 @@ async def closures(
             break
         out.append({"rollcall_id": c["rollcall_id"], "title": c.get("title") or "<Empty>",
                     "per_head": c.get("per_head") or 0, "in_count": c.get("in_count") or 0,
+                    "collector_name": c.get("collector_name"),
+                    "paid_to": dues_svc.pay_addresses(chat_id, c.get("collector_upi") or None)["game"],
                     "closed_at": str(c.get("closed_at") or c.get("created_at") or "")[:16] or None})
     return {"closures": out}
 

@@ -2110,16 +2110,17 @@ const WIDTHS = [
     await p.setViewport({ width: 320, height: 800, isMobile: true, hasTouch: true });
     await p.setRequestInterception(true);
     const posts = [];
-    let fee = 0, col = null, paid = false, settled = false, penalties = [];
+    let fee = 0, col = null, paid = false, cupi = null, settled = false, penalties = [];
     const json = (req, body) => req.respond({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
     // Paise, as production counts; a cost that doesn't divide evenly.
-    const game = sub => { const net = fee - sub, per = Math.ceil(net / 4); return {
+    const game = sub => { const net = fee - sub, per = Math.ceil(net / 18); return {
       rollcall_id: 41, title: "Sunday Turf", ground_cost: fee, needs_fee: !fee,
-      in_count: 4, subsidy: sub, max_subsidy: 50000, per_head: per, remainder: per * 4 - net,
+      in_count: 18, subsidy: sub, max_subsidy: 50000, per_head: per, remainder: per * 18 - net,
       fund_balance: 50000, collector_uid: col, collector_name: col ? "Priya Ramaswamy-Krishnan" : null, collector_paid_ground: paid,
-      review_open: true,
+      collector_upi: cupi, pay_to: { game: cupi || "group@upi", fund: "fund@ybl", own: !!cupi }, review_open: true,
       players: [{ user_id: 1, member_name: "Amit" }, { user_id: 2, member_name: "Priya Ramaswamy-Krishnan" },
-                { user_id: null, member_name: "Ravi K" }, { user_id: 4, member_name: "Sam" }],
+                { user_id: null, member_name: "Ravi K" }, { user_id: 4, member_name: "Sam" },
+                ...["Karan", "Neha", "Rohit", "Vikram", "Anil", "Shiva", "Mohan", "Suresh", "Deepak", "Arjun", "Kunal", "Nikhil", "Farhan", "Zubin"].map((n, i) => ({ user_id: 20 + i, member_name: n }))],
       penalties, others: [{ user_id: 9, member_name: "Zed", guest: false }],
       tiers: [{ name: "late15", amount: 5000, is_ditch: false, late: true }, { name: "ditch", amount: 10000, is_ditch: true, late: false }],
     }; };
@@ -2130,10 +2131,12 @@ const WIDTHS = [
         posts.push({ path: u.replace(/.*\/dues/, ""), body: JSON.parse(req.postData() || "{}") });
         const b = posts[posts.length - 1].body;
         if (/\/game\/41\/fee$/.test(u)) fee = Math.round(parseFloat(b.fee) * 100);
-        if (/\/game\/41\/collector$/.test(u)) { col = b.user_id; paid = b.paid_ground; }
+        if (/\/game\/41\/collector$/.test(u)) { col = b.user_id; paid = b.paid_ground; if (b.upi != null) cupi = b.upi; }
         if (/\/close-game$/.test(u)) settled = true;
-        if (/\/penalty$/.test(u)) penalties = [...penalties, { user_id: b.user_id, member_name: b.user_id === 9 ? "Zed" : "Priya Ramaswamy-Krishnan", tier: b.tier_name, amount: 5000 }];
-        if (/\/penalty\/remove$/.test(u)) penalties = penalties.filter(x => x.user_id !== b.user_id);
+        if (/\/game\/41\/penalties$/.test(u)) for (const x of b.people) {
+          penalties = penalties.filter(y => y.user_id !== x.user_id);
+          if (x.tier_name) penalties.push({ user_id: x.user_id, member_name: { 9: "Zed", 2: "Priya Ramaswamy-Krishnan", 4: "Sam" }[x.user_id], tier: x.tier_name, amount: x.tier_name === "ditch" ? 10000 : 5000 });
+        }
         if (/\/import$/.test(u)) return json(req, { count: 1, total: 30000, entries: [{ member_name: "Zara", amount: 30000, reason: "" }] });
         return json(req, { ok: true });
       }
@@ -2230,37 +2233,46 @@ const WIDTHS = [
       const s2 = { step: await step(), text: await text(), games: await p.evaluate(() => document.querySelectorAll("#settle-game option").length) };
       if (s2.step !== "1 Players" || s2.games !== 2 || !/Amit.*Ravi K/.test(s2.text)) failures.push(`dues: settle opens at ${JSON.stringify(s2)}`);
       await fits("players"); await shot("2-players");
-      await click("#settle-next", /penalties/);
-      if (!/no-show review/.test(await text())) failures.push("dues: open no-show review not mentioned on the penalties step");
-      // Charge an IN player and someone added by hand, then take the first off.
-      const pen = fn => p.evaluate(fn).then(() => wait(500));
-      await pen(() => { document.getElementById("pen-tier-1").value = "late15"; document.querySelectorAll(".dues-pen-go")[1].click(); });
-      await pen(() => { const s = document.getElementById("pen-add"); s.value = "0"; s.dispatchEvent(new Event("change", { bubbles: true })); });
-      await pen(() => { document.getElementById("pen-tier-4").value = "late15"; document.querySelectorAll(".dues-pen-go")[4].click(); });
-      const s3 = await p.evaluate(() => ({ chips: document.querySelectorAll(".dues-pen-chip").length, rows: document.querySelectorAll(".dues-pen-row").length }));
-      if (s3.chips !== 2 || s3.rows !== 5 || !/Penalties/.test(await step())) failures.push(`dues: penalties after charging two — ${JSON.stringify(s3)}`);
+      if (!/no-show review/.test(await text())) failures.push("dues: open no-show review not mentioned with the penalties");
+      // Everyone once, small enough for 18; pick a penalty, tap names, one save.
+      const pen = (sel, re) => click(`#dues-close-body ${sel}`, re);
+      const pressed = () => p.evaluate(() => [...document.querySelectorAll(".dues-chip[aria-pressed=true]")].map(b => b.innerText.replace(/\s+/g, " ")).join("|"));
+      const box = await p.evaluate(() => ({ n: document.querySelectorAll(".dues-chip").length, h: document.querySelector(".dues-chips").offsetHeight }));
+      if (box.n !== 18 || box.h > 420) failures.push(`dues: 18 names take ${box.h}px (${box.n} shown)`);
+      await pen(".dues-chip", /Priya/);
+      await pen(".dues-tier", /ditch/); await pen(".dues-chip", /Sam/); await pen(".dues-chip", /Karan/); await pen(".dues-chip", /Karan/);
+      await p.evaluate(() => { const s = document.getElementById("pen-add"); s.value = "0"; s.dispatchEvent(new Event("change", { bubbles: true })); }); await wait(200);
+      if (await pressed() !== "Priya Ramaswamy-Krishnan ₹50|Sam ₹100|Zed ➕ ₹100") failures.push(`dues: marked players read "${await pressed()}"`);
+      if (posts.some(x => /penalt/.test(x.path))) failures.push("dues: a penalty was charged before Next");
+      await p.evaluate(() => window.reloadDues()); await wait(600);
+      if (!/^Priya.*Sam.*Zed/.test(await pressed())) failures.push("dues: a redraw lost the marked players");
       await fits("penalties"); await shot("3-penalties");
-      await pen(() => document.querySelector(".dues-pen-chip").click());
-      const off = posts.find(x => x.path === "/game/41/penalty/remove");
-      if (!off || off.body.user_id !== 2 || off.body.tier_name !== "late15") failures.push(`dues: removing a penalty sent ${JSON.stringify(off)}`);
-      if (await p.evaluate(() => document.querySelectorAll(".dues-pen-chip").length) !== 1) failures.push("dues: removed penalty still shown");
-
+      await click("#settle-next", /cost/);
+      const sentPen = posts.filter(x => x.path === "/game/41/penalties");
+      if (sentPen.length !== 1 || JSON.stringify(sentPen[0].body.people) !== '[{"user_id":2,"tier_name":"late15"},{"user_id":4,"tier_name":"ditch"},{"user_id":9,"tier_name":"ditch"}]')
+        failures.push(`dues: saving penalties sent ${JSON.stringify(sentPen)}`);
+      // Changed my mind about two of them.
+      await click(".dues-nav button", /Back/); await pen(".dues-tier", /late15/); await pen(".dues-chip", /Priya/); await pen(".dues-chip", /Zed/);
       await click("#settle-next", /cost/);
       const colOpts = await p.evaluate(() => document.querySelectorAll("#settle-collector option").length);
-      if (colOpts !== 4) failures.push(`dues: collector picker has ${colOpts} options, expected nobody + 3 members (guests can't collect)`);
+      const off = posts.filter(x => x.path === "/game/41/penalties")[1];
+      if (JSON.stringify(off?.body.people) !== '[{"user_id":2,"tier_name":null},{"user_id":9,"tier_name":"late15"}]') failures.push(`dues: changing penalties sent ${JSON.stringify(off)}`);
+      if (colOpts !== 18) failures.push(`dues: collector picker has ${colOpts} options, expected nobody + 17 members (guests can't collect)`);
       await click("#settle-next", /check/);                                    // no cost yet: stays
       if (!/Cost/.test(await step())) failures.push("dues: went to Check without a ground cost");
       await p.type("#settle-fee", "1200.10"); await p.type("#close-subsidy", "200");
       await p.evaluate(() => { const c = document.getElementById("settle-collector"); c.value = "2"; c.dispatchEvent(new Event("change", { bubbles: true })); document.getElementById("settle-col-paid").click(); });
+      await p.type("#settle-col-upi", "priya.ramaswamy.krishnan@okaxis");
       await p.evaluate(() => window.reloadDues()); await wait(600);   // the page redraws under the admin
-      const kept = await p.evaluate(() => [document.getElementById("settle-fee")?.value, document.getElementById("close-subsidy")?.value, document.getElementById("settle-collector")?.value, document.getElementById("settle-col-paid")?.checked].join());
-      if (kept !== "1200.10,200,2,true") failures.push(`dues: a redraw lost what was typed — ${kept}`);
-      if (posts.some(x => /collector$/.test(x.path))) failures.push("dues: the collector was announced before Next");
+      const kept = await p.evaluate(() => [document.getElementById("settle-fee")?.value, document.getElementById("close-subsidy")?.value, document.getElementById("settle-collector")?.value, document.getElementById("settle-col-paid")?.checked, document.getElementById("settle-col-upi")?.value].join());
+      if (kept !== "1200.10,200,2,true,priya.ramaswamy.krishnan@okaxis") failures.push(`dues: a redraw lost what was typed — ${kept}`);
+      if (posts.some(x => /collector$/.test(x.path))) failures.push("dues: the collector was sent before Next");
       await fits("cost"); await shot("4-cost");
       await click("#settle-next", /check/);
       const sums = await text();
-      if (!/₹1200.10 From the fund −₹200 Left to share ₹1000.10 ₹1000.10 ÷ 4 players ₹250.025 Each player pays ₹250.03 4 × ₹250.03 = ₹1000.12 ₹0.02 to the fund/.test(sums)
-          || !/credited ₹1200.10/.test(sums) || !/Zed · late15 ₹50/.test(sums) || !/Fund after this ₹300.02/.test(sums)) failures.push(`dues: the check reads "${sums}"`);
+      if (!/₹1200.10 From the fund −₹200 Left to share ₹1000.10 ₹1000.10 ÷ 18 players ₹55.5611… Each player pays ₹55.57 18 × ₹55.57 = ₹1000.26 ₹0.16 to the fund/.test(sums)
+          || !/credited ₹1200.10/.test(sums) || !/Zed · late15 ₹50/.test(sums) || !/Fund after this ₹300.16/.test(sums)
+          || !/Collector Priya Ramaswamy-Krishnan Pay ground share to priya.ramaswamy.krishnan@okaxis Pay fines to Fund · fund@ybl/.test(sums)) failures.push(`dues: the check reads "${sums}"`);
       await fits("check"); await shot("5-check");
       // Back and Next again with nothing changed: nothing is sent twice.
       await click(".dues-nav button", /Back/); await click("#settle-next", /check/);

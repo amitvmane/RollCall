@@ -7,24 +7,24 @@ writes the ditch penalty AND records the ghost tracking side-effects
 (increment_ghost_count, add_ghost_event). Tapping Done
 finalises attendance tracking (decrement_attended for those who showed up).
 
-Flow:
-  1. Bot sends panel listing all configured penalty tiers.
-  2. Admin taps a tier → panel switches to player-checkbox view.
-  3. Admin taps players to toggle checked / unchecked. Only who was IN is
-     listed; "➕ Add someone" brings in anyone else. Already charged = ticked,
-     and unticking takes it off.
-  4. Tap "Apply" → penalties written or taken off (+ ghost records if ditch
-     tier), panel resets to tier list for the next tier.
-  5. Tap "Done" → attendance tracking finalised, panel dismissed.
+Drawn in the /dues message (or the game-over reminder), never a new one per
+penalty level — with 18 players that filled the screen (owner, 2026-12-27):
+  1. Who played, and who has a penalty. Everyone on time: one tap.
+  2. "Mark players": everyone once. Pick a penalty at the top, tap the names
+     that get it, switch penalty and carry on; a second tap takes it off.
+     Only who was IN is listed; "➕ Someone else" brings in anyone else.
+  3. "Save" writes them all (+ no-shows), in one post to the group.
+  4. "Next: cost" finalises attendance and opens the settle card.
 
 Callback data prefixes (all ≤ 64 bytes):
-  pen_t:{rc_id}:{key}    — select a tier (key = utils.text.callback_key(name))
+  pen_e:{rc_id}          — mark players
+  pen_t:{rc_id}:{key}    — the penalty next taps give (utils.text.callback_key)
   pen_g:{rc_id}:{idx}    — toggle player at list index
   pen_m:{rc_id}:{page}   — "Add someone": people who weren't IN
   pen_p:{rc_id}:{key}    — add that person to the list (key = _pick_key)
-  pen_a:{rc_id}          — apply current selections
-  pen_b:{rc_id}          — back to tier list
-  pen_d:{rc_id}          — done / dismiss
+  pen_a:{rc_id}          — save
+  pen_b:{rc_id}          — back, nothing saved
+  pen_d:{rc_id}          — done: on to the settle card
 """
 import logging
 import zlib
@@ -124,20 +124,43 @@ def tier_view_now(session: "_PenaltySession") -> Tuple[str, InlineKeyboardMarkup
     return _tier_view(session, db.get_penalty_tiers(session.chat_id))
 
 
-def _locked_indices(session: "_PenaltySession", exclude_tier: Optional[str]) -> Set[int]:
-    """Indices already selected or applied in a tier other than `exclude_tier`.
-
-    A player can only be pending/applied in one tier at a time — this keeps
-    the penalty panel from double-marking the same player across tiers.
-    """
-    locked: Set[int] = set()
+def _tier_of(session: "_PenaltySession", idx: int) -> Optional[str]:
+    """The penalty a player has as the screen stands: ticked just now, or
+    charged and not being taken off."""
     for t, sel in session.selections.items():
-        if t != exclude_tier:
-            locked |= sel
+        if idx in sel:
+            return t
     for t, idxs in session.applied_indices.items():
-        if t != exclude_tier:
-            locked |= idxs
-    return locked
+        if idx in idxs and idx not in session.removals.get(t, set()):
+            return t
+    return None
+
+
+def _set_tier(session: "_PenaltySession", idx: int, tier_name: Optional[str]) -> None:
+    """Give a player this penalty in place of any other (None: no penalty).
+    Nothing is written until Save."""
+    for sel in session.selections.values():
+        sel.discard(idx)
+    for t, idxs in session.applied_indices.items():
+        if idx in idxs:
+            (set.discard if t == tier_name else set.add)(session.removals.setdefault(t, set()), idx)
+    if tier_name is not None and idx not in session.applied_indices.get(tier_name, set()):
+        session.selections.setdefault(tier_name, set()).add(idx)
+
+
+def _changed(session: "_PenaltySession") -> Set[int]:
+    """Players whose penalty Save would change."""
+    out: Set[int] = set()
+    for t, idxs in session.selections.items():
+        out |= idxs - session.applied_indices.get(t, set())
+    for t, idxs in session.removals.items():
+        out |= idxs & session.applied_indices.get(t, set())
+    return out
+
+
+def _icon(tier: dict) -> str:
+    return "🔴" if tier.get("is_ditch") else "🟡"
+
 
 # keyed by (chat_id, message_id)
 _sessions: Dict[Tuple, _PenaltySession] = {}
@@ -146,43 +169,30 @@ _sessions: Dict[Tuple, _PenaltySession] = {}
 # ── Panel builders ────────────────────────────────────────────────────────────
 
 def _tier_view(session: "_PenaltySession", tiers: list) -> Tuple[str, InlineKeyboardMarkup]:
-    applied_notes = "".join(
-        f"\n  ✅ {_esc_md(name)}: {cnt} marked"
-        for name, cnt in session.applied.items() if cnt
-    )
-    waiting = sum(map(len, session.selections.values())) + sum(map(len, session.removals.values()))
-    if waiting:
-        applied_notes += f"\n  ☑️ {waiting} ticked but not applied yet"
-    has_ditch_tier = any(t.get("is_ditch") for t in tiers)
-    if session.ghost_eligible:
-        ghost_hint = "\n_Ditch tier also records ghost/no-show._"
-    elif has_ditch_tier:
-        ghost_hint = (
-            "\n_Ghost tracking is off for this group — ditch will still charge the "
-            "penalty but won't update ghost stats. Enable with /toggle\\_ghost\\_tracking._"
-        )
-    else:
-        ghost_hint = ""
-    text = (
-        f"⚠️ *Penalty marking* — _{_esc_md(session.title)}_\n"
-        f"Tap a tier to select players:{applied_notes}{ghost_hint}"
-    )
-    kb = InlineKeyboardMarkup(row_width=1)
-    rc = session.rollcall_id
-    for t in tiers:
-        name     = t["name"]
-        amt      = t["amount"]
-        is_ditch = bool(t.get("is_ditch"))
-        done_cnt = session.applied.get(name, 0)
-        badge    = f" ✅{done_cnt}" if done_cnt else ""
-        if is_ditch:
-            ghost_tag = " (no-show)" if session.ghost_eligible else " (ghost tracking off)"
-        else:
-            ghost_tag = ""
-        label    = f"{'🔴' if is_ditch else '🟡'} {name} {_money.fmt(session.chat_id, amt)}{ghost_tag}{badge}"
-        kb.add(InlineKeyboardButton(label, callback_data=f"pen_t:{rc}:{callback_key(name)}"))
-    kb.add(InlineKeyboardButton("✅ Done", callback_data=f"pen_d:{rc}"))
-    return text, kb
+    """Who played and who has a penalty — only the people marked, so a game
+    where everyone was on time is one short message and one tap."""
+    cid, rc = session.chat_id, session.rollcall_id
+    played = [m.get("label") or m["member_name"] for m in session.members if not m.get("was_out")]
+    names = ", ".join(played)
+    if len(names) > 900:
+        names = names[:900].rsplit(",", 1)[0] + " …"
+    lines = [f"⚠️ *{_esc_md(session.title)}* — anyone late or a no-show?",
+             f"👥 {len(played)} played: {_esc_md(names)}"]
+    marked = []
+    by_name = {t["name"]: t for t in tiers}
+    for name, idxs in session.applied_indices.items():
+        if idxs:
+            t = by_name.get(name, {})
+            amount = f" {_money.fmt(cid, t['amount'])}" if t else ""
+            who = ", ".join(session.members[i].get("label") or session.members[i]["member_name"] for i in sorted(idxs))
+            marked.append(f"{_icon(t)} *{_esc_md(name)}*{amount}: {_esc_md(who)}")
+    if marked:
+        lines += [""] + marked
+    kb = InlineKeyboardMarkup(row_width=2)
+    kb.row(InlineKeyboardButton("✏️ Change" if marked else "✏️ Mark players", callback_data=f"pen_e:{rc}"),
+           InlineKeyboardButton("Next: cost ➡" if marked else "✅ All on time", callback_data=f"pen_d:{rc}"))
+    kb.row(InlineKeyboardButton("⬅ Dues", callback_data="dueshub:home"))
+    return "\n".join(lines), kb
 
 
 def _pick_view(session: "_PenaltySession", page: int) -> Tuple[str, InlineKeyboardMarkup]:
@@ -206,69 +216,57 @@ def _pick_view(session: "_PenaltySession", page: int) -> Tuple[str, InlineKeyboa
             "they don't share the ground cost."), kb
 
 
+def name_columns(labels: List[str]) -> int:
+    """Three names a row, two when they are long (a phone cuts them off)."""
+    return 3 if all(len(x) <= 13 for x in labels) else 2
+
+
 def _player_view(
     session: "_PenaltySession",
     tier: dict,
+    tiers: Optional[list] = None,
 ) -> Tuple[str, InlineKeyboardMarkup]:
-    tier_name = tier["name"]
-    selected  = session.selections.get(tier_name, set())
-    rc        = session.rollcall_id
-    charged   = session.applied_indices.get(tier_name, set())
-    removing  = session.removals.get(tier_name, set()) & charged
-    count     = len(selected - charged)
-    is_ditch  = bool(tier.get("is_ditch"))
-
-    if is_ditch and session.ghost_eligible:
-        ghost_note = "\n_Selecting these players also records them as ghosts._"
-    elif is_ditch:
-        ghost_note = (
-            "\n_Ghost tracking is off — this only charges the penalty, no ghost "
-            "stats are recorded. Enable with /toggle\\_ghost\\_tracking._"
-        )
-    else:
-        ghost_note = ""
-    if charged:
-        ghost_note += "\n💰 = charged. Tap to take it off, then Apply."
-    hidden = len(session.members) - _MAX_PLAYER_BUTTONS
-    if hidden > 0:
-        ghost_note += f"\n(+{hidden} more — /mark\\_penalty <tier> <name>)"
-    text = (
-        f"⚠️ *{_esc_md(tier_name)}* ({_money.fmt(session.chat_id, tier['amount'])}) — tap to select players\n"
-        f"_{_esc_md(tier.get('description') or 'Tap Apply when done.')}_"
-        f"{ghost_note}"
-    )
-    kb = InlineKeyboardMarkup(row_width=3)
-    buttons = []
-    locked = _locked_indices(session, tier_name)
-    for idx, m in enumerate(session.members[:_MAX_PLAYER_BUTTONS]):
-        if idx in locked:
-            label = f"🔒 {m.get('label') or m['member_name']}"[:32]
-            buttons.append(
-                InlineKeyboardButton(label, callback_data=f"pen_locked:{rc}:{idx}")
-            )
-            continue
-        if idx in charged:
-            check = "◻" if idx in removing else "💰"
-        else:
-            check = "✅" if idx in selected else "◻"
+    """Everyone once, on one screen: pick a penalty at the top, tap the names
+    that get it, switch penalty and carry on, then one Save."""
+    cid, rc, active = session.chat_id, session.rollcall_id, tier["name"]
+    tiers = tiers or [tier]
+    by_name = {t["name"]: t for t in tiers}
+    lines = [f"⚠️ *{_esc_md(session.title)}*",
+             f"Tap the names for {_icon(tier)} *{_esc_md(active)}* {_money.fmt(cid, tier['amount'])}."
+             " Tap again to take it off."]
+    if tier.get("description"):
+        lines.append(f"_{_esc_md(tier['description'])}_")
+    if tier.get("is_ditch"):
+        lines.append("_Also recorded as a no-show._" if session.ghost_eligible else
+                     "_Ghost tracking is off, or the review is done: this only charges the penalty._")
+    kb = InlineKeyboardMarkup(row_width=2)
+    kb.add(*[InlineKeyboardButton(
+        f"{'▶ ' if t['name'] == active else ''}{_icon(t)} {t['name']} {_money.fmt(cid, t['amount'])}"[:40],
+        callback_data=f"pen_t:{rc}:{callback_key(t['name'])}") for t in tiers])
+    room = min(_MAX_PLAYER_BUTTONS, 97 - len(tiers))
+    if len(session.members) > room:
+        lines.append(f"(+{len(session.members) - room} more — /mark\\_penalty <tier> <name>)")
+    labels = []
+    for idx, m in enumerate(session.members[:room]):
+        has = _tier_of(session, idx)
+        t = by_name.get(has) or {}
         # Added by hand, not IN: flagged, so nobody is charged by mistake.
-        tag   = " ➕" if m.get("was_out") else ""
-        label = f"{check} {m.get('label') or m['member_name']}{tag}"[:32]
-        buttons.append(
-            InlineKeyboardButton(label, callback_data=f"pen_g:{rc}:{idx}")
-        )
-    kb.add(*buttons)
-    kb.row(InlineKeyboardButton("➕ Add someone", callback_data=f"pen_m:{rc}:0"))
-
-    if removing:
-        apply_label = "Apply (" + (f"{count} to add, " if count else "") + f"{len(removing)} to remove)"
-    else:
-        apply_label = f"Apply ({count} selected)" if count else "Apply"
-    kb.row(
-        InlineKeyboardButton(apply_label, callback_data=f"pen_a:{rc}"),
-        InlineKeyboardButton("◀ Back",    callback_data=f"pen_b:{rc}"),
-    )
-    return text, kb
+        name = (m.get("label") or m["member_name"]) + (" ➕" if m.get("was_out") else "")
+        if has is None:
+            labels.append(name[:32])
+        else:       # the amount first: a long name is what a phone cuts off
+            labels.append(f"{_icon(t)}{_money.fmt(cid, t['amount']) if t else ''} {name}"[:32])
+    cols = name_columns([m.get("label") or m["member_name"] for m in session.members[:room]])
+    buttons = [InlineKeyboardButton(x, callback_data=f"pen_g:{rc}:{i}") for i, x in enumerate(labels)]
+    for i in range(0, len(buttons), cols):
+        kb.row(*buttons[i:i + cols])
+    n = len(_changed(session))
+    kb.row(InlineKeyboardButton("➕ Someone else", callback_data=f"pen_m:{rc}:0"),
+           InlineKeyboardButton(f"💾 Save ({n})" if n else "◀ Back",
+                                callback_data=f"pen_a:{rc}" if n else f"pen_b:{rc}"))
+    if n:
+        kb.row(InlineKeyboardButton("✖ Don't save", callback_data=f"pen_b:{rc}"))
+    return "\n".join(lines), kb
 
 
 # ── Public API ────────────────────────────────────────────────────────────────
@@ -303,15 +301,17 @@ async def send_penalty_panel(
     if not tiers:
         # Dues enabled but no tiers configured. If ghost tracking was expected,
         # fall back to the classic ghost prompt so no data is lost.
-        if ghost_eligible:
+        from handlers.ghost import _review_msgs
+        if ghost_eligible and not _review_msgs.get((chat_id, rollcall_id)):      # once, not on every visit
             await _send_fallback_ghost_prompt(chat_id, rollcall_id, title)
         try:
-            await bot.send_message(
-                chat_id,
-                "ℹ️ No penalty tiers set up — skipping penalty marking.\n"
-                "To use it next game: /add_penalty late15 50 mins:15 and "
-                "/add_penalty ditch 100 ditch No-show",
-            )
+            if mid is None:
+                await bot.send_message(
+                    chat_id,
+                    "ℹ️ No penalty tiers set up — skipping penalty marking.\n"
+                    "To use it next game: /add_penalty late15 50 mins:15 and "
+                    "/add_penalty ditch 100 ditch No-show",
+                )
         except Exception:
             logging.exception("Failed to send no-tiers hint")
         return False
@@ -331,10 +331,11 @@ async def send_penalty_panel(
     )
     text, kb = tier_view_now(session)
     session.drawn = (text, markup_sig(kb))
+    from handlers.dues_hub import release
+    release(chat_id, mid)
     if mid is not None:
         _sessions[(chat_id, mid)] = session
-        await safe_edit_text(chat_id, mid, text, parse_mode="Markdown")
-        await safe_edit_markup(chat_id, mid, kb)
+        await safe_edit_text(chat_id, mid, text, reply_markup=kb, parse_mode="Markdown")
     else:
         sent = await bot.send_message(chat_id, text, parse_mode="Markdown", reply_markup=kb)
         _sessions[(chat_id, sent.message_id)] = session
@@ -353,7 +354,8 @@ async def sync_panels(cid: int) -> None:
             continue
         if db.get_game_closure(session.rollcall_id) is not None:
             _sessions.pop((c, mid), None)
-            await safe_edit_text(cid, mid, "✅ This game is settled — its penalties are on the dues card.")
+            from handlers.dues_hub import show
+            await show(cid, mid, "done", session.rollcall_id)
             continue
         if session.drawn is None:
             continue
@@ -361,8 +363,7 @@ async def sync_panels(cid: int) -> None:
         if (text, markup_sig(kb)) == session.drawn:
             continue
         session.drawn = (text, markup_sig(kb))
-        await safe_edit_text(cid, mid, text, parse_mode="Markdown")
-        await safe_edit_markup(cid, mid, kb)
+        await safe_edit_text(cid, mid, text, reply_markup=kb, parse_mode="Markdown")
 
 
 # ── Callback handler ──────────────────────────────────────────────────────────
@@ -385,7 +386,20 @@ async def penalty_panel_callback(call):
 
         session = _sessions.get((cid, mid))
         if session is None:
-            await bot.answer_callback_query(call.id, "Panel expired — open the game again from /dues.")
+            # Forgotten (a restart, or many panels since): the button names
+            # its game, so open it again here instead of a dead message.
+            part = data.split(":")
+            row = db.get_rollcall_in_chat(int(part[1]), cid) if len(part) > 1 and part[1].isdigit() else None
+            if row is None or not db.get_or_create_chat(cid).get("dues_enabled"):
+                await bot.answer_callback_query(call.id, "This is out of date — open the game again from /dues.")
+                return
+            await bot.answer_callback_query(call.id, "Reopened — nothing unsaved was kept.")
+            from handlers.dues import _begin_settlement, show_settle_confirm
+            title = row.get("title") or "<Empty>"
+            if db.get_game_closure(row["id"]) is not None or row.get("is_active"):
+                await show_settle_confirm(cid, row["id"], title, mid=mid)
+            else:
+                await _begin_settlement(cid, row["id"], title, mid=mid)
             return
 
         tiers    = db.get_penalty_tiers(cid)
@@ -394,8 +408,23 @@ async def penalty_panel_callback(call):
         if session.active_tier not in tier_map:
             session.active_tier = None        # removed while the panel was open
 
-        # ── Select tier ──────────────────────────────────────────────────────
-        if data.startswith(f"pen_t:{rc}:"):
+        def grid():
+            return _player_view(session, tier_map[session.active_tier], tiers)
+
+        # ── Mark players: one screen with everyone ───────────────────────────
+        if data == f"pen_e:{rc}":
+            if not tiers:
+                await bot.answer_callback_query(call.id, "No penalties are set up — /add_penalty", show_alert=True)
+                return
+            session.active_tier = session.active_tier or tiers[0]["name"]
+            session.drawn = None          # being marked: live_sync leaves it alone
+            _from_ledger(session)
+            text, kb = grid()
+            await safe_edit_text(cid, mid, text, reply_markup=kb, parse_mode="Markdown")
+            await bot.answer_callback_query(call.id)
+
+        # ── Which penalty the next taps give ─────────────────────────────────
+        elif data.startswith(f"pen_t:{rc}:"):
             # Short key, not the name: callback_data is capped at 64 bytes.
             tier_name = match_callback_name(data[len(f"pen_t:{rc}:"):], tier_map)
             if tier_name is None:
@@ -403,18 +432,10 @@ async def penalty_panel_callback(call):
                 return
             session.active_tier = tier_name
             session.drawn = None          # on a tier's players: live_sync leaves it alone
-            session.selections.setdefault(tier_name, set())
             _from_ledger(session)
-            text, kb = _player_view(session, tier_map[tier_name])
-            await safe_edit_text(cid, mid, text, parse_mode="Markdown")
-            await safe_edit_markup(cid, mid, kb)
+            text, kb = grid()
+            await safe_edit_text(cid, mid, text, reply_markup=kb, parse_mode="Markdown")
             await bot.answer_callback_query(call.id)
-
-        # ── Locked player (already selected/applied in another tier) ────────
-        elif data.startswith(f"pen_locked:{rc}:"):
-            await bot.answer_callback_query(
-                call.id, "Already selected in another tier — deselect there first.", show_alert=True
-            )
 
         # ── Add someone who wasn't IN ───────────────────────────────────────
         elif data.startswith((f"pen_m:{rc}:", f"pen_p:{rc}:")):
@@ -427,17 +448,16 @@ async def penalty_panel_callback(call):
                 if found is not None:
                     # Ticked at once: adding them was the point.
                     session.members.append(found)
-                    session.selections.setdefault(session.active_tier, set()).add(len(session.members) - 1)
-                    note = f"✅ {found['member_name']} added — tap Apply to charge"
+                    _set_tier(session, len(session.members) - 1, session.active_tier)
+                    note = f"✅ {found['member_name']} added — tap Save to charge"
                 else:
                     note = "Already on the list."
-                text, kb = _player_view(session, tier_map[session.active_tier])
+                text, kb = grid()
             elif arg.isdigit():
                 text, kb = _pick_view(session, int(arg))
             else:
-                text, kb = _player_view(session, tier_map[session.active_tier])
-            await safe_edit_text(cid, mid, text, parse_mode="Markdown")
-            await safe_edit_markup(cid, mid, kb)
+                text, kb = grid()
+            await safe_edit_text(cid, mid, text, reply_markup=kb, parse_mode="Markdown")
             await bot.answer_callback_query(call.id, note)
 
         # ── Toggle player ────────────────────────────────────────────────────
@@ -453,56 +473,30 @@ async def penalty_panel_callback(call):
             if idx < 0 or idx >= len(session.members):
                 await bot.answer_callback_query(call.id)
                 return
-            if idx in _locked_indices(session, session.active_tier):
-                await bot.answer_callback_query(
-                    call.id, "Already selected in another tier — deselect there first.", show_alert=True
-                )
-                return
-            charged = idx in session.applied_indices.get(session.active_tier, set())
-            sel  = (session.removals if charged else session.selections).setdefault(session.active_tier, set())
-            name = session.members[idx]["member_name"]
-            if idx in sel:
-                sel.discard(idx)
-                await bot.answer_callback_query(call.id, f"💰 {name} stays charged" if charged else f"◻ {name}")
-            else:
-                sel.add(idx)
-                await bot.answer_callback_query(
-                    call.id, f"◻ {name} — Apply takes the charge off" if charged else f"✅ {name}")
-            _, kb = _player_view(session, tier_map[session.active_tier])
+            name, tier = session.members[idx]["member_name"], session.active_tier
+            off = _tier_of(session, idx) == tier
+            _set_tier(session, idx, None if off else tier)
+            await bot.answer_callback_query(call.id, f"◻ {name}: no penalty" if off else f"✅ {name}: {tier}")
+            text, kb = grid()
             await safe_edit_markup(cid, mid, kb)
 
-        # ── Apply ────────────────────────────────────────────────────────────
+        # ── Save: every penalty ticked or taken off, at once ─────────────────
         elif data == f"pen_a:{rc}":
-            tier_name = session.active_tier
-            if not tier_name or tier_name not in tier_map:
-                await bot.answer_callback_query(call.id)
+            if not _changed(session):
+                await bot.answer_callback_query(call.id, "Nothing to save.")
                 return
-            indices = session.selections.get(tier_name, set())
-            if not indices and not session.removals.get(tier_name):
-                await bot.answer_callback_query(call.id, "No players selected.")
-                return
-
-            tier       = tier_map[tier_name]
-            is_ditch   = bool(tier.get("is_ditch"))
             actor      = call.from_user
             actor_name = actor.first_name or actor.username or "Admin"
-
-            applied_names = []
-            removed_names = []
-            errors        = []
             # Serialize with /erc, template auto-close, and manual /mark_*
             # commands — same invariant as every chat mutation (CLAUDE.md).
             async with manager.get_chat_write_lock(cid):
-                # This game may have been financially closed via a different
-                # path (e.g. another admin ran /settle_dues's fast path on it
-                # directly) while this panel sat open. Penalty entries are
-                # NOT reversed by /cancel_game_dues ("stand independently"),
-                # so applying more against an already-closed game would be
-                # an orphaned, unreversible write — refuse instead.
+                # This game may have been settled another way while this sat
+                # open. Penalties are NOT reversed by /cancel_game_dues, so
+                # adding one to a settled game would be unreversible — refuse.
                 if db.get_game_closure(rc) is not None:
                     await bot.answer_callback_query(
                         call.id,
-                        "This game was already financially closed elsewhere — "
+                        "This game was already settled elsewhere — "
                         "no more penalties can be applied here.",
                         show_alert=True,
                     )
@@ -510,86 +504,33 @@ async def penalty_panel_callback(call):
                 # Taken inside the lock, once: a second tap that waited for
                 # it finds nothing left to charge.
                 _from_ledger(session)
-                charged = session.applied_indices.get(tier_name, set())
-                indices = (session.selections.pop(tier_name, None) or set()) - charged
-                removing = (session.removals.pop(tier_name, None) or set()) & charged
-                if not indices and not removing:
-                    await bot.answer_callback_query(call.id, "Already applied.")
-                    return
-                order = sorted(indices)
-                failed = []
-                for i in sorted(removing):
-                    m = session.members[i]
-                    try:
-                        dues_svc.drop_penalty(cid, rc, tier_name, m["user_id"], m["member_name"],
-                                              actor.id, actor_name)
-                        removed_names.append(m.get("label") or m["member_name"])
-                        session.ghost_marked.discard(m["_identity"])
-                    except Exception as exc:
-                        failed.append((m["member_name"], exc))
-                if order:
-                    res = dues_svc.charge_tier(
-                        cid, rc, tier_name, [session.members[i] for i in order],
-                        actor.id, actor_name)
-                    applied_names = list(res["names"])
-                    failed += res["errors"]
-                from bot_state import _USER_FACING_EXCEPTIONS, _GENERIC_ERROR_MSG
-                for member_name, exc in failed:
-                    if isinstance(exc, _USER_FACING_EXCEPTIONS):
-                        errors.append(f"{member_name}: {exc}")
-                    else:
-                        logging.error("mark_penalty failed for %s (chat=%s tier=%s)",
-                                      member_name, cid, tier_name, exc_info=exc)
-                        errors.append(f"{member_name}: {_GENERIC_ERROR_MSG}")
+                changed = _changed(session)
+                wanted = [(session.members[i], _tier_of(session, i)) for i in sorted(changed)]
+                session.selections, session.removals = {}, {}
+                res = dues_svc.save_penalties(cid, rc, wanted, actor.id, actor_name)
+                for m, _t in wanted:
+                    session.ghost_marked.discard(m["_identity"])
+                session.ghost_marked |= res["no_shows"]
 
-                # Ghost tracking side-effects for ditch tier
-                if is_ditch and session.ghost_eligible:
-                    ghost_identities = {
-                        session.members[i]["_identity"]
-                        for i in indices
-                        if session.members[i]["_identity"] is not None
-                    }
-                    from handlers.ghost import apply_ghost_marking, _ghost_candidates
-                    # Who was IN or dropped out. Someone added who never voted
-                    # has no place in this game's record: charged only.
-                    rows = _ghost_candidates(rc) if ghost_identities else []
-                    ghost_identities &= {r["proxy_name"] if r.get("proxy_name") is not None
-                                         else r.get("user_id") for r in rows}
-                    if ghost_identities:
-                        apply_ghost_marking(cid, rc, ghost_identities, rows)
-                        session.ghost_marked.update(ghost_identities)
-
-            count = len(applied_names)
+            errors = error_lines(cid, res["errors"])
             session.active_tier = None
-
-            if applied_names:
-                names_str = ", ".join(_esc_md(n) for n in applied_names)
-                ghost_note = " (recorded as ghosts)" if is_ditch and session.ghost_eligible else ""
-                await send_md_fallback(
-                    cid,
-                    f"⚠️ Penalty *{_esc_md(tier_name)}* ({_money.fmt(cid, tier['amount'])}) applied to: {names_str}{ghost_note}",
-                )
-            if removed_names:
-                await send_md_fallback(
-                    cid, f"↩️ Penalty *{_esc_md(tier_name)}* taken off: "
-                         + ", ".join(_esc_md(n) for n in removed_names))
+            if res["announcement"]:
+                await send_md_fallback(cid, res["announcement"])
             if errors:
-                await bot.send_message(cid, "⚠️ Some penalties could not be applied:\n" + "\n".join(errors))
+                await bot.send_message(cid, "⚠️ Some penalties could not be saved:\n" + "\n".join(errors))
 
             text, kb = tier_view_now(session)
             session.drawn = (text, markup_sig(kb))
-            await safe_edit_text(cid, mid, text, parse_mode="Markdown")
-            await safe_edit_markup(cid, mid, kb)
-            await bot.answer_callback_query(call.id, (
-                f"✅ {count} applied" + (f", {len(removed_names)} removed" if removed_names else "")))
+            await safe_edit_text(cid, mid, text, reply_markup=kb, parse_mode="Markdown")
+            await bot.answer_callback_query(call.id, "✅ Saved" if not errors else "Some could not be saved")
 
         # ── Back to tier list ────────────────────────────────────────────────
         elif data == f"pen_b:{rc}":
             session.active_tier = None
+            session.selections, session.removals = {}, {}      # not saved: nothing kept
             text, kb = tier_view_now(session)
             session.drawn = (text, markup_sig(kb))
-            await safe_edit_text(cid, mid, text, parse_mode="Markdown")
-            await safe_edit_markup(cid, mid, kb)
+            await safe_edit_text(cid, mid, text, reply_markup=kb, parse_mode="Markdown")
             await bot.answer_callback_query(call.id)
 
         # ── Done ─────────────────────────────────────────────────────────────
@@ -630,6 +571,18 @@ async def penalty_panel_callback(call):
         except Exception:
             pass  # already logged above; nothing more useful to do if even the alert fails
         await reply_error(call.message, exc)
+
+
+def error_lines(cid: int, failed: list) -> List[str]:
+    from bot_state import _USER_FACING_EXCEPTIONS, _GENERIC_ERROR_MSG
+    out = []
+    for name, exc in failed:
+        if isinstance(exc, _USER_FACING_EXCEPTIONS):
+            out.append(f"{name}: {exc}")
+        else:
+            logging.error("penalty failed for %s (chat=%s)", name, cid, exc_info=exc)
+            out.append(f"{name}: {_GENERIC_ERROR_MSG}")
+    return out
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────

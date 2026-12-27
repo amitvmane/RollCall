@@ -1033,12 +1033,14 @@ COMMANDS = [
     {
         "name": "dues", "aliases": [], "scope": "admin", "category": "Dues & Fund",
         "args": "", "sample": "/dues",
-        "summary": "Dues hub — who owes, settle a game, fund, penalties, setup",
+        "summary": "Everything about dues in one message — settle, who owes, money, settings",
         "details": (
-            "Shows how many people owe and how much, the fund balance and games still to settle, "
-            "with a button for each job: 💰 Settle a game · 📒 Who owes (mark people paid) · "
-            "📋 Full ledger · 🏦 Fund · ⚠️ Penalties · ⚙️ Setup. "
-            "Less common dues commands are typed-only (still in /help admin). "
+            "One message that changes in place as you tap, so the chat stays quiet:\n"
+            "💰 Settle: mark who was late or a no-show, check the sums, settle.\n"
+            "💵 Who owes: mark people paid.\n"
+            "📒 Money: the fund, everyone's balance, settled games (and reversing one).\n"
+            "⚙️ Settings: where game money and fines are paid, penalties, reminders.\n\n"
+            "Only results are posted for everyone. The typed dues commands still work (/help admin). "
             "Use /my_dues for your own balance."
         ),
     },

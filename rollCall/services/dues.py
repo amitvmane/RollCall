@@ -1787,7 +1787,20 @@ def payees(chat_id: int, user_id: int | None, member_name: str | None = None) ->
         add(penalties, fund_upi, None, None, None, "Penalties")
     if other:
         add(other, group_upi or fund_upi, None, None, None, "Other balance")
+    for p in out:
+        p["to"] = payee_name(chat_id, p["upi"], p["receiver_name"], [x["label"] for x in p["parts"]])
     return out
+
+
+def payee_name(chat_id: int, upi: str | None, receiver_name: str | None, labels: list) -> str:
+    """Who to pay, in words: the collector; "the treasury (fines)" when it is
+    only penalties; else the treasury or the group, whose address it is."""
+    if receiver_name:
+        return receiver_name
+    if labels and all(x == "Penalties" for x in labels):
+        return "the treasury (fines)"
+    treasury = get_dues_settings(chat_id).get("treasury_upi")
+    return "the treasury" if treasury and upi == treasury else "the group"
 
 
 def pay_addresses(chat_id: int, collector_upi: str | None = None) -> dict:
@@ -2349,19 +2362,19 @@ def remind_dues(chat_id: int) -> dict:
         for i, p in enumerate(parts):
             if i:       # tagged once, in the first part they pay
                 who = _esc_md(label)
-            g = groups.setdefault((p["upi"], p["receiver_name"]), {"people": [], "sum": 0})
+            g = groups.setdefault((p["upi"], p["to"]), {"people": [], "sum": 0})
             g["people"].append(f"{who} {m(chat_id, p['amount'])}")
             g["sum"] += p["amount"]
     lines = [f"🔔 *Dues reminder* — {len(owed)} {'person owes' if len(owed) == 1 else 'people owe'} "
              f"{m(chat_id, sum(b['balance'] for b in owed))}"]
-    for (upi, name), g in groups.items():
+    for (upi, to), g in groups.items():
         lines.append("")
-        lines.append(f"💳 Pay {_esc_md(name) if name else 'the group'}" + (f" · `{upi}`" if upi else ""))
+        lines.append(f"💳 Pay {_esc_md(to)}" + (f" · `{upi}`" if upi else ""))
         # A line per few people: a message is only ever split between lines.
         lines += [" · ".join(g["people"][i:i + 6]) for i in range(0, len(g["people"]), 6)]
 
     def private(b, parts) -> str:
-        where = ", ".join(f"{m(chat_id, p['amount'])} to {p['upi']}" for p in parts if p["upi"])
+        where = ", ".join(f"{m(chat_id, p['amount'])} to {p['to']}: {p['upi']}" for p in parts if p["upi"])
         return f"You owe {m(chat_id, b['balance'])} to the group." + (f" Pay {where}." if where else "")
     return {
         "members_owed": owed,

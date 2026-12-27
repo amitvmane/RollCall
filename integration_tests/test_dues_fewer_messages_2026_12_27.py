@@ -256,7 +256,27 @@ class TestReminder(_Dues):
         for u in (A, B, C):
             self.assertEqual(text.count(f"tg://user?id={u['id']})"), 1, text)
         self.assertIn("cc@okaxis", text)
-        self.assertIn("fund@okaxis", text)
+        self.assertIn("Pay User3 · `cc@okaxis`", text)
+        fines = text.split("Pay the treasury (fines) · `fund@okaxis`")[1]     # its own amount, its own address
+        self.assertIn("User1 ₹200", fines)
+        self.assertNotIn("₹100", fines.split("💳")[0])         # the collector's own share isn't a fine
+        await self.tap(f"duespay:me:{rc}", user=A)
+        self.assertIn("₹200 → the treasury (fines): fund@okaxis", self.alert())
+        self.assertLessEqual(len(self.alert()), 200)
+
+    async def test_an_old_balance_is_not_called_a_fine(self):
+        charge(A, 100)
+        self.assertIn("Pay the group · `group@okaxis`", dues_svc.remind_dues(CHAT_ID)["announcement"])
+
+    async def test_extra_comes_off_the_next_game(self):
+        """Owner: "none donates" — extra paid is settled in later games."""
+        charge(A, 150)
+        await self.h.mark_paid(self.msg("/mark_paid User1 180 fund extra", ADMIN_USER))
+        for left in (70, 170):                                  # ₹30 kept, then ₹100 a game
+            rc = await self._ended_game("Turf", "300", USERS[:3])
+            await dues_svc.close_game(CHAT_ID, 0, 1, "Admin", target_rollcall_id=rc)
+            self.assertEqual(self._balance(A["id"]), left)
+            self.assertEqual(sum(p["amount"] for p in dues_svc.payees(CHAT_ID, A["id"])), left)
 
     async def test_not_twice_in_a_day_and_the_weekly_one_waits_its_turn(self):
         charge(A, 100)

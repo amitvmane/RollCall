@@ -5520,7 +5520,7 @@ function renderMemberDues(){
       // screen: open on a computer, one tap away on a phone.
       const wide=matchMedia("(pointer:fine)").matches;
       let html=all.map((p,i)=>{
-        const who=p.receiver_name||"the group";
+        const who=p.to||p.receiver_name||"the group";
         if(!p.upi)return `<div class="dues-pay"><div class="dues-pay-t">${esc(_money(p.amount))} to ${esc(who)}</div>
           <div class="dues-pay-who">No ${_upiOk()?"UPI ID":"payment details"} saved. Ask ${p.receiver_name?esc(p.receiver_name):"an admin"} how to pay.</div></div>`;
         const upiLink=`upi://pay?pa=${encodeURIComponent(p.upi)}&am=${_moneyNum(p.amount)}&cu=INR&tn=RollCall`;

@@ -602,7 +602,7 @@ def _my_part(cid: int, uid: int, balance: int) -> str:
     """What one person owes and where, for a pop-up (200 characters at most)."""
     lines = [f"You owe {_money.fmt(cid, balance)}"]
     for p in dues_svc.payees(cid, uid):
-        lines.append(f"{_money.fmt(cid, p['amount'])} → {p['receiver_name'] or 'fund'}"
+        lines.append(f"{_money.fmt(cid, p['amount'])} → {p['to']}"
                      + (f": {p['upi']}" if p["upi"] else ""))
     return "\n".join(lines)
 

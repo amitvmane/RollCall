@@ -710,6 +710,7 @@ body.tg-mode .comment-input{background:var(--card);color:var(--text);border-colo
 .dues-vpa-copy{background:none;border:1.5px solid var(--border);border-radius:6px;padding:4px 10px;font-size:.78rem;cursor:pointer;color:var(--sub);white-space:nowrap}
 .dues-vpa-copy:hover{border-color:var(--accent);color:var(--accent)}
 .dues-qr-wrap{text-align:center;margin:8px 0}
+.dues-qr-wrap summary{cursor:pointer;font-size:.8rem;color:var(--sub);min-height:40px;line-height:40px}
 .dues-qr-wrap img{max-width:180px;border-radius:8px;border:1px solid var(--border)}
 .dues-self-paid-btn{width:100%;padding:12px;background:var(--dues-settled);color:#08170F;border:none;border-radius:8px;font-size:.95rem;font-weight:800;cursor:pointer}
 .dues-self-paid-btn:disabled{opacity:.5;cursor:default}
@@ -1187,3 +1188,51 @@ body.tg-mode .brand-group-sel{background:rgba(127,127,127,.16);color:var(--text)
 .dues-note{text-align:center;padding:18px 8px}
 .dues-note-t{font-weight:700;margin-bottom:4px}
 .dues-note p{color:var(--sub);font-size:.88rem;margin:0 auto 14px;max-width:34em}
+
+/* Dues, 2026-12-27: what I owe and whom to pay; To do / Settle / Money. */
+.dues-why{list-style:none;margin:12px auto 0;padding:0;max-width:22em;font-size:.86rem}
+.dues-why li{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-top:1px solid var(--border);text-align:left}
+.dues-why li span{min-width:0;overflow-wrap:anywhere}
+.dues-pay{border:1px solid var(--border);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.dues-pay-t{font-weight:700}
+.dues-pay .dues-qr-wrap{margin:0}
+.dues-pay .dues-vpa-copy,.dues-section-toggle{min-height:40px}
+.dues-upi-btn{overflow-wrap:anywhere}
+.dues-tabs{display:flex;gap:4px;background:var(--bg);border-radius:12px;padding:4px;margin-bottom:14px}
+.dues-tabs button{flex:1 1 auto;min-width:0;min-height:44px;padding:6px 2px;white-space:nowrap;border:none;border-radius:9px;background:none;color:var(--sub);font:inherit;font-size:.84rem;font-weight:700;cursor:pointer}
+.dues-tabs button[aria-selected="true"]{background:var(--card);color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.18)}
+.dues-todo-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)}
+.dues-todo-row>div{min-width:0;overflow-wrap:anywhere;font-size:.9rem}
+.dues-todo-row .btn{flex:none;width:auto;min-height:40px;padding:8px 14px;font-size:.82rem;border-radius:10px}
+.dues-owes{color:var(--dues-owed);font-weight:700;font-size:.84rem;margin-top:2px}
+.dues-done{font-weight:700;text-align:center;padding:14px 0;margin:0}
+.dues-game-t{font-size:1.05rem;font-weight:700;overflow-wrap:anywhere}
+.dues-full{width:100%;box-sizing:border-box}
+.dues-select{font-size:16px}
+.dues-field{width:100%;box-sizing:border-box;min-height:44px;padding:8px 12px;border:1.5px solid var(--border);border-radius:10px;font-size:16px;background:var(--card);color:var(--text)}
+.dues-steps{list-style:none;display:flex;margin:14px 0;padding:0;gap:4px}
+.dues-steps li{flex:1;min-width:0;text-align:center;font-size:.72rem;font-weight:600;color:var(--sub);border-top:3px solid var(--border);padding-top:6px}
+.dues-steps li span{display:block;font-size:.8rem}
+.dues-steps li.done{border-color:var(--dues-settled)}
+.dues-steps li[aria-current]{border-color:var(--accent);color:var(--text)}
+.dues-stepbody{min-height:180px}
+.dues-stepbody .dues-lbl{margin-top:12px}
+.dues-names{list-style:none;margin:8px 0;padding:0;display:flex;flex-wrap:wrap;gap:6px}
+.dues-names li{background:var(--bg);border-radius:8px;padding:6px 10px;font-size:.84rem;max-width:100%;overflow-wrap:anywhere}
+.dues-nav{display:flex;gap:10px;margin-top:16px}
+.dues-nav .btn{flex:1;min-height:48px;border-radius:12px}
+.dues-nav .btn-primary{flex:2}
+.dues-check{white-space:normal;text-align:left}
+.dues-check input,.dues-fund-form .dues-check input{width:20px;min-width:20px;height:20px;min-height:0;flex:0 0 20px;margin:0;padding:0}
+.dues-jump{display:block;width:100%;min-height:44px;margin-bottom:12px;border-radius:12px;padding:8px 12px}
+.dues-close-preview-row{gap:12px}
+.dues-close-preview-row span:first-child{min-width:0;overflow-wrap:anywhere}
+.dues-close-preview-row>span:last-child{flex:none;max-width:55%;overflow-wrap:anywhere;text-align:right}
+.dues-close-preview-row.note{color:var(--sub);font-size:.77rem}
+.dues-past{padding:10px 0;border-bottom:1px solid var(--border);font-size:.86rem;overflow-wrap:anywhere}
+.dues-fund-form .dues-wide{margin-top:0}
+.dues-step>summary{min-height:40px;line-height:28px}
+.dues-tbl .mark-paid-btn{min-height:40px}
+@media(max-width:360px){.dues-tabs{gap:0}.dues-tabs button{font-size:.78rem}.dues-tbl td,.dues-tbl th{padding-left:2px;padding-right:2px}.dues-tbl .mark-paid-btn{padding:3px 7px}.dues-pen-row{flex-wrap:wrap}.dues-pen-row>span{flex:1 0 100%}.dues-pen-row .dues-select{flex:1}}
+/* Scrolled to, they stop below the sticky header. */
+#dues-admin-card,#dues-close-body{scroll-margin-top:84px}

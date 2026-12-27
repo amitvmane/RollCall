@@ -375,9 +375,18 @@ Payments from before 2026-12-27 were not counted: they stay as they are, and
 per-head fee shown before the game is the rounded share it will charge
 (`dues.expected_share`).
 
+## The web dues page
+
+Manage dues has four parts (`duesTab`): To do / Settle / Money / Settings.
+Settle walks Players → Penalties → Cost → Check; what's typed on Cost is a
+draft (`_settleDraft`, survives a background redraw) that `_saveCost` sends
+once, on Next, and only what changed: setting a collector posts to the group.
+Check shows the server's own sums (`game_preview`), never the page's.
+`web_layout_check.js` walks it at 320px (`DUES_SHOTS=<dir>` saves pictures).
+
 ## Dues settings: Telegram and web
 
-The web page (Dues Admin → Settings) has every dues setting Telegram has, on
+The web page (Dues → Manage dues → Settings) has every dues setting Telegram has, on
 the same `services/dues.py` functions; a new one goes on both. The web form
 sends every field, so `PATCH …/dues/settings` tells the group only what
 changed (where money goes, rotation). `add_adhoc(rollcall_id=…,

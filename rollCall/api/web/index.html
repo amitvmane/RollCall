@@ -491,6 +491,7 @@
 
     <section class="view" id="view-dues" role="tabpanel" aria-labelledby="vn-dues">
     <div id="dues-note-card" class="card hidden"></div>
+    <button id="dues-jump" class="btn btn-secondary dues-jump hidden" data-on-click="jumpToDuesAdmin">⚙️ Manage dues</button>
     <div id="dues-member-card" class="card hidden">
       <div class="dues-hdr">
         <span class="dues-hdr-title">💰 Dues</span>
@@ -510,38 +511,26 @@
     <!-- Dues admin card — shown when is_web_admin and dues enabled -->
     <div id="dues-admin-card" class="card hidden" style="border:1.5px dashed var(--border)">
       <div class="dues-hdr">
-        <span class="dues-hdr-title">⚙️ Dues Admin</span>
+        <span class="dues-hdr-title">Manage dues</span>
         <button class="dues-hdr-toggle" id="dues-admin-toggle" aria-label="Show or hide dues admin" data-on-click="toggleDuesAdmin">▲</button>
       </div>
       <div id="dues-admin-body">
-        <!-- Balances table -->
-        <div class="dues-admin-section">
-          <div class="dues-admin-section-hdr" data-on-click="toggleAdminSection" data-args='["balances"]'>
-            Members <span id="balances-chevron">▼</span>
-          </div>
-          <div id="dues-balances-body" class="hidden"></div>
+        <div class="dues-tabs" id="dues-tabs" role="tablist" aria-label="Manage dues">
+          <button role="tab" data-tab="todo" aria-selected="true" data-on-click="duesTab" data-args='["todo"]'>To do<span id="dues-todo-n"></span></button>
+          <button role="tab" data-tab="close" aria-selected="false" data-on-click="duesTab" data-args='["close"]'>Settle</button>
+          <button role="tab" data-tab="money" aria-selected="false" data-on-click="duesTab" data-args='["money"]'>Money</button>
+          <button role="tab" data-tab="settings" aria-selected="false" data-on-click="duesTab" data-args='["settings"]'>Settings</button>
         </div>
-        <!-- Close game -->
-        <div class="dues-admin-section">
-          <div class="dues-admin-section-hdr" data-on-click="toggleAdminSection" data-args='["close"]'>
-            Close Game <span id="close-chevron">▼</span>
-          </div>
-          <div id="dues-close-body" class="hidden"></div>
+        <div class="dues-pane" data-pane="todo" id="dues-todo-body"></div>
+        <div class="dues-pane hidden" data-pane="close" id="dues-close-body"></div>
+        <div class="dues-pane hidden" data-pane="money">
+          <div id="dues-fund-admin-body"></div>
+          <div class="dues-lbl dues-set-h">Balances</div>
+          <div id="dues-balances-body"></div>
+          <div class="dues-lbl dues-set-h">Settled games</div>
+          <div id="dues-past-body"></div>
         </div>
-        <!-- Fund -->
-        <div class="dues-admin-section">
-          <div class="dues-admin-section-hdr" data-on-click="toggleAdminSection" data-args='["fund"]'>
-            Fund <span id="fund-chevron">▼</span>
-          </div>
-          <div id="dues-fund-admin-body" class="hidden"></div>
-        </div>
-        <!-- Settings -->
-        <div class="dues-admin-section" style="border-bottom:none">
-          <div class="dues-admin-section-hdr" data-on-click="toggleAdminSection" data-args='["settings"]'>
-            Settings <span id="settings-chevron">▼</span>
-          </div>
-          <div id="dues-settings-body" class="hidden"></div>
-        </div>
+        <div class="dues-pane hidden" data-pane="settings" id="dues-settings-body"></div>
       </div>
     </div>
 

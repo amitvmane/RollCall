@@ -2110,51 +2110,54 @@ const WIDTHS = [
     await p.setViewport({ width: 320, height: 800, isMobile: true, hasTouch: true });
     await p.setRequestInterception(true);
     const posts = [];
-    let feeSet = false, penalties = [];
+    let fee = 0, col = null, paid = false, settled = false, penalties = [];
     const json = (req, body) => req.respond({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
-    const game = () => ({
-      rollcall_id: 41, title: "Sunday Turf", ground_cost: feeSet ? 1200 : 0, needs_fee: !feeSet,
-      in_count: 4, subsidy: 0, max_subsidy: 500, per_head: feeSet ? 300 : 0, remainder: 0,
-      fund_balance: 500, collector_uid: null, collector_name: null, collector_paid_ground: false,
+    // Paise, as production counts; a cost that doesn't divide evenly.
+    const game = sub => { const net = fee - sub, per = Math.ceil(net / 4); return {
+      rollcall_id: 41, title: "Sunday Turf", ground_cost: fee, needs_fee: !fee,
+      in_count: 4, subsidy: sub, max_subsidy: 50000, per_head: per, remainder: per * 4 - net,
+      fund_balance: 50000, collector_uid: col, collector_name: col ? "Priya Ramaswamy-Krishnan" : null, collector_paid_ground: paid,
       review_open: true,
       players: [{ user_id: 1, member_name: "Amit" }, { user_id: 2, member_name: "Priya Ramaswamy-Krishnan" },
                 { user_id: null, member_name: "Ravi K" }, { user_id: 4, member_name: "Sam" }],
       penalties, others: [{ user_id: 9, member_name: "Zed", guest: false }],
-      tiers: [{ name: "late15", amount: 50, is_ditch: false, late: true }, { name: "ditch", amount: 100, is_ditch: true, late: false }],
-    });
+      tiers: [{ name: "late15", amount: 5000, is_ditch: false, late: true }, { name: "ditch", amount: 10000, is_ditch: true, late: false }],
+    }; };
     p.on("request", req => {
       const u = req.url().split("?")[0];
       if (!req.url().startsWith(BASE)) return req.respond({ status: 200, contentType: "text/plain", body: "" });
       if (req.method() !== "GET" && /\/dues\//.test(u)) {
         posts.push({ path: u.replace(/.*\/dues/, ""), body: JSON.parse(req.postData() || "{}") });
-        if (/\/game\/41\/fee$/.test(u)) feeSet = true;
         const b = posts[posts.length - 1].body;
-        if (/\/penalty$/.test(u)) penalties = [...penalties, { user_id: b.user_id, member_name: b.user_id === 9 ? "Zed" : "Priya Ramaswamy-Krishnan", tier: b.tier_name, amount: 50 }];
+        if (/\/game\/41\/fee$/.test(u)) fee = Math.round(parseFloat(b.fee) * 100);
+        if (/\/game\/41\/collector$/.test(u)) { col = b.user_id; paid = b.paid_ground; }
+        if (/\/close-game$/.test(u)) settled = true;
+        if (/\/penalty$/.test(u)) penalties = [...penalties, { user_id: b.user_id, member_name: b.user_id === 9 ? "Zed" : "Priya Ramaswamy-Krishnan", tier: b.tier_name, amount: 5000 }];
         if (/\/penalty\/remove$/.test(u)) penalties = penalties.filter(x => x.user_id !== b.user_id);
-        if (/\/import$/.test(u)) return json(req, { count: 1, total: 300, entries: [{ member_name: "Zara", amount: 300, reason: "" }] });
+        if (/\/import$/.test(u)) return json(req, { count: 1, total: 30000, entries: [{ member_name: "Zara", amount: 30000, reason: "" }] });
         return json(req, { ok: true });
       }
-      if (/\/web\/group\/testtoken123$/.test(u)) return json(req, { ...GROUP, dues_enabled: true });
-      if (/\/dues\/my$/.test(u)) return json(req, { balance: 300, entries: [{ entry_type: "share", amount: 300, member_name: "Amit" }],
+      if (/\/web\/group\/testtoken123$/.test(u)) return json(req, { ...GROUP, dues_enabled: true, currency: { code: "INR", symbol: "₹", decimals: 2 } });
+      if (/\/dues\/my$/.test(u)) return json(req, { balance: 22143, entries: [{ entry_type: "share", amount: 17143, member_name: "Amit" }, { entry_type: "penalty", amount: 5000, member_name: "Amit" }],
         upi_vpa: "coll@okaxis", collector_name: "Priya", game_title: "Last Sunday", treasury_upi: "fund@ybl",
-        payees: [{ amount: 250, upi: "coll@okaxis", receiver_uid: 2, receiver_name: "Priya", parts: [{ rollcall_id: 37, label: "Last Sunday", amount: 250 }] },
-                 { amount: 50, upi: "fund@ybl", receiver_uid: null, receiver_name: null, parts: [{ rollcall_id: null, label: "Penalties", amount: 50 }] }], dues_self_paid_mode: "auto" });
-      if (/\/dues\/fund$/.test(u)) return json(req, { fund_balance: 500 });
-      if (/\/dues\/settings$/.test(u)) return json(req, { upi_vpa: "group@upi", treasury_upi: "fund@ybl", weekly_nudge: true, dues_round_step: 10, dues_self_paid_mode: "auto", currency: { code: "INR", symbol: "₹", decimals: 0 } });
-      if (/\/dues\/summary$/.test(u)) return json(req, { fund_balance: 500, balances: [
-        { member_name: "Amit", balance: 300, user_id: 1 }, { member_name: "Ravi K", balance: 150, user_id: null },
-        { member_name: "Sam", balance: -50, user_id: 4 }] });
-      if (/\/dues\/unsettled$/.test(u)) return json(req, { games: [{ rollcall_id: 41, title: "Sunday Turf", ended_at: "2030-09-06 14:00" },
+        payees: [{ amount: 17143, upi: "coll@okaxis", receiver_uid: 2, receiver_name: "Priya", parts: [{ rollcall_id: 37, label: "Last Sunday", amount: 17143 }] },
+                 { amount: 5000, upi: "fund@ybl", receiver_uid: null, receiver_name: null, parts: [{ rollcall_id: null, label: "Penalties", amount: 5000 }] }], dues_self_paid_mode: "auto" });
+      if (/\/dues\/fund$/.test(u)) return json(req, { fund_balance: 50000 });
+      if (/\/dues\/settings$/.test(u)) return json(req, { upi_vpa: "group@upi", treasury_upi: "fund@ybl", weekly_nudge: true, dues_round_step: 1, dues_self_paid_mode: "auto", currency: { code: "INR", symbol: "₹", decimals: 2 } });
+      if (/\/dues\/summary$/.test(u)) return json(req, { fund_balance: 50000, balances: [
+        { member_name: "Amit", balance: 22143, user_id: 1 }, { member_name: "Ravi K", balance: 15000, user_id: null },
+        { member_name: "Sam", balance: -5000, user_id: 4 }] });
+      if (/\/dues\/unsettled$/.test(u)) return json(req, { games: settled ? [] : [{ rollcall_id: 41, title: "Sunday Turf", ended_at: "2030-09-06 14:00" },
                                                                    { rollcall_id: 39, title: "Wednesday", ended_at: "2030-09-03 21:00" }] });
-      if (/\/dues\/closures$/.test(u)) return json(req, { closures: [{ rollcall_id: 37, title: "Last Sunday", per_head: 250, in_count: 12, closed_at: "2030-08-30 15:00" }] });
-      if (/\/dues\/game\/41$/.test(u)) return json(req, game());
-      if (/\/dues\/tiers$/.test(u)) return json(req, { tiers: [{ name: "late15", amount: 75, late_minutes_threshold: 15, description: "15 to 30 minutes late" }, { name: "ditch", amount: 200, is_ditch: true }] });
-      if (/\/dues\/fund\/history$/.test(u)) return json(req, { total: 1, transactions: [{ txn_type: "expense", amount: -120, description: "Shuttles", created_at: "2030-09-01" }] });
-      if (/\/dues\/game\/37\/addable$/.test(u)) return json(req, { per_head: 250, people: [{ user_id: 9, member_name: "Zed", label: "Zed" }] });
-      if (/\/dues\/new-season$/.test(u)) return json(req, { members: 3, owed_total: 450, credit_total: 50, fund_balance: 500 });
+      if (/\/dues\/closures$/.test(u)) return json(req, { closures: [{ rollcall_id: 37, title: "Last Sunday", per_head: 25000, in_count: 12, closed_at: "2030-08-30 15:00" }] });
+      if (/\/dues\/game\/41$/.test(u)) return json(req, game(+(new URL(req.url()).searchParams.get("subsidy") || 0)));
+      if (/\/dues\/tiers$/.test(u)) return json(req, { tiers: [{ name: "late15", amount: 7500, late_minutes_threshold: 15, description: "15 to 30 minutes late" }, { name: "ditch", amount: 20000, is_ditch: true }] });
+      if (/\/dues\/fund\/history$/.test(u)) return json(req, { total: 1, transactions: [{ txn_type: "expense", amount: -12000, description: "Shuttles", created_at: "2030-09-01" }] });
+      if (/\/dues\/game\/37\/addable$/.test(u)) return json(req, { per_head: 25000, people: [{ user_id: 9, member_name: "Zed", label: "Zed" }] });
+      if (/\/dues\/new-season$/.test(u)) return json(req, { members: 3, owed_total: 37143, credit_total: 5000, fund_balance: 50000 });
       if (/\/dues\/qr-token$/.test(u)) return json(req, { token: "t" });
       if (/\/dues\/payees$/.test(u)) return json(req, { payees: [
-        { amount: 250, upi: "coll@okaxis", receiver_uid: 2, receiver_name: "Priya", parts: [] }, { amount: 50, upi: "fund@ybl", receiver_uid: null, receiver_name: null, parts: [] }] });
+        { amount: 17143, upi: "coll@okaxis", receiver_uid: 2, receiver_name: "Priya", parts: [] }, { amount: 5000, upi: "fund@ybl", receiver_uid: null, receiver_name: null, parts: [] }] });
       req.continue();
     });
     const errs = [];
@@ -2166,28 +2169,50 @@ const WIDTHS = [
       localStorage.setItem("rc_identity_token", "168415137.9999999999.deadbeef");
     });
     await p.goto(`${BASE}/web/group/testtoken123`, { waitUntil: "load" });
-    const ready = await p.waitForFunction(() => document.getElementById("settle-fee")
+    const ready = await p.waitForFunction(() => document.querySelector("#dues-todo-body .btn-primary")
       && document.querySelector("#dues-balances-body .dues-more-btn"), { timeout: 8000 }).then(() => true, () => false);
     if (!ready) {
       failures.push("dues: settle card or balances never rendered");
     } else {
-      await p.evaluate(() => { window.showView && window.showView("dues");
-        document.querySelectorAll("#dues-admin-card .hidden, #dues-admin-body .hidden").forEach(e => {
-          if (/dues-(close|balances)-body/.test(e.id)) e.classList.remove("hidden"); }); });
+      const wait = ms => new Promise(r => setTimeout(r, ms));
+      const shot = n => process.env.DUES_SHOTS ? p.screenshot({ path: `${process.env.DUES_SHOTS}/${n}.png`, fullPage: true }) : null;
+      // 320 itself: innerWidth grows with an overflowing page on a phone.
+      const over = () => p.evaluate(() => Math.max(document.documentElement.scrollWidth - 320,
+        ...[...document.querySelectorAll("#dues-balances-body")].map(e => e.scrollWidth - e.clientWidth)));
+      const click = async (sel, re) => { const ok = await p.evaluate((s, r) => { const b = [...document.querySelectorAll(s)].find(x => x.offsetParent && new RegExp(r).test(x.textContent)); b?.click(); return !!b; }, sel, re.source);
+        if (!ok) failures.push(`dues: no visible "${re.source}" button in ${sel}`); await wait(450); };
+      // Same bar as web_device_matrix.js (whose fixtures keep dues off):
+      // controls ≥ 40px, fields ≥ 16px text (iOS zooms on smaller).
+      const fits = async (what, scope = "#view-dues") => {
+        const bad = await p.evaluate(sc => { const out = [];
+          for (const el of document.querySelectorAll(`${sc} button, ${sc} a.dues-upi-btn, ${sc} select, ${sc} input:not([type=checkbox])`)) {
+            const r = el.getBoundingClientRect();
+            if (el.offsetParent === null || !r.width || el.classList.contains("dues-hdr-toggle")) continue;
+            if (Math.min(r.width, r.height) < 40) out.push(`${el.id || el.className || el.textContent} ${Math.round(r.width)}x${Math.round(r.height)}`);
+            if (/INPUT|SELECT/.test(el.tagName) && parseFloat(getComputedStyle(el).fontSize) < 16) out.push(`${el.id} zooms`);
+          } return out; }, scope);
+        if (bad.length) failures.push(`dues ${what}: small tap targets / zooming fields — ${bad.slice(0, 4).join(", ")}`);
+        const o = await over(); if (o > 1) failures.push(`dues ${what}: overflows by ${o}px at 320`);
+      };
+      await p.evaluate(() => window.showView("dues")); await wait(200);
       const s1 = await p.evaluate(() => ({
-        games: document.querySelectorAll("#settle-game option").length,
-        hint: /no-show review/i.test(document.getElementById("dues-close-body").innerText),
-        payWho: /Pay ₹250 to Priya[^]*Pay ₹50/.test(document.getElementById("dues-pay-row").innerText)
-          && [...document.querySelectorAll("#dues-pay-row .dues-upi-btn")].map(a => /pa=([^&]+)&am=(\d+)/.exec(a.href)?.slice(1).join()).join("|") === "coll%40okaxis,250|fund%40ybl,50",
-        overflow: document.documentElement.scrollWidth - window.innerWidth,
-      }));
-      if (s1.games !== 2) failures.push(`dues: game picker shows ${s1.games} games, expected 2`);
-      if (!s1.hint) failures.push("dues: open no-show review not mentioned on the settle card");
-      if (!s1.payWho) failures.push("dues: member card doesn't say which collector to pay");
-      if (s1.overflow > 1) failures.push(`dues: page overflows by ${s1.overflow}px at 320`);
+        why: document.querySelector(".dues-why")?.innerText.replace(/\s+/g, " "),
+        pay: [...document.querySelectorAll("#dues-pay-row .dues-upi-btn")].map(a => a.innerText + (/pa=([^&]+)&am=([\d.]+)/.exec(a.href)?.slice(1).join() || "")).join("|"),
+        ledgerShut: document.getElementById("dues-ledger-body").classList.contains("hidden"),
+        todo: document.getElementById("dues-todo-body").innerText.replace(/\s+/g, " "),
+        panes: [...document.querySelectorAll(".dues-pane")].filter(x => x.offsetParent).length }));
+      if (!/Last Sunday ₹171.43 Penalties ₹50/.test(s1.why)) failures.push(`dues: why I owe reads "${s1.why}"`);
+      if (s1.pay !== "💳 Pay ₹171.43 to Priyacoll%40okaxis,171.43|💳 Pay ₹50 to the groupfund%40ybl,50") failures.push(`dues: pay buttons — ${s1.pay}`);
+      if (!s1.ledgerShut) failures.push("dues: the ledger is open before it's asked for");
+      if (!/Sunday Turf.*Wednesday.*2 people, ₹371.43.*Amit.*Ravi K/.test(s1.todo) || /Sam/.test(s1.todo)) failures.push(`dues: To do reads "${s1.todo}"`);
+      if (s1.panes !== 1) failures.push(`dues: ${s1.panes} admin parts on screen, expected 1`);
+      await p.evaluate(() => window.toggleDuesLedger());
+      if (!/Manage dues · 2 to settle/.test(await p.evaluate(() => document.getElementById("dues-jump").offsetParent ? document.getElementById("dues-jump").innerText : ""))) failures.push("dues: an admin who owes has no way past their own card");
+      await fits("to do"); await shot("1-todo");
+      await p.evaluate(() => window.toggleDuesLedger());
 
       // Mark paid asks who got the money and sends the answer.
-      await p.evaluate(() => document.querySelector("#dues-balances-body .mark-paid-btn").click());
+      await p.evaluate(() => document.querySelector("#dues-todo-body .dues-todo-paid").click());
       await p.waitForFunction(() => document.getElementById("dm-choice")?.offsetParent, { timeout: 4000 }).catch(() => {});
       const who = await p.evaluate(() => { const s = document.getElementById("dm-choice");
         if (!s || !s.offsetParent) return null;
@@ -2198,56 +2223,58 @@ const WIDTHS = [
       const mp = posts.find(x => x.path === "/mark-paid");
       if (!who || who.v !== ",2,fund" || who.small || who.over > 1 || mp?.body.receiver !== 2) failures.push(`dues: "Who received it?" ${JSON.stringify(who)} sent ${JSON.stringify(mp)}`);
 
-      await p.type("#settle-fee", "1200");
-      await p.evaluate(() => [...document.querySelectorAll("#dues-close-body button")].find(b => /Save ground cost/.test(b.textContent)).click());
-      await p.waitForFunction(() => document.getElementById("close-subsidy"), { timeout: 4000 }).catch(() => {});
-      const s2 = await p.evaluate(() => ({
-        perHead: document.getElementById("preview-per-head")?.textContent || "",
-        penRows: document.querySelectorAll(".dues-pen-row").length,
-        colOpts: document.querySelectorAll("#settle-collector option").length,
-        overflow: document.documentElement.scrollWidth - window.innerWidth,
-      }));
-      if (!/300/.test(s2.perHead)) failures.push(`dues: per head after saving the fee reads "${s2.perHead}"`);
-      if (s2.penRows !== 4) failures.push(`dues: ${s2.penRows} penalty rows, expected one per IN player (4)`);
-      if (s2.colOpts !== 4) failures.push(`dues: collector picker has ${s2.colOpts} options, expected — + 3 members (guests can't collect)`);
-      if (s2.overflow > 1) failures.push(`dues: settle card overflows by ${s2.overflow}px at 320`);
-      // Penalties: charge an IN player and someone added by hand, then take
-      // the first one off again.
-      const pen = fn => p.evaluate(fn).then(() => new Promise(r => setTimeout(r, 500)));
-      await pen(() => { document.getElementById("settle-pen").open = true;
-        document.getElementById("pen-tier-1").value = "late15"; document.querySelectorAll(".dues-pen-go")[1].click(); });
+      // Settle, step by step.
+      await click("#dues-todo-body button", /Settle/);
+      const step = () => p.evaluate(() => document.querySelector("#dues-close-body .dues-steps [aria-current]")?.innerText.replace(/\s+/g, " "));
+      const text = () => p.evaluate(() => document.getElementById("dues-close-body").innerText.replace(/\s+/g, " "));
+      const s2 = { step: await step(), text: await text(), games: await p.evaluate(() => document.querySelectorAll("#settle-game option").length) };
+      if (s2.step !== "1 Players" || s2.games !== 2 || !/Amit.*Ravi K/.test(s2.text)) failures.push(`dues: settle opens at ${JSON.stringify(s2)}`);
+      await fits("players"); await shot("2-players");
+      await click("#settle-next", /penalties/);
+      if (!/no-show review/.test(await text())) failures.push("dues: open no-show review not mentioned on the penalties step");
+      // Charge an IN player and someone added by hand, then take the first off.
+      const pen = fn => p.evaluate(fn).then(() => wait(500));
+      await pen(() => { document.getElementById("pen-tier-1").value = "late15"; document.querySelectorAll(".dues-pen-go")[1].click(); });
       await pen(() => { const s = document.getElementById("pen-add"); s.value = "0"; s.dispatchEvent(new Event("change", { bubbles: true })); });
       await pen(() => { document.getElementById("pen-tier-4").value = "late15"; document.querySelectorAll(".dues-pen-go")[4].click(); });
-      const s3 = await p.evaluate(() => ({ open: document.getElementById("settle-pen").open,
-        chips: document.querySelectorAll(".dues-pen-chip").length, rows: document.querySelectorAll(".dues-pen-row").length,
-        overflow: document.documentElement.scrollWidth - window.innerWidth }));
-      if (!s3.open || s3.chips !== 2 || s3.rows !== 5 || s3.overflow > 1) failures.push(`dues: penalties after charging two — ${JSON.stringify(s3)}`);
-      await p.screenshot({ path: process.env.PEN_SHOT || "/dev/null", type: "png", fullPage: true }).catch(() => {});
+      const s3 = await p.evaluate(() => ({ chips: document.querySelectorAll(".dues-pen-chip").length, rows: document.querySelectorAll(".dues-pen-row").length }));
+      if (s3.chips !== 2 || s3.rows !== 5 || !/Penalties/.test(await step())) failures.push(`dues: penalties after charging two — ${JSON.stringify(s3)}`);
+      await fits("penalties"); await shot("3-penalties");
       await pen(() => document.querySelector(".dues-pen-chip").click());
       const off = posts.find(x => x.path === "/game/41/penalty/remove");
       if (!off || off.body.user_id !== 2 || off.body.tier_name !== "late15") failures.push(`dues: removing a penalty sent ${JSON.stringify(off)}`);
       if (await p.evaluate(() => document.querySelectorAll(".dues-pen-chip").length) !== 1) failures.push("dues: removed penalty still shown");
-      // Same bar as web_device_matrix.js (whose fixtures keep dues off):
-      // controls ≥ 40px, fields ≥ 16px text (iOS zooms on smaller).
-      const small = await p.evaluate(() => {
-        const out = [];
-        for (const el of document.querySelectorAll("#dues-close-body button, #dues-close-body select, #dues-close-body input, #dues-balances-body .dues-more-btn")) {
-          const r = el.getBoundingClientRect();
-          if (el.offsetParent === null || !r.width) continue;
-          if (Math.min(r.width, r.height) < 40) out.push(`${el.id || el.className} ${Math.round(r.width)}x${Math.round(r.height)}`);
-          if (/^(INPUT|SELECT)$/.test(el.tagName) && el.tagName === "INPUT" && parseFloat(getComputedStyle(el).fontSize) < 16) out.push(`${el.id} text ${getComputedStyle(el).fontSize}`);
-        }
-        return out;
-      });
-      if (small.length) failures.push(`dues: small tap targets / zooming fields — ${small.slice(0, 4).join(", ")}`);
 
-      await p.evaluate(() => [...document.querySelectorAll("#dues-close-body button")].find(b => /Close game/.test(b.textContent)).click());
-      await p.waitForFunction(() => !document.getElementById("dues-confirm-modal")?.classList.contains("hidden"), { timeout: 3000 }).catch(() => {});
+      await click("#settle-next", /cost/);
+      const colOpts = await p.evaluate(() => document.querySelectorAll("#settle-collector option").length);
+      if (colOpts !== 4) failures.push(`dues: collector picker has ${colOpts} options, expected nobody + 3 members (guests can't collect)`);
+      await click("#settle-next", /check/);                                    // no cost yet: stays
+      if (!/Cost/.test(await step())) failures.push("dues: went to Check without a ground cost");
+      await p.type("#settle-fee", "1200.10"); await p.type("#close-subsidy", "200");
+      await p.evaluate(() => { const c = document.getElementById("settle-collector"); c.value = "2"; c.dispatchEvent(new Event("change", { bubbles: true })); document.getElementById("settle-col-paid").click(); });
+      await p.evaluate(() => window.reloadDues()); await wait(600);   // the page redraws under the admin
+      const kept = await p.evaluate(() => [document.getElementById("settle-fee")?.value, document.getElementById("close-subsidy")?.value, document.getElementById("settle-collector")?.value, document.getElementById("settle-col-paid")?.checked].join());
+      if (kept !== "1200.10,200,2,true") failures.push(`dues: a redraw lost what was typed — ${kept}`);
+      if (posts.some(x => /collector$/.test(x.path))) failures.push("dues: the collector was announced before Next");
+      await fits("cost"); await shot("4-cost");
+      await click("#settle-next", /check/);
+      const sums = await text();
+      if (!/₹1200.10 From the fund −₹200 Left to share ₹1000.10 ₹1000.10 ÷ 4 players ₹250.025 Each player pays ₹250.03 4 × ₹250.03 = ₹1000.12 ₹0.02 to the fund/.test(sums)
+          || !/credited ₹1200.10/.test(sums) || !/Zed · late15 ₹50/.test(sums) || !/Fund after this ₹300.02/.test(sums)) failures.push(`dues: the check reads "${sums}"`);
+      await fits("check"); await shot("5-check");
+      // Back and Next again with nothing changed: nothing is sent twice.
+      await click(".dues-nav button", /Back/); await click("#settle-next", /check/);
+      for (const x of ["fee", "collector"]) { const n = posts.filter(q => q.path === `/game/41/${x}`).length; if (n !== 1) failures.push(`dues: ${x} sent ${n} times`); }
+      await click(".dues-nav button", /Settle game/); await shot("6-confirm");
       await p.evaluate(() => document.getElementById("dm-confirm-btn").click());
-      await new Promise(r => setTimeout(r, 500));
+      await wait(700);
       const close = posts.find(x => x.path === "/close-game");
-      if (!close || close.body.rollcall_id !== 41) failures.push(`dues: Close game didn't name the game by id (${JSON.stringify(close)})`);
+      if (close?.body.rollcall_id !== 41 || close?.body.subsidy !== 20000) failures.push(`dues: settling sent ${JSON.stringify(close)}`);
+      if (!/Every ended game is settled/.test(await p.evaluate(() => document.getElementById("dues-todo-body").innerText))) failures.push("dues: To do still lists the settled game");
 
+      await click("#dues-tabs button", /Money/);
+      await p.evaluate(() => document.querySelectorAll("#view-dues .dues-pane[data-pane=money] details").forEach(d => { d.open = true; }));
+      await fits("money"); await shot("7-money");
       await p.evaluate(() => { document.querySelectorAll("#dues-balances-body .dues-more-btn")[1].click(); });
       await p.evaluate(() => document.querySelector("#dues-more-1 .dues-act[data-act='waive']").click());
       await p.waitForFunction(() => !document.getElementById("dm-reason")?.classList.contains("hidden"), { timeout: 3000 }).catch(() => {});
@@ -2256,15 +2283,14 @@ const WIDTHS = [
       const w = posts.find(x => x.path === "/waive");
       // Second action in a row: the sheet's Confirm must work again (it
       // stayed disabled after the first success until a reload).
-      if (!w || w.body.proxy_name !== "Ravi K" || w.body.amount !== 50 || w.body.reason !== "rain")
+      if (!w || w.body.proxy_name !== "Ravi K" || w.body.amount !== 5000 || w.body.reason !== "rain")
         failures.push(`dues: waive on a guest row (after closing a game) sent ${JSON.stringify(w)}`);
     }
     if (ready) {
       // Settings: every one Telegram has. Nothing small, nothing sideways at 320.
       const wait = ms => new Promise(r => setTimeout(r, ms));
       await p.evaluate(() => { window.confirm = () => true;
-        document.getElementById("dues-settings-body").classList.remove("hidden");
-        document.getElementById("dues-fund-admin-body").classList.remove("hidden"); });
+        window.duesTab("settings"); });
       const st = await p.evaluate(() => {
         const b = document.getElementById("dues-settings-body"), small = [];
         window.editTier(0);
@@ -2275,7 +2301,7 @@ const WIDTHS = [
           if (Math.min(r.width, r.height) < 40) small.push(`${el.id || el.className} ${Math.round(r.width)}x${Math.round(r.height)}`);
           if (/INPUT|TEXTAREA|SELECT/.test(el.tagName) && parseFloat(getComputedStyle(el).fontSize) < 16) small.push(`${el.id} zooms`);
         }
-        return { small, over: document.documentElement.scrollWidth - innerWidth, treasury: document.getElementById("settings-treasury")?.value,
+        return { small, over: document.documentElement.scrollWidth - 320, treasury: document.getElementById("settings-treasury")?.value,
           tiers: b.querySelectorAll(".dues-tier-edit").length, nudge: document.getElementById("settings-weekly_nudge")?.checked,
           mins: document.getElementById("tier-mins").value, fixedName: document.getElementById("tier-name").readOnly };
       });
@@ -2299,7 +2325,7 @@ const WIDTHS = [
       await wait(500);
       const sent = path => posts.filter(x => x.path === path).map(x => x.body);
       const tier = sent("/tiers/late15")[0], add = sent("/add-adhoc")[0];
-      if (tier?.amount !== 80 || tier?.late_minutes_threshold !== 15) failures.push(`dues settings: saving a penalty sent ${JSON.stringify(tier)}`);
+      if (tier?.amount !== 8000 || tier?.late_minutes_threshold !== 15) failures.push(`dues settings: saving a penalty sent ${JSON.stringify(tier)}`);
       if (!sent("/settings").some(b => b.weekly_report === true)) failures.push("dues settings: the Sunday balances switch sent nothing");
       if (sent("/import").map(b => b.preview).join() !== "true,false") failures.push(`dues settings: import sent ${JSON.stringify(sent("/import"))}`);
       if (add?.rollcall_id !== 37 || add?.user_id !== 9) failures.push(`dues: add player sent ${JSON.stringify(add)}`);
@@ -2316,7 +2342,7 @@ const WIDTHS = [
     }
     if (errs.length) failures.push(`dues: JS error — ${errs[0]}`);
     await p.evaluate(() => localStorage.clear());
-    console.log("  dues: settle by id (fee → split → penalties → collector → close), row actions, 320px");
+    console.log("  dues: what I owe and whom to pay, to do, settle step by step by id, money, settings, 320px");
     await p.close();
   }
 

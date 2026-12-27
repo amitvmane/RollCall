@@ -543,7 +543,7 @@ function _signOutHere(msg){
   _isWebAdmin=false;
   _syncAdminRcControls();   // End button + Add someone go with it
   const ac=document.getElementById("admin-card");if(ac)ac.classList.add("hidden");
-  const dac=document.getElementById("dues-admin-card");if(dac)dac.classList.add("hidden");
+  const dac=document.getElementById("dues-admin-card");if(dac)dac.classList.add("hidden");_syncDuesJump();
   const nb=document.getElementById("admin-nav-btn");if(nb)nb.classList.add("hidden");
   const ntr=document.getElementById("name-tag-row");if(ntr)ntr.classList.add("hidden");
   if(IS_GROUP&&!TG_NAME){
@@ -4404,6 +4404,7 @@ window.jumpToDuesAdmin=function(){
   // destination — scrolling to an element inside a hidden section would
   // simply do nothing.
   showView("dues");
+  card.scrollIntoView({behavior:"smooth",block:"start"});
 };
 
 function _syncGroupSettingsCard(){
@@ -5401,12 +5402,18 @@ async function _duesPatch(path,body={}){
 // What the Dues tab says when there is no balance to show: signed out, off, or
 // it couldn't load. Its own card: written into the member card, "sign in"
 // replaced the balance rows, and signing in then had nowhere to draw them.
+function _syncDuesJump(){
+  // An admin who also has dues of their own: one tap past them.
+  const shown=id=>!document.getElementById(id)?.classList.contains("hidden");
+  document.getElementById("dues-jump")?.classList.toggle("hidden",!(shown("dues-member-card")&&shown("dues-admin-card")));
+}
 function _duesNote(html){
   const el=document.getElementById("dues-note-card");
   if(!el)return;
   el.innerHTML=html||"";
   el.classList.toggle("hidden",!html);
 }
+async function loadDuesSection(){try{await _loadDues();}finally{_syncDuesJump();}}
 window.reloadDues=function(){loadDuesSection().catch(()=>{});};
 window.turnOnDues=async function(){
   if(!await _confirmAction("Turn on dues for this group?\n\nGames that end from now on can be settled here: who owes what, who has paid, and the group fund. Earlier games are not charged. The group is told in Telegram."))return;
@@ -5423,7 +5430,7 @@ async function _duesPostEmpty(path){       // a 204 answer: no body to read
     body:JSON.stringify({id_token:_idToken||""}),signal:AbortSignal.timeout(12000)});
   if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.detail||"Request failed");}
 }
-async function loadDuesSection(){
+async function _loadDues(){
   if(!IS_GROUP)return;
   const duesEnabled=groupData&&groupData.dues_enabled;
   const memberCard=document.getElementById("dues-member-card");
@@ -5474,11 +5481,6 @@ async function loadDuesSection(){
       const fundEl=document.getElementById("dues-fund-row");
       if(fundEl)fundEl.innerHTML=`🏦 Group fund: <span class="dues-fund-balance">${esc(_money(_duesSummaryData.fund_balance||0))}</span>`;
       renderAdminDues();
-      // Members starts open; a later sync keeps it as the admin left it.
-      const balBody=document.getElementById("dues-balances-body");
-      const balCh=document.getElementById("balances-chevron");
-      if(balBody)balBody.classList.toggle("hidden",!_adminSectionOpen.balances);
-      if(balCh)balCh.textContent=_adminSectionOpen.balances?"▲":"▼";
       adminCard?.classList.remove("hidden");
     }catch(e){
       console.warn("dues/summary failed:",e.message);
@@ -5498,7 +5500,7 @@ function renderMemberDues(){
   const balEl=document.getElementById("dues-balance-row");
   if(balEl){
     if(balance>0){
-      balEl.innerHTML=`<div class="dues-balance-amount owed">${esc(_money(balance))}</div><div class="dues-balance-label">you owe</div>`;
+      balEl.innerHTML=`<div class="dues-balance-amount owed">${esc(_money(balance))}</div><div class="dues-balance-label">you owe</div>${_whyIOwe()}`;
     }else if(balance<0){
       balEl.innerHTML=`<div class="dues-balance-amount credit">${esc(_money(Math.abs(balance)))}</div><div class="dues-balance-label">credit (you're ahead)</div>`;
     }else{
@@ -5511,24 +5513,27 @@ function renderMemberDues(){
   if(payEl){
     // One block per person to pay (services.dues.payees): the game's cost to
     // its collector, penalties to the fund. The amounts add up to the balance.
-    const to=(_duesMemberData.payees||[]).filter(p=>p.upi);
-    if(balance>0&&to.length){
+    const all=_duesMemberData.payees||[];
+    if(balance>0&&all.length){
       // UPI (and its QR) is India's rail: INR groups only. Others get the
-      // group's payment details to copy.
-      let html=to.map((p,i)=>{
+      // group's payment details to copy. The QR is for paying from another
+      // screen: open on a computer, one tap away on a phone.
+      const wide=matchMedia("(pointer:fine)").matches;
+      let html=all.map((p,i)=>{
+        const who=p.receiver_name||"the group";
+        if(!p.upi)return `<div class="dues-pay"><div class="dues-pay-t">${esc(_money(p.amount))} to ${esc(who)}</div>
+          <div class="dues-pay-who">No ${_upiOk()?"UPI ID":"payment details"} saved. Ask ${p.receiver_name?esc(p.receiver_name):"an admin"} how to pay.</div></div>`;
         const upiLink=`upi://pay?pa=${encodeURIComponent(p.upi)}&am=${_moneyNum(p.amount)}&cu=INR&tn=RollCall`;
-        const what=p.parts.map(x=>to.length>1||p.parts.length>1?`${x.label} ${_money(x.amount)}`:x.label).join(" · ");
-        return (_upiOk()?`<a href="${esc(upiLink)}" class="dues-upi-btn">💳 Pay ${esc(_money(p.amount))}${p.receiver_name?" to "+esc(p.receiver_name):""}</a>`
-          :`<div class="dues-upi-btn">💳 Pay ${esc(_money(p.amount))} to:</div>`)+
-        `<div class="dues-pay-who">${esc(what)}</div>
-        <div class="dues-vpa-row">
+        return `<div class="dues-pay">`+(_upiOk()?`<a href="${esc(upiLink)}" class="dues-upi-btn">💳 Pay ${esc(_money(p.amount))} to ${esc(who)}</a>`
+          :`<div class="dues-pay-t">${esc(_money(p.amount))} to ${esc(who)}</div>`)+
+        `<div class="dues-vpa-row">
           <span class="dues-vpa-text">${esc(p.upi)}</span>
           <button class="dues-vpa-copy" data-i="${i}">📋 Copy</button>
         </div>`+
         // src is set below once a short-lived QR token is minted — an <img>
         // can't send the X-Identity-Token header, so the long-lived id_token
         // never goes in this URL (see dues_qr_token route).
-        (_upiOk()?`<div class="dues-qr-wrap"><img class="dues-qr-img" data-i="${_duesMemberData.payees.indexOf(p)}" data-amount="${p.amount}" alt="UPI QR" loading="lazy"/></div>`:"");
+        (_upiOk()?`<details class="dues-qr-wrap"${wide?" open":""}><summary>Show QR code</summary><img class="dues-qr-img" data-i="${i}" data-amount="${p.amount}" alt="QR code to pay ${esc(_money(p.amount))} to ${esc(who)}" loading="lazy"/></details>`:"")+`</div>`;
       }).join("");
       if(mode==="auto"){
         html+=`<button class="dues-self-paid-btn" id="self-paid-btn" data-amount="${balance}">✅ I've paid ${esc(_money(balance))}</button>`;
@@ -5539,20 +5544,17 @@ function renderMemberDues(){
       // Attach self-paid listener safely (avoids onclick-in-attribute XSS surface)
       const spBtn=payEl.querySelector("#self-paid-btn");
       if(spBtn)spBtn.addEventListener("click",()=>doSelfPaid(balance));
-      payEl.querySelectorAll(".dues-vpa-copy").forEach(c=>c.addEventListener("click",()=>copyVpa(to[+c.dataset.i].upi)));
+      payEl.querySelectorAll(".dues-vpa-copy").forEach(c=>c.addEventListener("click",()=>copyVpa(all[+c.dataset.i].upi)));
     }else{
       payEl.classList.add("hidden");
     }
   }
 
-  // Ledger — open by default when entries exist
+  // Ledger — closed until asked for, then left as it is on a redraw
   const ledEl=document.getElementById("dues-ledger-body");
-  const ledCh=document.getElementById("dues-ledger-chevron");
   if(ledEl){
     if(!entries||!entries.length){
       ledEl.innerHTML=`<p class="dues-ledger-empty">No entries yet.</p>`;
-      ledEl.classList.add("hidden");
-      if(ledCh)ledCh.textContent="▼";
     }else{
       const rows=entries.slice(0,20).map(e=>{
         const isCr=e.amount<0;
@@ -5563,8 +5565,6 @@ function renderMemberDues(){
         return `<tr><td>${esc(typeLabel)}<br/><span style="font-size:.72rem;color:var(--sub)">${esc(date)}</span></td><td class="${amtCls}">${sign}${esc(_money(Math.abs(e.amount)))}</td></tr>`;
       }).join("");
       ledEl.innerHTML=`<table class="dues-ledger-table">${rows}</table>`;
-      ledEl.classList.remove("hidden");
-      if(ledCh)ledCh.textContent="▲";
     }
   }
 
@@ -5575,6 +5575,12 @@ function renderMemberDues(){
               ??(_duesMemberData&&_duesMemberData._fund_balance);
     if(bal!=null)fundEl.innerHTML=`🏦 Group fund: <span class="dues-fund-balance">${esc(_money(bal))}</span>`;
   }
+}
+
+// "Sunday Turf ₹171.43 · Penalties ₹50": what the balance is made of.
+function _whyIOwe(){
+  const parts=(_duesMemberData.payees||[]).flatMap(p=>p.parts||[]);
+  return parts.length?`<ul class="dues-why">${parts.map(x=>`<li><span>${esc(x.label)}</span><b>${esc(_money(x.amount))}</b></li>`).join("")}</ul>`:"";
 }
 
 function _entryTypeLabel(t){
@@ -5630,7 +5636,40 @@ window.toggleDuesLedger=function(){
 };
 
 // ── Admin dues ────────────────────────────────────────────────────────────
+// Three jobs and the settings, one at a time: what needs doing, settling a
+// game, and the money (balances, fund, past games).
+let _duesTab="todo";
+window.duesTab=function(name){
+  _duesTab=name;
+  document.querySelectorAll("#dues-tabs button").forEach(b=>b.setAttribute("aria-selected",String(b.dataset.tab===name)));
+  document.querySelectorAll("#dues-admin-body .dues-pane").forEach(p=>p.classList.toggle("hidden",p.dataset.pane!==name));
+};
+window.settleThis=async function(id){
+  duesTab("close");
+  if(id!==_settleSel)await _pickGame(id);
+};
+function renderTodo(){
+  const el=document.getElementById("dues-todo-body");
+  if(!el||!_settleLoaded)return;
+  const owe=((_duesSummaryData&&_duesSummaryData.balances)||[]).filter(b=>b.balance>0).sort((a,b)=>b.balance-a.balance);
+  const n=_settleGames.length;
+  const badge=document.getElementById("dues-todo-n");
+  if(badge)badge.textContent=n?` (${n})`:"";
+  const jump=document.getElementById("dues-jump");
+  if(jump)jump.textContent="⚙️ Manage dues"+(n?` · ${n} to settle`:"")+" ↓";
+  el.innerHTML=
+    (n?`<div class="dues-lbl">Games to settle</div>`+_settleGames.map(g=>`<div class="dues-todo-row"><div><b>${esc(g.title)}</b><div class="dues-settings-sub">${esc((g.ended_at||"").slice(0,10))}${g.ground_cost?" · "+esc(_money(g.ground_cost)):" · no cost yet"}</div></div><button class="btn btn-primary" data-on-click="settleThis" data-args="${rcArgs(g.rollcall_id)}">Settle</button></div>`).join("")
+      :`<p class="dues-done">✅ Every ended game is settled</p>`)+
+    (owe.length?`<div class="dues-lbl dues-set-h">Not paid yet: ${owe.length} ${owe.length===1?"person":"people"}, ${esc(_money(owe.reduce((t,b)=>t+b.balance,0)))}</div>`+
+      owe.map((b,i)=>`<div class="dues-todo-row"><div><b>${esc(b.label||b.member_name)}</b><div class="dues-owes">${esc(_money(b.balance))}</div></div><button class="btn btn-secondary dues-todo-paid" data-i="${i}">Mark paid</button></div>`).join("")+
+      `<button class="btn btn-secondary dues-wide" data-on-click="remindDuesNow">🔔 Remind everyone who owes</button>`
+      :`<p class="dues-done">✅ Everyone has paid</p>`);
+  el.querySelectorAll(".dues-todo-paid").forEach(b=>b.addEventListener("click",()=>openMarkPaid(owe[+b.dataset.i])));
+}
+
 function renderAdminDues(){
+  duesTab(_duesTab);
+  renderTodo();
   renderBalancesTable();
   renderCloseGame();
   renderFundAdmin();
@@ -5689,105 +5728,168 @@ window.openDuesAction=function(act,b){
 };
 
 // ── Settle a game (by id) ─────────────────────────────────────────────────
-// Same steps as Telegram's settle card: pick the game → ground cost if it
-// has none → penalties → collector → subsidy → close. Every call names the
-// game by id, so an open rollcall is never touched from here.
+// Players → penalties → cost and collector → check the sums → settle. Every
+// call names the game by id, so an open rollcall is never touched from here.
+// What's typed on the cost step is a draft until Next saves it: choosing a
+// collector is announced in the group, so it is sent once, and only if changed.
 let _settleGames=[],_settleSel=null,_settleGame=null,_settleClosures=[],_settleLoaded=false;
+let _settleStep=0,_settleDraft={};
+const _SETTLE_STEPS=["Players","Penalties","Cost","Check"];
 
 async function loadSettle(){
   try{
     const[g,c]=await Promise.all([_duesGet("/unsettled"),_duesGet("/closures").catch(()=>({closures:[]}))]);
     _settleGames=g.games||[];_settleClosures=c.closures||[];
-    if(!_settleGames.some(x=>x.rollcall_id===_settleSel))_settleSel=_settleGames.length?_settleGames[0].rollcall_id:null;
-    _settleGame=_settleSel!=null?await _duesGet(`/game/${_settleSel}`):null;
+    if(!_settleGames.some(x=>x.rollcall_id===_settleSel)){
+      _settleSel=_settleGames.length?_settleGames[0].rollcall_id:null;
+      _settleStep=0;_settleDraft={};
+    }
+    _settleGame=_settleSel!=null?await _loadGame():null;
   }catch(e){console.warn("settle load:",e.message);_settleGame=null;}
   _settleLoaded=true;
+  renderCloseGame();
+  renderTodo();
+  renderPastGames();
+}
+// Nobody picked: with turns on, the server picks the next one when it settles.
+const _noCollector=()=>_duesSettings&&_duesSettings.collector_rotation?"the next player in turn":"the group";
+const _draftSubsidy=()=>Math.max(0,_moneyIn(_settleDraft.subsidy||0)||0);
+const _loadGame=()=>_duesGet(`/game/${_settleSel}`,_draftSubsidy()?{subsidy:_draftSubsidy()}:{});
+async function _pickGame(id){
+  _settleSel=id;_settleStep=0;_settleDraft={};
+  try{_settleGame=await _loadGame();}catch(e){_settleGame=null;toast(e.message,3500);}
   renderCloseGame();
 }
 
 function renderCloseGame(){
   const el=document.getElementById("dues-close-body");
   if(!el)return;
-  let html="";
-  if(!_settleLoaded){
-    el.innerHTML=`<p class="dues-ledger-empty">Loading…</p>`;return;
-  }
+  if(!_settleLoaded){el.innerHTML=`<p class="dues-ledger-empty">Loading…</p>`;return;}
   if(!_settleGames.length){
-    html+=`<p class="dues-ledger-empty">Nothing to settle — every ended game is settled.</p>`;
-  }else{
-    if(_settleGames.length>1){
-      html+=`<label class="dues-lbl" for="settle-game">Game</label><select id="settle-game" class="dues-select" data-on-change="pickSettleGame">`+
-        _settleGames.map(g=>`<option value="${g.rollcall_id}"${g.rollcall_id===_settleSel?" selected":""}>${esc(g.title)}${g.ended_at?" — "+esc(g.ended_at.slice(0,10)):""}</option>`).join("")+`</select>`;
-    }
-    html+=_settleGameHtml(_settleGame);
+    el.innerHTML=`<p class="dues-done">✅ Nothing to settle</p><p class="dues-ledger-empty">A game shows up here when its rollcall ends.</p>`;
+    return;
   }
-  if(_settleClosures.length){
-    html+=`<div class="dues-lbl" style="margin-top:14px">Settled games</div><table class="dues-tbl"><tbody>`+
-      _settleClosures.map(c=>`<tr><td>${esc(c.title)}<br/><span style="font-size:.72rem;color:var(--sub)">${esc((c.closed_at||"").slice(0,10))} · ${c.in_count} × ${esc(_money(c.per_head))}</span><div class="dues-game-acts"><button class="btn btn-secondary dues-addto" data-id="${c.rollcall_id}" data-title="${esc(c.title)}">➕ Add player</button><button class="btn btn-secondary dues-reverse" data-id="${c.rollcall_id}" data-title="${esc(c.title)}">↩ Reverse</button></div></td></tr>`).join("")+
-      `</tbody></table>`;
-  }
-  el.innerHTML=html;
-  el.querySelectorAll(".dues-reverse").forEach(b=>b.addEventListener("click",()=>reverseGame(+b.dataset.id,b.dataset.title)));
-  el.querySelectorAll(".dues-addto").forEach(b=>b.addEventListener("click",()=>addToGame(+b.dataset.id,b.dataset.title)));
-  el.querySelector("#settle-pen")?.addEventListener("toggle",e=>{_penOpen=e.target.open;});
+  el.innerHTML=(_settleGames.length>1
+    ?`<label class="dues-lbl" for="settle-game">Game</label><select id="settle-game" class="dues-select dues-full" data-on-change="pickSettleGame">`+
+      _settleGames.map(g=>`<option value="${g.rollcall_id}"${g.rollcall_id===_settleSel?" selected":""}>${esc(g.title)}${g.ended_at?" — "+esc(g.ended_at.slice(0,10)):""}</option>`).join("")+`</select>`
+    :`<div class="dues-game-t">${esc(_settleGames[0].title)}</div>`)+_settleGameHtml(_settleGame);
   el.querySelectorAll(".dues-pen-chip").forEach(b=>b.addEventListener("click",()=>removePenalty(+b.dataset.j)));
   el.querySelectorAll(".dues-pen-go").forEach(b=>b.addEventListener("click",()=>chargePenalty(+b.dataset.i)));
 }
+function renderPastGames(){
+  const el=document.getElementById("dues-past-body");
+  if(!el)return;
+  el.innerHTML=_settleClosures.length?_settleClosures.map(c=>`<div class="dues-past"><b>${esc(c.title)}</b><div class="dues-settings-sub">${esc((c.closed_at||"").slice(0,10))} · ${c.in_count} × ${esc(_money(c.per_head))}</div><div class="dues-game-acts"><button class="btn btn-secondary dues-addto" data-id="${c.rollcall_id}" data-title="${esc(c.title)}">➕ Add player</button><button class="btn btn-secondary dues-reverse" data-id="${c.rollcall_id}" data-title="${esc(c.title)}">↩ Reverse</button></div></div>`).join("")
+    :`<p class="dues-ledger-empty">No settled games yet.</p>`;
+  el.querySelectorAll(".dues-reverse").forEach(b=>b.addEventListener("click",()=>reverseGame(+b.dataset.id,b.dataset.title)));
+  el.querySelectorAll(".dues-addto").forEach(b=>b.addEventListener("click",()=>addToGame(+b.dataset.id,b.dataset.title)));
+}
 
 function _settleGameHtml(p){
-  if(!p)return `<p class="dues-ledger-empty">Couldn't load that game — refresh to try again.</p>`;
-  let h=`<div class="dues-close-preview"><div class="dues-close-preview-row"><span><b>${esc(p.title)}</b></span><span>${p.in_count} IN</span></div></div>`;
+  if(!p)return `<p class="dues-ledger-empty">Couldn't load that game. Refresh to try again.</p>`;
   if(!p.in_count){
-    return h+`<div class="dues-hint">Nobody was IN for this game — there's nothing to split.</div>
-      <button class="btn btn-secondary" style="width:100%;padding:12px" data-on-click="dismissSettleGame">🗑 Take it off the list</button>`;
+    return `<div class="dues-hint">Nobody was IN for this game, so there's nothing to split.</div>
+      <button class="btn btn-secondary dues-wide" data-on-click="dismissSettleGame">🗑 Take it off the list</button>`;
   }
-  if(p.review_open)h+=`<div class="dues-hint">👻 The no-show review for this game is still open — do it first so no-shows are recorded.</div>`;
-  if(p.needs_fee){
-    return h+`<div class="dues-hint">This game ended without a ground cost.</div>
-      <div class="dues-subsidy-row"><label for="settle-fee">Ground cost (${esc(_cur.symbol.trim())})</label>
-      <input id="settle-fee" type="text" inputmode="decimal" placeholder="e.g. 1200"/></div>
-      <button class="btn btn-primary" style="width:100%;padding:12px" data-on-click="saveSettleFee">Save ground cost →</button>`;
-  }
-  h+=`<div class="dues-close-preview">
-      <div class="dues-close-preview-row"><span>Ground cost</span><span>${esc(_money(p.ground_cost))} <button class="linklike" data-on-click="editSettleFee">edit</button></span></div>
-      <div class="dues-close-preview-row"><span>Fund subsidy</span><span id="preview-subsidy-display">${esc(_money(p.subsidy))}</span></div>
-      <div class="dues-close-preview-row total"><span>Per head</span><span id="preview-per-head">${esc(_money(p.per_head))}</span></div>
-      <div class="dues-close-preview-row"><span style="color:var(--sub);font-size:.77rem" id="preview-remainder">→ Fund +${esc(_money(p.remainder))} rounding</span></div>
-    </div>`;
-  if(p.tiers&&p.tiers.length&&p.players.length){
-    const people=_penPeople(p);
-    const opts=p.tiers.map(t=>`<option value="${esc(t.name)}">${esc(t.name)} · ${esc(_money(t.amount))}</option>`).join("");
-    const n=(p.penalties||[]).length;
-    const more=(p.others||[]).filter(o=>!people.some(x=>_samePerson(x,o)));
-    h+=`<details class="dues-step"${_penOpen?" open":""} id="settle-pen"><summary>⚠️ Penalties${n?` (${n})`:""}</summary>`+
-      people.map((pl,i)=>`<div class="dues-pen-row"><span>${esc(pl.member_name)}${pl.added?' <small style="color:var(--sub)">(not IN)</small>':""}${
-        (p.penalties||[]).map((x,j)=>_samePerson(x,pl)?` <button class="dues-pen-chip" data-j="${j}" aria-label="Remove ${esc(x.tier)} from ${esc(pl.member_name)}">${esc(x.tier)} ${esc(_money(x.amount))} ✕</button>`:"").join("")}</span><select class="dues-select" id="pen-tier-${i}"><option value="">—</option>${opts}</select><button class="btn btn-secondary dues-pen-go" data-i="${i}">Charge</button></div>`).join("")+
-      (more.length?`<select id="pen-add" class="dues-select" aria-label="Add someone who wasn't IN" data-on-change="addPenaltyPerson"><option value="">➕ Add someone who wasn't IN…</option>${
-        more.map(o=>`<option value="${(p.others||[]).indexOf(o)}">${esc(o.member_name)}${o.guest?" (guest)":""}</option>`).join("")}</select>`:"")+
-      `</details>`;
-  }
-  const can=p.players.filter(pl=>pl.user_id!=null);
-  if(can.length){
-    h+=`<details class="dues-step"${p.collector_name?"":" open"}><summary>📦 Collector${p.collector_name?": "+esc(p.collector_name):""}</summary>
-      <select id="settle-collector" class="dues-select"><option value="">—</option>${can.map(pl=>`<option value="${pl.user_id}"${pl.user_id===p.collector_uid?" selected":""}>${esc(pl.member_name)}</option>`).join("")}</select>
-      <select id="settle-col-paid" class="dues-select" aria-label="Did the collector pay the ground?"><option value="0"${p.collector_paid_ground?"":" selected"}>Didn't pay the ground</option><option value="1"${p.collector_paid_ground?" selected":""}>Paid the ground (credit them)</option></select>
-      <button class="btn btn-secondary" style="width:100%" data-on-click="saveSettleCollector">Save collector</button></details>`;
-  }
-  h+=`<div class="dues-subsidy-row">
-      <label for="close-subsidy">Subsidy (${esc(_cur.symbol.trim())})</label>
-      <input id="close-subsidy" type="number" min="0" step="${_cur.decimals?"0.01":"1"}" max="${esc(_moneyNum(p.max_subsidy))}" value="${esc(_moneyNum(p.subsidy))}" data-on-input="updateClosePreview"/>
+  if(p.needs_fee&&_settleStep>2)_settleStep=2;
+  const s=_settleStep;
+  const body=[_stepPlayers,_stepPenalties,_stepCost,_stepCheck][s](p);
+  return `<ol class="dues-steps">${_SETTLE_STEPS.map((t,i)=>`<li${i===s?' aria-current="step"':i<s?' class="done"':""}><span>${i<s?"✓":i+1}</span>${t}</li>`).join("")}</ol>
+    <div class="dues-stepbody">${body}</div>
+    <div class="dues-nav">${s?`<button class="btn btn-secondary" data-on-click="settleBack">Back</button>`:""}${s<3
+      ?`<button class="btn btn-primary" id="settle-next" data-on-click="settleNext">Next: ${_SETTLE_STEPS[s+1].toLowerCase()}</button>`
+      :`<button class="btn btn-primary" data-on-click="doCloseGame">Settle game</button>`}</div>`;
+}
+function _stepPlayers(p){
+  return `<div class="dues-lbl">${p.in_count} played, and share the cost</div>
+    <ul class="dues-names">${p.players.map(x=>`<li>${esc(x.member_name)}</li>`).join("")}</ul>
+    <p class="dues-settings-sub">Someone missing? Settle first, then add them under Money → Settled games.</p>`;
+}
+function _stepPenalties(p){
+  let h=p.review_open?`<div class="dues-hint">👻 The no-show review for this game is still open. Do it first, so no-shows are recorded.</div>`:"";
+  if(!(p.tiers&&p.tiers.length))
+    return h+`<p class="dues-ledger-empty">No penalties are set up. You can add them in Settings, or carry on.</p>`;
+  const people=_penPeople(p);
+  const opts=p.tiers.map(t=>`<option value="${esc(t.name)}">${esc(t.name)} · ${esc(_money(t.amount))}</option>`).join("");
+  const more=(p.others||[]).filter(o=>!people.some(x=>_samePerson(x,o)));
+  return h+`<div class="dues-lbl">Anyone late or a no-show? If not, carry on.</div>`+
+    people.map((pl,i)=>`<div class="dues-pen-row"><span>${esc(pl.member_name)}${pl.added?' <small style="color:var(--sub)">(not IN)</small>':""}${
+      (p.penalties||[]).map((x,j)=>_samePerson(x,pl)?` <button class="dues-pen-chip" data-j="${j}" aria-label="Remove ${esc(x.tier)} from ${esc(pl.member_name)}">${esc(x.tier)} ${esc(_money(x.amount))} ✕</button>`:"").join("")}</span><select class="dues-select" id="pen-tier-${i}" aria-label="Penalty for ${esc(pl.member_name)}"><option value="">—</option>${opts}</select><button class="btn btn-secondary dues-pen-go" data-i="${i}">Charge</button></div>`).join("")+
+    (more.length?`<select id="pen-add" class="dues-select dues-full" aria-label="Add someone who wasn't IN" data-on-change="addPenaltyPerson"><option value="">➕ Add someone who wasn't IN…</option>${
+      more.map(o=>`<option value="${(p.others||[]).indexOf(o)}">${esc(o.member_name)}${o.guest?" (guest)":""}</option>`).join("")}</select>`:"");
+}
+function _stepCost(p){
+  const d=_settleDraft,sym=esc(_cur.symbol.trim());
+  const col=d.collector!=null?+d.collector:p.collector_uid;
+  const paid=d.paid!=null?d.paid==="1":p.collector_paid_ground;
+  const can=p.players.filter(x=>x.user_id!=null);
+  // The collector may have dropped out of the IN list since being picked.
+  if(p.collector_uid!=null&&!can.some(x=>x.user_id===p.collector_uid))can.push({user_id:p.collector_uid,member_name:p.collector_name});
+  return `<label class="dues-lbl" for="settle-fee">What did the ground cost? (${sym})</label>
+    <input id="settle-fee" class="dues-field" type="text" inputmode="decimal" placeholder="e.g. 1200" value="${esc(d.fee!=null?d.fee:p.ground_cost?_moneyNum(p.ground_cost):"")}" data-on-input="settleTyped"/>
+    ${p.fund_balance>0?`<label class="dues-lbl" for="close-subsidy">Paid from the group fund (${sym}, optional)</label>
+    <input id="close-subsidy" class="dues-field" type="text" inputmode="decimal" placeholder="0" value="${esc(d.subsidy||"")}" data-on-input="settleTyped"/>
+    <p class="dues-settings-sub">The fund has ${esc(_money(p.fund_balance))}.</p>`:""}
+    ${can.length?`<label class="dues-lbl" for="settle-collector">Who collects the money?</label>
+    <select id="settle-collector" class="dues-select dues-full" data-on-change="settleTyped">${p.collector_uid!=null?"":`<option value="">${_duesSettings&&_duesSettings.collector_rotation?"Next in turn":"Nobody: pay the group"}</option>`}${can.map(x=>`<option value="${x.user_id}"${x.user_id===col?" selected":""}>${esc(x.member_name)}</option>`).join("")}</select>
+    <label class="dues-check" for="settle-col-paid"><input id="settle-col-paid" type="checkbox"${paid?" checked":""} data-on-change="settleTyped"/> The collector also paid the ground</label>`:""}`;
+}
+// ₹1200 ÷ 7, before rounding: "171.4285…"
+function _rawShare(net,n){
+  const v=net/n/10**_cur.decimals,t=Math.floor(v*1e4+1e-6)/1e4;
+  return _cur.symbol+t+(Math.abs(v-t)>1e-7?"…":"");
+}
+function _stepCheck(p){
+  const net=p.ground_cost-p.subsidy,total=p.per_head*p.in_count,pen=p.penalties||[];
+  const row=(a,b,c="")=>`<div class="dues-close-preview-row ${c}"><span>${a}</span><span>${b}</span></div>`;
+  return `<div class="dues-close-preview">
+      ${row("Ground cost",esc(_money(p.ground_cost)))}
+      ${p.subsidy?row("From the fund","−"+esc(_money(p.subsidy)))+row("Left to share",esc(_money(net))):""}
+      ${row(`${esc(_money(net))} ÷ ${p.in_count} players`,esc(_rawShare(net,p.in_count)))}
+      ${row("Each player pays",`<span id="preview-per-head">${esc(_money(p.per_head))}</span>`,"total")}
+      ${p.remainder?row(`${p.in_count} × ${esc(_money(p.per_head))} = ${esc(_money(total))}`,`${esc(_money(p.remainder))} to the fund`,"note"):""}
     </div>
-    <button class="btn btn-primary" style="width:100%;padding:12px" data-on-click="doCloseGame">Close game →</button>
-    <div style="font-size:.75rem;color:var(--sub);margin-top:6px;text-align:center">Fund balance: ${esc(_money(p.fund_balance))}</div>`;
-  return h;
+    <div class="dues-close-preview">
+      ${row("Players pay",p.collector_name?esc(p.collector_name):_noCollector())}
+      ${p.collector_name&&p.collector_paid_ground?row(`${esc(p.collector_name)} paid the ground`,`credited ${esc(_money(p.ground_cost))}`):""}
+      ${pen.length?row("Penalties, already charged",esc(_money(pen.reduce((t,x)=>t+x.amount,0))))+pen.map(x=>row(`${esc(x.member_name)} · ${esc(x.tier)}`,esc(_money(x.amount)),"note")).join(""):row("Penalties","none")}
+      ${row("Fund after this",esc(_money(p.fund_balance-p.subsidy+p.remainder)))}
+    </div>
+    <p class="dues-settings-sub">The result is posted in the group. You can reverse it later under Money.</p>`;
+}
+window.settleTyped=function(){
+  const v=id=>document.getElementById(id);
+  _settleDraft={fee:v("settle-fee")?.value,subsidy:v("close-subsidy")?.value||"",collector:v("settle-collector")?.value??null,
+    paid:v("settle-col-paid")?(v("settle-col-paid").checked?"1":"0"):null};
+};
+function _settleTop(){document.getElementById("dues-close-body")?.scrollIntoView({block:"nearest"});}
+window.settleBack=function(){if(_settleStep){_settleStep--;renderCloseGame();_settleTop();}};
+window.settleNext=async function(){
+  const p=_settleGame,btn=document.getElementById("settle-next");
+  if(!p||!btn||btn.disabled)return;
+  if(_settleStep<2){_settleStep++;renderCloseGame();_settleTop();return;}
+  btn.disabled=true;
+  try{await _saveCost(p);_settleStep=3;}
+  catch(e){toast(e.message||"Couldn't save.",4500);}
+  renderCloseGame();_settleTop();
+};
+async function _saveCost(p){
+  settleTyped();
+  const d=_settleDraft,fee=_moneyIn(d.fee||"");
+  if(isNaN(fee)||fee<=0)throw new Error("Enter what the ground cost.");
+  const sub=d.subsidy?_moneyIn(d.subsidy):0,most=Math.max(0,Math.min(fee,p.fund_balance));
+  if(isNaN(sub)||sub<0||sub>most)throw new Error(`From the fund: enter 0 to ${_money(most)}.`);
+  const col=d.collector?+d.collector:null,paid=d.paid==="1";
+  if(paid&&col==null)throw new Error("Pick who collects, or untick “also paid the ground”.");
+  if(fee!==p.ground_cost)await _duesPost(`/game/${p.rollcall_id}/fee`,{fee:String(_moneyNum(fee))});
+  if(col!=null&&(col!==p.collector_uid||paid!==!!p.collector_paid_ground))
+    await _duesPost(`/game/${p.rollcall_id}/collector`,{user_id:col,paid_ground:paid});
+  _settleGame=await _loadGame();         // the server's sums, never the page's
 }
 
 window.pickSettleGame=async function(){
   const v=+document.getElementById("settle-game")?.value;
-  if(!v)return;
-  _settleSel=v;
-  try{_settleGame=await _duesGet(`/game/${v}`);}catch(e){toast(e.message,3500);}
-  renderCloseGame();
+  if(v)await _pickGame(v);
 };
 
 window.dismissSettleGame=async function(){
@@ -5796,24 +5898,9 @@ window.dismissSettleGame=async function(){
   catch(e){toast(e.message,4000);}
 };
 
-window.editSettleFee=function(){
-  const p=_settleGame;if(!p)return;
-  _showDuesModal(`Ground cost — ${p.title}`,`What the ground cost (${_cur.symbol.trim()}):`,_moneyNum(p.ground_cost),async(val)=>{
-    await _duesPost(`/game/${p.rollcall_id}/fee`,{fee:String(val||"").trim()});
-    await loadSettle();
-  });
-};
-
-window.saveSettleFee=async function(){
-  const p=_settleGame;const v=document.getElementById("settle-fee")?.value.trim();
-  if(!p||!v){toast("Enter the ground cost.",2500);return;}
-  try{await _duesPost(`/game/${p.rollcall_id}/fee`,{fee:v});toast("✅ Ground cost saved",2000);await loadSettle();}
-  catch(e){toast(e.message,4000);}
-};
-
 // Who the penalty list shows: the players who were IN, anyone already
 // charged, and whoever the admin added (kept per game until it's settled).
-let _penAdded={},_penOpen=false;
+let _penAdded={};
 function _samePerson(a,b){
   return a.user_id!=null||b.user_id!=null?a.user_id===b.user_id
     :(a.member_name||"").toLowerCase()===(b.member_name||"").toLowerCase();
@@ -5829,11 +5916,10 @@ window.addPenaltyPerson=function(){
   const o=p&&v!==""&&(p.others||[])[+v];
   if(!o)return;
   (_penAdded[p.rollcall_id]=_penAdded[p.rollcall_id]||[]).push(o);
-  _penOpen=true;renderCloseGame();
+  renderCloseGame();
 };
 const _penBody=(tier,pl)=>({tier_name:tier,...(pl.user_id!=null?{user_id:pl.user_id}:{proxy_name:pl.member_name})});
 async function _penReload(){
-  _penOpen=true;
   _duesSummaryData=await _duesGet("/summary");renderBalancesTable();
   await loadSettle();
 }
@@ -5858,46 +5944,21 @@ window.chargePenalty=async function(i){
   }catch(e){toast(e.message,4000);}
 };
 
-window.saveSettleCollector=async function(){
-  const p=_settleGame;const uid=+document.getElementById("settle-collector")?.value;
-  if(!p||!uid){toast("Pick who collects.",2500);return;}
-  try{
-    await _duesPost(`/game/${p.rollcall_id}/collector`,{user_id:uid,paid_ground:document.getElementById("settle-col-paid")?.value==="1"});
-    toast("📦 Collector saved",2000);
-    await refreshDues();
-  }catch(e){toast(e.message,4000);}
-};
-
-let _previewDebounce=null;
-window.updateClosePreview=function(){
-  clearTimeout(_previewDebounce);
-  _previewDebounce=setTimeout(async()=>{
-    const p=_settleGame;if(!p)return;
-    const subsidy=Math.max(0,_moneyIn(document.getElementById("close-subsidy")?.value||0)||0);
-    try{
-      const d=await _duesGet(`/game/${p.rollcall_id}`,{subsidy});
-      document.getElementById("preview-per-head").textContent=_money(d.per_head);
-      document.getElementById("preview-subsidy-display").textContent=_money(d.subsidy);
-      const r=document.getElementById("preview-remainder");if(r)r.textContent=d.remainder?`→ Fund +${_money(d.remainder)} rounding`:"";
-    }catch(_){}
-  },400);
-};
-
 window.doCloseGame=async function(){
   if(!_idToken){toast("Sign in first (top right) — with Telegram or email.",3000);return;}
-  const p=_settleGame;if(!p)return;
-  const subsidy=Math.max(0,_moneyIn(document.getElementById("close-subsidy")?.value||0)||0);
-  const ph=document.getElementById("preview-per-head")?.textContent||"?";
+  const p=_settleGame;if(!p||p.needs_fee)return;
   _showDuesModal(
-    `Close ${p.title}?`,
-    `${ph}/person · subsidy ${_money(subsidy)}. This writes all ledger entries.`,
+    `Settle ${p.title}?`,
+    `${p.in_count} players are charged ${_money(p.per_head)} each.${p.subsidy?` ${_money(p.subsidy)} comes from the fund.`:""}`,
     "",
     async()=>{
-      await _duesPost("/close-game",{rollcall_id:p.rollcall_id,subsidy});
-      toast("✅ Game closed!",2500);
+      await _duesPost("/close-game",{rollcall_id:p.rollcall_id,subsidy:p.subsidy});
+      toast("✅ Game settled",2500);
+      _settleStep=0;_settleDraft={};
       await refreshDues();
+      duesTab("todo");
     },
-    {confirmLabel:"Close →",hideInput:true}
+    {confirmLabel:"Settle",hideInput:true}
   );
 };
 
@@ -5958,25 +6019,24 @@ function renderFundAdmin(){
   const el=document.getElementById("dues-fund-admin-body");
   if(!el)return;
   const bal=(_duesSummaryData&&_duesSummaryData.fund_balance)||0;
+  const sym=esc(_cur.symbol.trim());
   el.innerHTML=`
-    <div class="dues-fund-stat"><div class="dues-fund-stat-val">${esc(_money(bal))}</div><div class="dues-fund-stat-lbl">Fund balance</div></div>
-    <div style="font-size:.82rem;font-weight:600;color:var(--sub);margin-bottom:6px">Log expense</div>
-    <div class="dues-fund-form">
-      <input id="fund-exp-amount" type="text" inputmode="decimal" placeholder="Amount (${esc(_cur.symbol.trim())})"/>
-      <input id="fund-exp-desc" type="text" placeholder="Description (e.g. Shuttlecocks)"/>
-      <button class="btn btn-secondary" style="width:100%;padding:10px;border-radius:10px" data-on-click="doLogExpense">Log Expense →</button>
-    </div>
-    <div style="font-size:.82rem;font-weight:600;color:var(--sub);margin:12px 0 6px">Add top-up</div>
-    <div class="dues-fund-form">
-      <input id="fund-top-amount" type="text" inputmode="decimal" placeholder="Amount (${esc(_cur.symbol.trim())})"/>
-      <input id="fund-top-desc" type="text" placeholder="Note (optional)"/>
-      <button class="btn btn-primary" style="width:100%;padding:10px;border-radius:10px" data-on-click="doFundTopup">Add to Fund →</button>
-    </div>
+    <div class="dues-fund-stat"><div class="dues-fund-stat-val">${esc(_money(bal))}</div><div class="dues-fund-stat-lbl">Group fund</div></div>
+    <details class="dues-step"><summary>➖ Record an expense</summary><div class="dues-fund-form">
+      <input id="fund-exp-amount" type="text" inputmode="decimal" aria-label="Expense amount" placeholder="Amount (${sym})"/>
+      <input id="fund-exp-desc" type="text" aria-label="What it was for" placeholder="What for? e.g. shuttlecocks"/>
+      <button class="btn btn-secondary dues-wide" data-on-click="doLogExpense">Save expense</button>
+    </div></details>
+    <details class="dues-step"><summary>➕ Add money</summary><div class="dues-fund-form">
+      <input id="fund-top-amount" type="text" inputmode="decimal" aria-label="Amount to add" placeholder="Amount (${sym})"/>
+      <input id="fund-top-desc" type="text" aria-label="Note" placeholder="Note (optional)"/>
+      <button class="btn btn-primary dues-wide" data-on-click="doFundTopup">Add to fund</button>
+    </div></details>
     <div id="fund-history"></div>`;
   _drawFundHistory();
 }
 
-const _FUND_LABELS={remainder:"Rounding",penalty:"Penalty",expense:"Expense",topup:"Top-up",subsidy:"Subsidy",adjustment:"Adjustment",waiver:"Waived"};
+const _FUND_LABELS={remainder:"Rounding",rounding:"Rounding",penalty:"Penalty",expense:"Expense",topup:"Top-up",subsidy:"Subsidy",adjustment:"Adjustment",waiver:"Waived"};
 function _drawFundHistory(){
   const el=document.getElementById("fund-history");
   if(!el)return;
@@ -6218,16 +6278,6 @@ window.toggleDuesAdmin=function(){
   if(!body||!btn)return;
   const hidden=body.classList.toggle("hidden");
   btn.textContent=hidden?"▼":"▲";
-};
-
-const _adminSectionOpen={balances:true,close:false,fund:false,settings:false};
-window.toggleAdminSection=function(name){
-  _adminSectionOpen[name]=!_adminSectionOpen[name];
-  const ch=document.getElementById(`${name}-chevron`);
-  const bodyMap={balances:"dues-balances-body",close:"dues-close-body",fund:"dues-fund-admin-body",settings:"dues-settings-body"};
-  const bodyEl=document.getElementById(bodyMap[name]);
-  if(bodyEl)bodyEl.classList.toggle("hidden",!_adminSectionOpen[name]);
-  if(ch)ch.textContent=_adminSectionOpen[name]?"▲":"▼";
 };
 
 // ── Recurring template schedules (self-serve — no separate API token
@@ -6592,7 +6642,7 @@ async function refreshDues(){
       _duesSummaryData=await _duesGet("/summary");
       renderBalancesTable();
       renderFundAdmin();
-      await loadSettle();
+      await loadSettle();                     // draws To do too
     }
   }catch(e){console.warn("refreshDues:",e.message);}
 }

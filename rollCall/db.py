@@ -7879,14 +7879,15 @@ def get_proxy_owner_uid(chat_id: int, member_name: str) -> Optional[int]:
             cursor.execute(
                 f"SELECT memo FROM dues_entries WHERE chat_id = {ph}"
                 f" AND LOWER(member_name) = LOWER({ph})"
-                f" AND memo LIKE 'owner:%'"
+                # A bare % in the text breaks psycopg2's own placeholders.
+                f" AND memo LIKE {ph}"
                 f" ORDER BY id DESC LIMIT 1",
-                (chat_id, member_name),
+                (chat_id, member_name, "owner:%"),
             )
             row = cursor.fetchone()
-            if not row or not row[0]:
+            if not row:
                 return None
-            m = _re.match(r"owner:(\d+):", row[0])
+            m = _re.match(r"owner:(\d+):", dict(row)["memo"])
             return int(m.group(1)) if m else None
     except Exception:
         logging.exception("get_proxy_owner_uid failed")

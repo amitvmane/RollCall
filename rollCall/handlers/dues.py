@@ -458,7 +458,8 @@ async def settle_custom_callback(call):
 
         mid = call.message.message_id
         await bot.answer_callback_query(call.id)
-        await _hub.ask(cid, mid, f"✏️ Reply with how much the fund pays ({_money.symbol(cid).strip()}) for *{_esc_md(title)}*, or 0 for nothing.", f"setcol_b:{rollcall_id}")
+        await _hub.ask(cid, mid, f"💰 *How much should the fund pay for {_esc_md(title)}?*\n\n"
+                             f"Reply here with the amount in {_money.symbol(cid).strip()}, or 0 if players cover it all.", f"setcol_b:{rollcall_id}")
         _prune_pending(_pending_subsidy_input)
         _pending_subsidy_input[(cid, call.from_user.id)] = {
             "rollcall_id": rollcall_id, "title": title, "mid": mid,
@@ -486,7 +487,8 @@ async def settle_fee_callback(call):
             return
         mid = call.message.message_id
         await bot.answer_callback_query(call.id)
-        await _hub.ask(cid, mid, f"✏️ Reply with the ground cost ({_money.symbol(cid).strip()}) for *{_esc_md(title)}*.", f"setcol_b:{rollcall_id}")
+        await _hub.ask(cid, mid, f"🏟 *What did the ground cost for {_esc_md(title)}?*\n\n"
+                             f"Reply here with the total in {_money.symbol(cid).strip()}.", f"setcol_b:{rollcall_id}")
         _prune_pending(_pending_subsidy_input)
         _pending_subsidy_input[(cid, call.from_user.id)] = {
             "rollcall_id": rollcall_id, "title": title, "kind": "fee", "mid": mid,
@@ -578,8 +580,11 @@ async def settle_collector_upi_callback(call):
             await _hub.show(cid, mid, "card", rollcall_id)
             return
         await bot.answer_callback_query(call.id)
-        await _hub.ask(cid, mid, f"✏️ Reply with *{_esc_md(row.get('collector_name') or 'the collector')}*'s UPI id, "
-                                 "e.g. `name@okbank`. This game's cost is paid there; fines still go to the fund.",
+        name = _esc_md(row.get("collector_name") or "the collector")
+        await _hub.ask(cid, mid, f"💳 *Where should players pay {name}?*\n\n"
+                                 f"Reply here with {name}'s UPI id, like `name@okbank`. "
+                                 "Players will send their share of this game there.\n\n"
+                                 "Fines go to the group's fund, as usual.",
                        f"setcol_b:{rollcall_id}")
         _prune_pending(_pending_upi_input)
         _pending_upi_input[(cid, call.from_user.id)] = {

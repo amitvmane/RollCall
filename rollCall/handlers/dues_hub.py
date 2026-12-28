@@ -538,9 +538,9 @@ async def dues_hub_callback(call):
         elif view == "upi" and arg in ("group", "fund"):
             from handlers.dues import _pending_upi_input
             await bot.answer_callback_query(call.id)
-            await ask(cid, mid, "✏️ Reply with the UPI id for "
-                      + ("*game money*" if arg == "group" else "*fines and the fund*")
-                      + ", e.g. `name@okbank`.", "dueshub:settings")
+            await ask(cid, mid, "💳 *Where should players pay "
+                      + ("for games" if arg == "group" else "fines")
+                      + "?*\n\nReply here with the UPI id, like `name@okbank`.", "dueshub:settings")
             _prune_pending(_pending_upi_input)
             _pending_upi_input[(cid, call.from_user.id)] = {
                 "which": arg, "mid": mid, "_ts": datetime.now().timestamp()}

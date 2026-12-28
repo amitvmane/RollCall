@@ -312,6 +312,12 @@ rows. A new per-game table keyed on a guest's name joins it.
 A stand-in ("+1", `is_stand_in`) is a different person each game: renaming it
 names one game's guest and leaves no link.
 
+Permanent guest ids (`services/guest_ids`, branch `feat/guest-ids`, step 1):
+`guests` / `guest_names` / `guest_games` sit beside the names and nothing in the
+app reads or writes them yet. `scripts/guest_ids_check.py` fills them on a copy
+of a backup, recounts every number through them and lists the guests only the
+owner can place. Never guess those.
+
 ## Links from Telegram to the web page
 
 `lifecycle._group_web_url(cid, rc_id, go="teams")` builds them: a button about

@@ -1,0 +1,320 @@
+"""Permanent guest ids — step 1: worked out and checked, used by nothing yet.
+
+A guest (/sif) is stored by name everywhere, so a name that changes hands, is
+renamed or is just "+1" can put one person's games and money on another. Here
+each guest gets an id in tables of their own; no existing row is touched (the
+money ledger can't be):
+
+    guests       one row per guest; `name` is only the label. Merged by an
+                 admin: member_user_id, or merged_into_guest_id
+    guest_names  what a name means in this group today
+    guest_games  who a name was on one game
+
+`build` files every guest name on record as it is read TODAY: capitals never
+make a different guest, a renamed guest stays one guest, a merged one keeps
+an id of its own that points at the person they were merged into. Run again, it
+only follows what changed; an id is never re-used for someone else.
+`compare` then counts every number again through the ids alone, not through the
+names, and lists each one that differs from what the group sees.
+`unclear` lists what only the owner can answer. Nothing here is guessed.
+
+scripts/guest_ids_check.py runs all three on a copy of a backup.
+"""
+from __future__ import annotations
+
+from collections import Counter
+
+import db
+
+
+def _key(name) -> str:
+    return (name or "").casefold()
+
+
+def _rows(sql: str, *args) -> list[dict]:
+    with db._cursor() as cur:
+        cur.execute(sql, args)
+        return [dict(r) for r in cur.fetchall()]
+
+
+def _names(chat_id: int) -> dict:
+    """{name key: Counter of its spellings} from every table that has one."""
+    p, out = db.ph(), {}
+    for sql in (
+            f"SELECT pu.name AS n FROM proxy_users pu JOIN rollcalls r ON r.id = pu.rollcall_id WHERE r.chat_id = {p}",
+            f"SELECT proxy_name AS n FROM ghost_records WHERE chat_id = {p} AND proxy_name IS NOT NULL",
+            f"SELECT proxy_name AS n FROM ghost_events WHERE chat_id = {p} AND proxy_name IS NOT NULL",
+            f"SELECT proxy_name AS n FROM late_arrivals WHERE chat_id = {p} AND proxy_name IS NOT NULL",
+            f"SELECT member_name AS n FROM dues_entries WHERE chat_id = {p} AND user_id IS NULL"):
+        for r in _rows(sql, chat_id):
+            if _key(r["n"]):
+                out.setdefault(_key(r["n"]), Counter())[r["n"]] += 1
+    return out
+
+
+def _people(chat_id: int) -> list[dict]:
+    """Today's guests: [{keys, lead, label, user_id | into (a lead key)}]."""
+    names = _names(chat_id)
+    links = {}
+    for ln in db.list_identity_links(chat_id, status="linked"):
+        alias, to = ln["alias_proxy_name"], ln["canonical_proxy_name"]
+        names.setdefault(_key(alias), Counter())[alias] += 0
+        if to is not None:
+            names.setdefault(_key(to), Counter())[to] += 0
+        if ln["canonical_user_id"] is not None or _key(to) != _key(alias):
+            links[_key(alias)] = ln
+    leading = {_key(ln["canonical_proxy_name"]): ln["canonical_proxy_name"]
+               for ln in db.list_identity_links(chat_id, status="linked") if ln["canonical_proxy_name"]}
+
+    def lead(k):
+        seen = set()
+        while k in links and links[k].get("renamed") and links[k]["canonical_user_id"] is None and k not in seen:
+            seen.add(k)
+            k = _key(links[k]["canonical_proxy_name"])
+        return k
+
+    people: dict = {}
+    for k in sorted(names):
+        people.setdefault(lead(k), []).append(k)
+    out = []
+    for k, keys in people.items():
+        ln = links.get(k) or {}
+        out.append({
+            "lead": k, "keys": keys,
+            "label": leading.get(k) or max(sorted(names[k]), key=lambda n: names[k][n]),
+            "user_id": ln.get("canonical_user_id"),
+            "into": lead(_key(ln["canonical_proxy_name"])) if ln.get("canonical_proxy_name") else None})
+    return out
+
+
+def _new_guest(cur, chat_id: int, name: str) -> int:
+    p = db.ph()
+    sql = f"INSERT INTO guests (chat_id, name) VALUES ({p}, {p})"
+    if db.db_type == "postgresql":
+        cur.execute(sql + " RETURNING id", (chat_id, name))
+        return cur.fetchone()[0]
+    cur.execute(sql, (chat_id, name))
+    return cur.lastrowid
+
+
+def build(chat_id: int) -> int:
+    """File this group's guests under ids; returns how many there are.
+    Safe to run again: it writes only what changed since."""
+    p = db.ph()
+    with db.transaction():
+        people = _people(chat_id)
+        have = {r["name_key"]: r["guest_id"] for r in _rows(
+            f"SELECT name_key, guest_id FROM guest_names WHERE chat_id = {p}", chat_id)}
+        guests = {r["id"]: r for r in _rows(
+            f"SELECT id, name, member_user_id, merged_into_guest_id FROM guests WHERE chat_id = {p}", chat_id)}
+        # Who keeps an id two people now claim (a rename taken back, a split):
+        # the one it is labelled as.
+        ids, taken = {}, set()
+        for labelled in (True, False):
+            for who in people:
+                if who["lead"] in ids:
+                    continue
+                for k in [who["lead"], *who["keys"]]:
+                    gid = have.get(k)
+                    if gid in guests and gid not in taken and (
+                            not labelled or _key(guests[gid]["name"]) in who["keys"]):
+                        ids[who["lead"]] = gid
+                        taken.add(gid)
+                        break
+        with db._cursor(commit=True) as cur:
+            for who in people:
+                if who["lead"] not in ids:
+                    ids[who["lead"]] = _new_guest(cur, chat_id, who["label"])
+            want = {k: ids[who["lead"]] for who in people for k in who["keys"]}
+            merged = {ids[who["lead"]]: (who["label"], who["user_id"], ids.get(who["into"])) for who in people}
+            # Two ids that turned out to be one person: the spare one points at it.
+            for k, gid in have.items():
+                if gid not in merged and k in want and gid in guests:
+                    merged[gid] = (guests[gid]["name"], None, want[k])
+            for gid, (label, uid, into) in merged.items():
+                g = guests.get(gid) or {"name": label, "member_user_id": None, "merged_into_guest_id": None}
+                if (g["name"], g["member_user_id"], g["merged_into_guest_id"]) != (label, uid, into):
+                    cur.execute(f"UPDATE guests SET name = {p}, member_user_id = {p}, merged_into_guest_id = {p} "
+                                f"WHERE id = {p}", (label, uid, into, gid))
+            _sync(cur, "guest_names", "chat_id", have, want, lambda k: (chat_id, k))
+            games = {(r["rollcall_id"], r["name_key"]): r["guest_id"] for r in _rows(
+                f"SELECT g.rollcall_id, g.name_key, g.guest_id FROM guest_games g "
+                f"JOIN rollcalls r ON r.id = g.rollcall_id WHERE r.chat_id = {p}", chat_id)}
+            on = {(r["rollcall_id"], _key(r["name"])) for r in _rows(
+                f"SELECT pu.rollcall_id, pu.name FROM proxy_users pu JOIN rollcalls r ON r.id = pu.rollcall_id "
+                f"WHERE r.chat_id = {p}", chat_id)}
+            _sync(cur, "guest_games", "rollcall_id", games,
+                  {k: want[k[1]] for k in on if k[1] in want}, lambda k: k)
+    return len(people)
+
+
+def _sync(cur, table: str, col: str, have: dict, want: dict, pk) -> None:
+    p = db.ph()
+    where = f"WHERE {col} = {p} AND name_key = {p}"
+    for k in have.keys() - want.keys():
+        cur.execute(f"DELETE FROM {table} {where}", pk(k))
+    for k, gid in want.items():
+        if k not in have:
+            cur.execute(f"INSERT INTO {table} ({col}, name_key, guest_id) VALUES ({p}, {p}, {p})", (*pk(k), gid))
+        elif have[k] != gid:
+            cur.execute(f"UPDATE {table} SET guest_id = {p} {where}", (gid, *pk(k)))
+
+
+# ── The same numbers, counted through the ids alone ────────────────────────
+
+_RANK = {"in": 4, "waitlist": 3, "maybe": 2, "out": 1}
+
+
+def _by_id(chat_id: int) -> tuple[dict, dict]:
+    """({person: numbers}, {person: label}); a person is ("member", user id)
+    or ("guest", guest id). Reads names only to look up their id."""
+    p = db.ph()
+    guests = {g["id"]: g for g in _rows(f"SELECT * FROM guests WHERE chat_id = {p}", chat_id)}
+    names = {r["name_key"]: r["guest_id"] for r in _rows(
+        f"SELECT name_key, guest_id FROM guest_names WHERE chat_id = {p}", chat_id)}
+    on_game = {(r["rollcall_id"], r["name_key"]): r["guest_id"] for r in _rows(
+        f"SELECT g.* FROM guest_games g JOIN rollcalls r ON r.id = g.rollcall_id WHERE r.chat_id = {p}", chat_id)}
+
+    def person(user_id, name, game=None):
+        if user_id is not None and user_id != -1:           # -1: a guest's no-show row
+            return "member", int(user_id)
+        gid = on_game.get((game, _key(name))) or names.get(_key(name))
+        for _ in range(len(guests) + 1):
+            g = guests.get(gid)
+            if g is None:
+                return "guest", f"no id: {name}"
+            if g["member_user_id"] is not None:
+                return "member", int(g["member_user_id"])
+            if g["merged_into_guest_id"] is None:
+                return "guest", gid
+            gid = g["merged_into_guest_id"]
+        return "guest", f"goes round in circles: {name}"
+
+    people: dict = {}
+
+    def of(who):
+        return people.setdefault(who, {"games": {}, "ghosts": 0, "late": set(), "balance": 0})
+
+    order = [g["id"] for g in _rows(
+        f"SELECT r.id FROM rollcalls r WHERE r.chat_id = {p} AND {db._completed_sql('r')} "
+        f"ORDER BY r.ended_at, r.id", chat_id)]
+    done = set(order)
+    absent = {(r["rollcall_id"], person(r["user_id"], r["proxy_name"], r["rollcall_id"])
+               if r["proxy_name"] is None else (_key(r["proxy_name"]),)) for r in _rows(
+        f"SELECT rollcall_id, user_id, proxy_name FROM ghost_events WHERE chat_id = {p}", chat_id)}
+    for r in _rows(f"SELECT u.rollcall_id, u.user_id, NULL AS name, u.status FROM users u "
+                   f"JOIN rollcalls r ON r.id = u.rollcall_id WHERE r.chat_id = {p} UNION ALL "
+                   f"SELECT pu.rollcall_id, NULL, pu.name, pu.status FROM proxy_users pu "
+                   f"JOIN rollcalls r ON r.id = pu.rollcall_id WHERE r.chat_id = {p}", chat_id, chat_id):
+        rc = r["rollcall_id"]
+        if r["user_id"] is None and not r["name"]:
+            continue
+        who = person(r["user_id"], r["name"], rc)
+        games = of(who)["games"]
+        if rc not in done:
+            continue
+        # A no-show is one entry's, as today: the member's or that guest name's.
+        gone = (rc, who if r["name"] is None else (_key(r["name"]),)) in absent
+        g = games.setdefault(rc, {"played": False, "answer": None})
+        g["played"] = g["played"] or (r["status"] == "in" and not gone)
+        if _RANK.get(r["status"], 0) > _RANK.get(g["answer"], 0):
+            g["answer"] = r["status"]
+    for r in _rows(f"SELECT user_id, proxy_name, ghost_count FROM ghost_records WHERE chat_id = {p}", chat_id):
+        of(person(None if r["proxy_name"] is not None else r["user_id"],
+                  r["proxy_name"]))["ghosts"] += int(r["ghost_count"] or 0)
+    for r in _rows(f"SELECT rollcall_id, user_id, proxy_name FROM late_arrivals WHERE chat_id = {p}", chat_id):
+        if r["rollcall_id"] in done:
+            of(person(None if r["proxy_name"] is not None else r["user_id"],
+                      r["proxy_name"], r["rollcall_id"]))["late"].add(r["rollcall_id"])
+    for r in _rows(f"SELECT rollcall_id, user_id, member_name, {db._AMOUNT} AS amount FROM dues_entries "
+                   f"WHERE chat_id = {p}", chat_id):
+        of(person(r["user_id"], r["member_name"], r["rollcall_id"]))["balance"] += int(r["amount"] or 0)
+
+    out = {}
+    for who, d in people.items():
+        answers = Counter(g["answer"] for g in d["games"].values())
+        run = best = 0
+        for gid in order:
+            run = run + 1 if d["games"].get(gid, {}).get("played") else 0
+            best = max(best, run)
+        out[who] = {"Played": sum(g["played"] for g in d["games"].values()), "Voted in": len(d["games"]),
+                    "IN": answers["in"], "OUT": answers["out"], "MAYBE": answers["maybe"],
+                    "Waiting": answers["waitlist"], "Streak now": run, "Best streak": best,
+                    "No-shows": d["ghosts"], "Late": len(d["late"]), "Balance": d["balance"],
+                    "_games": {i for i, g in d["games"].items() if g["played"]}}
+    return out, {w: guests[w[1]]["name"] if w[0] == "guest" and w[1] in guests else str(w[1]) for w in out}
+
+
+def _today(chat_id: int, who: tuple, label: str, balances: dict) -> dict:
+    """The numbers this person is shown now, from the code the bot runs."""
+    from services import identity
+    s = identity.identity_stats(chat_id, **({"user_id": who[1]} if who[0] == "member" else {"proxy_name": label}))
+    return {"Played": s["sessions_attended"], "Voted in": s["total_sessions_voted"], "IN": s["total_in_votes"],
+            "OUT": s["total_out_votes"], "MAYBE": s["total_maybe_votes"], "Waiting": s["total_waitlist_finals"],
+            "Streak now": s["current_streak"], "Best streak": s["best_streak"], "No-shows": s["ghost_count"],
+            "Late": s["late_arrivals"],
+            "Balance": balances.pop(who if who[0] == "member" else ("guest", _key(label)), 0)}
+
+
+def compare(chat_id: int) -> dict:
+    """{"people", "numbers", "problems": [text]} — no problems means the ids
+    give exactly what the group sees today: every person's stats, balance and
+    yearly review."""
+    from services import review
+    ids, labels = _by_id(chat_id)
+    balances = {(("member", int(b["user_id"])) if b["user_id"] is not None else ("guest", _key(b["member_name"]))):
+                int(b["balance"] or 0) for b in db.get_all_dues_balances(chat_id)}
+    problems, n = [], 0
+    for who, got in ids.items():
+        shown = _today(chat_id, who, labels[who], balances)
+        name = labels[who] if who[0] == "guest" else f"member {who[1]}"
+        for what, value in shown.items():
+            n += 1
+            if got[what] != value:
+                problems.append(f"{name}: {what} is {value} today, {got[what]} by id")
+    problems += [f"{k[1]}: owes {v} today, has no id" for k, v in balances.items()]
+
+    key_of = {w: ("real", w[1]) if w[0] == "member" else ("proxy", _key(labels[w])) for w in ids}
+    tz = review._group_tz(chat_id)
+    for year in sorted({d.year for d in (review.game_day(g, tz) for g in db.get_completed_games(chat_id)) if d}):
+        r = review.year_review(chat_id, year)
+        played = {g["id"] for g in r["games"]}
+        shown = {(q["key"][0], _key(q["key"][1]) if q["key"][0] == "proxy" else q["key"][1]): q["played"]
+                 for q in r["people"] if q["played"]}
+        mine = {key_of[w]: len(d["_games"] & played) for w, d in ids.items() if d["_games"] & played}
+        n += len(shown.keys() | mine.keys())
+        for k in sorted(shown.keys() | mine.keys(), key=str):
+            if shown.get(k, 0) != mine.get(k, 0):
+                problems.append(f"{k[1]}: {year} review says {shown.get(k, 0)} games, {mine.get(k, 0)} by id")
+    return {"people": len(ids), "numbers": n, "problems": problems}
+
+
+# ── What only the owner knows ──────────────────────────────────────────────
+
+def unclear(chat_id: int) -> dict:
+    """{"stand_ins": [{name, day, title, note, added_by}], "noted": [(name, {note: games})],
+    "alike": [(a, b)]}: "+1" entries, each game's maybe someone else; one name
+    with different notes ("/sif Zubin K" is stored as Zubin, note K); and names
+    that look like one person but were never merged or told apart."""
+    from services import identity, review
+    from services.rename import is_stand_in
+    tz = review._group_tz(chat_id)
+    stand_ins, notes, spelled = [], {}, {}
+    for r in _rows(
+            f"SELECT r.id, r.title, r.finalize_date, r.created_at, r.ended_at, r.timezone, pu.name, pu.comment, "
+            f"pu.proxy_owner_id FROM proxy_users pu JOIN rollcalls r ON r.id = pu.rollcall_id "
+            f"WHERE r.chat_id = {db.ph()} ORDER BY r.id", chat_id):
+        if not is_stand_in(r["name"]):
+            spelled[_key(r["name"])] = r["name"]
+            if (r["comment"] or "").strip():
+                notes.setdefault(_key(r["name"]), Counter())[r["comment"].strip().casefold()] += 1
+        else:
+            stand_ins.append({
+                "name": r["name"], "day": str(review.game_day(r, tz) or ""), "title": r["title"] or "Rollcall",
+                "note": r["comment"] or "",
+                "added_by": db._member_display_name(chat_id, r["proxy_owner_id"]) if r["proxy_owner_id"] else ""})
+    alike = [(s["alias_proxy_name"], s.get("candidate_proxy_name")
+              or f"{db._member_display_name(chat_id, s['candidate_user_id'])} (member)")
+             for s in identity.list_suggestions(chat_id) if not is_stand_in(s["alias_proxy_name"])]
+    return {"stand_ins": stand_ins, "alike": alike,
+            "noted": [(spelled[k], dict(c)) for k, c in sorted(notes.items()) if len(c) > 1]}

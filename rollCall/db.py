@@ -1291,6 +1291,36 @@ def create_tables():
             )
         """)
 
+        # Permanent guest ids (services/guest_ids). Filled by the check on a
+        # copy of a backup only; nothing in the app reads or writes them yet.
+        cursor.execute(f"""
+            CREATE TABLE IF NOT EXISTS guests (
+                id                   {serial},
+                chat_id              {big} NOT NULL,
+                name                 TEXT NOT NULL,
+                member_user_id       {big} DEFAULT NULL,
+                merged_into_guest_id INTEGER DEFAULT NULL,
+                created_at           TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_guests_chat ON guests(chat_id)")
+        cursor.execute(f"""
+            CREATE TABLE IF NOT EXISTS guest_names (
+                chat_id  {big} NOT NULL,
+                name_key TEXT NOT NULL,
+                guest_id INTEGER NOT NULL,
+                PRIMARY KEY (chat_id, name_key)
+            )
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS guest_games (
+                rollcall_id INTEGER NOT NULL,
+                name_key    TEXT NOT NULL,
+                guest_id    INTEGER NOT NULL,
+                PRIMARY KEY (rollcall_id, name_key)
+            )
+        """)
+
         if db_type == 'postgresql':
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS identity_links (

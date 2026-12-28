@@ -241,7 +241,7 @@ def _labels(chat_id: int, rows: list, name, guest_mark: str = "") -> list:
                            username=lambda r: member_username(chat_id, r), guest_mark=guest_mark)
 
 
-def leaderboard(chat_id: int, limit: int = 10, players_only: bool = True) -> dict:
+def leaderboard(chat_id: int, limit: int = 10, players_only: bool = True, unnamed: bool = False) -> dict:
     """Return the full attendance leaderboard for a chat.
 
     Returns dict with total_rollcalls_in_chat and entries list so adapters
@@ -250,15 +250,18 @@ def leaderboard(chat_id: int, limit: int = 10, players_only: bool = True) -> dic
     players_only (default): only people who played at least one game — the
     same people "Players" counts, so a rank is never "#40 of 35 players".
     The CSV export passes False to list everyone who voted.
+
+    unnamed: also the "+1"s nobody named, last and without a rank (the
+    export and the audit, which must account for every game).
     """
     total_rollcalls = get_chat_ended_rollcall_count(chat_id)
-    rows = get_leaderboard_by_attendance(chat_id, limit=10_000 if players_only else limit)
+    rows = get_leaderboard_by_attendance(chat_id, limit=10_000 if players_only else limit, unnamed=unnamed)
     if players_only:
         rows = [r for r in rows if int(r.get("attended") or 0) > 0][:limit]
     labels = _labels(chat_id, rows, lambda r: r.get("display_name") or r.get("first_name") or r.get("proxy_name"))
     entries = [
         {
-            "rank": i + 1,
+            "rank": None if row.get("unnamed") else i + 1,
             "display_name": labels[i],
             "username": row.get("username"),
             "user_id": row.get("user_id"),
@@ -301,7 +304,7 @@ def export_stats_csv(chat_id: int) -> str:
     import csv
     import io
 
-    lb = leaderboard(chat_id, limit=10_000, players_only=False)
+    lb = leaderboard(chat_id, limit=10_000, players_only=False, unnamed=True)
     rows = []
     for entry in lb["entries"]:
         kind = entry["kind"]
@@ -314,7 +317,7 @@ def export_stats_csv(chat_id: int) -> str:
             ghost = get_ghost_count_by_proxy_name(chat_id, name)
             streaks = _folded_proxy_streaks(chat_id, name)
         rows.append({
-            "rank": entry["rank"],
+            "rank": entry["rank"] or "",
             "name": entry["display_name"],
             "username": entry.get("username") or "",
             "user_id": entry["user_id"] if entry["user_id"] is not None else "",
@@ -781,6 +784,9 @@ def member_stats(chat_id: int, *, user_id: Optional[int] = None, proxy_name: Opt
             if require_record and not (p.get("total_sessions_voted") or p.get("sessions_attended")):
                 return None
         elif proxy_name:
+            from services import guest_ids
+            if guest_ids.nobody(guest_ids.who(chat_id).person(None, proxy_name)):
+                return None                       # "+1": someone else each game
             p = proxy_stats(chat_id, proxy_name)
             if not p or (require_record and not (p.get("total_sessions_voted") or p.get("sessions_attended"))):
                 return None

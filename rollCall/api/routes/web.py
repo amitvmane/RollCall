@@ -28,6 +28,7 @@ import db as _db
 from api.identity import identity_from_header, require_identity, verify_identity_token
 from api.web_admin import check_web_admin_live
 from api.telegram_mirror import mirror_panel_to_telegram as _mirror_panel_to_telegram, send_vote_notification as _send_vote_notification, send_event_notification as _send_event_notification, send_promotion_notification as _send_promotion_notification
+from services import guest_ids
 from services import web as web_svc
 from services import stats as stats_svc
 from services import presence as presence_svc
@@ -2177,6 +2178,8 @@ async def web_member_stats(
         guest = name.strip()
         if not _db.find_proxy_in_chat(chat_id, guest):
             raise HTTPException(status_code=404, detail="No stats for that name in this group.")
+        if guest_ids.nobody(guest_ids.who(chat_id).person(None, guest)):
+            raise HTTPException(status_code=404, detail=guest_ids.NOBODY.format(name=guest))
         p = stats_svc.member_stats(chat_id, proxy_name=guest)
         display, kind = guest, "proxy"
     else:

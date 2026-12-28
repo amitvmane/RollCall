@@ -123,10 +123,10 @@ class TestAttendanceBetween(unittest.TestCase):
     def test_proxies_are_counted_and_flagged_as_guests(self):
         """`kind` lets the card mark a guest as a guest — otherwise a reader
         sees a name they don't recognise sitting in the members list."""
-        self._session("G1", proxies=["Guest 2"])
-        self._session("G2", proxies=["Guest 2"])
+        self._session("G1", proxies=["Zubin"])
+        self._session("G2", proxies=["Zubin"])
         rows = self._attendance()
-        self.assertEqual(rows, [{"name": "Guest 2", "attended": 2, "kind": "proxy"}])
+        self.assertEqual(rows, [{"name": "Zubin", "attended": 2, "kind": "proxy"}])
 
     def test_merged_guest_counts_as_the_real_member_not_a_guest(self):
         """Once merged, the alias IS the member — the combined row must not

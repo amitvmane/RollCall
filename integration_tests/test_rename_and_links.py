@@ -290,7 +290,7 @@ class TestSplit(_Base):
 
         def year():
             r = review.year_review(CHAT_ID, now.year, now)
-            return sorted((p["name"], p["played"], p["voted"]) for p in r["people"]), r["games"]
+            return sorted((p["name"], p["played"], p["voted"]) for p in r["people"] + r["unnamed"]), r["games"]
         await self._game(self.OLD)
         plus = [(await self._plus_one()).id for _ in range(3)]
         before, games = year()

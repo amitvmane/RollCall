@@ -12,6 +12,7 @@ from bot_state import bot
 from config import ADMINS
 from rollcall_manager import manager
 from services import ghost as ghost_svc
+from services import guest_ids
 from services import stats as stats_svc
 from services.voting import LATE_DROP_HOURS
 from utils.text import split_for_telegram
@@ -85,6 +86,9 @@ async def stats_command(message):
                 return
             elif kind == "proxy":
                 target_proxy_name = resolved[1]
+                if guest_ids.nobody(guest_ids.who(cid).person(None, target_proxy_name)):
+                    await bot.send_message(cid, guest_ids.NOBODY.format(name=target_proxy_name))
+                    return
                 display_name = resolved[2]
                 scope = "proxy"
             else:

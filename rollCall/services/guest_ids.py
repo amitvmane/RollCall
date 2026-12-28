@@ -365,6 +365,18 @@ class Who:
         return match
 
 
+def nobody(person: dict) -> bool:
+    """A "+1" nobody put a name to: someone else each game, so not a person to
+    rank, congratulate or show a card for. Their games still count in the
+    group's totals. (One an admin merged into somebody is that somebody.)"""
+    from services.rename import is_stand_in
+    return person["kind"] == "proxy" and is_stand_in(person["proxy_name"])
+
+
+NOBODY = ("'{name}' isn't one person: it's a different guest each game, so there's no card for it.\n\n"
+          "Know who one of them was? On the web page: Admin → Rename people.")
+
+
 _who_cache: dict = {}
 _CACHE_SECONDS = 20          # a write by another process (a restore) moves no write_seq
 
@@ -547,7 +559,7 @@ def compare(chat_id: int, name_of=str) -> dict:
         r = review.year_review(chat_id, year)
         played = {g["id"] for g in r["games"]}
         shown = {(q["key"][0], _key(q["key"][1]) if q["key"][0] == "proxy" else q["key"][1]): q["played"]
-                 for q in r["people"] if q["played"]}
+                 for q in r["people"] + r["unnamed"] if q["played"]}
         mine = {key_of[w]: len(d["_games"] & played) for w, d in ids.items() if d["_games"] & played}
         n += len(shown.keys() | mine.keys())
         for k in sorted(shown.keys() | mine.keys(), key=str):

@@ -102,8 +102,8 @@ def check_stats(chat_id: int, names: bool = False) -> list[str]:
     ph, f = db.ph(), _false()
     fails: list[str] = []
     games = db.get_chat_ended_rollcall_count(chat_id)
-    board = stats_svc.leaderboard(chat_id, limit=10_000, players_only=False)["entries"]
-    players = [e for e in board if e["sessions_attended"] > 0]
+    board = stats_svc.leaderboard(chat_id, limit=10_000, players_only=False, unnamed=True)["entries"]
+    players = [e for e in board if e["sessions_attended"] > 0 and e["rank"]]      # not an unnamed "+1"
     gs = stats_svc.group_stats(chat_id)
     n_players = gs["real_participants"] + gs["proxy_participants"]
     if n_players != len(players):
@@ -201,7 +201,7 @@ def check_stats(chat_id: int, names: bool = False) -> list[str]:
         fails.append(f"review counts {allt['game_count']} games, /stats {games}")
     on_board = {(("real", e["user_id"]) if e["kind"] == "real"
                  else ("proxy", (e["display_name"] or "").lower())): e for e in board}
-    for p in allt["people"]:
+    for p in allt["people"] + allt["unnamed"]:
         e = on_board.get(p["key"])
         if e is None:
             fails.append(f"{_who({'user_id': p['key'][1]} if p['kind'] == 'real' else {'display_name': p['name']}, names)}: "
@@ -209,7 +209,7 @@ def check_stats(chat_id: int, names: bool = False) -> list[str]:
         elif (p["played"], p["voted"]) != (e["sessions_attended"], e["total_sessions_voted"]):
             fails.append(f"{_who(e, names)}: review {p['played']}/{p['voted']} "
                          f"≠ leaderboard {e['sessions_attended']}/{e['total_sessions_voted']}")
-    in_review = {p["key"] for p in allt["people"]}
+    in_review = {p["key"] for p in allt["people"] + allt["unnamed"]}
     for key, e in on_board.items():
         if key not in in_review and e["total_sessions_voted"]:
             fails.append(f"{_who(e, names)}: on the leaderboard, missing from the review")

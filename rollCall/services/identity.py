@@ -603,7 +603,9 @@ def list_suggestions(chat_id: int, limit: int = 200) -> list[dict]:
         return []
 
     _auto_merge_exact_duplicates(chat_id)
-    proxy_names = db.get_all_proxy_names(chat_id)
+    from services.rename import is_stand_in
+    # "+1" is someone else each game: merging it gives all its games to one person.
+    proxy_names = [n for n in db.get_all_proxy_names(chat_id) if not is_stand_in(n)]
     real_members = db.get_active_members(chat_id)
     linked_lower = {l["alias_proxy_name"].lower() for l in db.list_identity_links(chat_id, status="linked")}
     discarded_lower = {n.lower() for n in list_discarded(chat_id)}

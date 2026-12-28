@@ -5347,8 +5347,10 @@ _board_cache: Dict[int, tuple] = {}
 _BOARD_CACHE_SECONDS = 20
 
 
-def get_leaderboard_by_attendance(chat_id: int, limit: int = 10) -> List[Dict]:
-    """The first `limit` rows of _attendance_board."""
+def get_leaderboard_by_attendance(chat_id: int, limit: int = 10, unnamed: bool = False) -> List[Dict]:
+    """The first `limit` rows of _attendance_board. A "+1" nobody named is no
+    one person (guest_ids.nobody) and is left out; unnamed=True puts those
+    after everyone else."""
     seq, now = write_seq(), time.monotonic()
     hit = _board_cache.get(chat_id)
     if not hit or hit[0] != seq or now - hit[1] >= _BOARD_CACHE_SECONDS:
@@ -5358,7 +5360,8 @@ def get_leaderboard_by_attendance(chat_id: int, limit: int = 10) -> List[Dict]:
         if len(_board_cache) >= 200:
             _board_cache.clear()
         hit = _board_cache[chat_id] = (seq, now, rows)
-    return [dict(r) for r in hit[2][:limit]]
+    rows = [r for r in hit[2] if not r["unnamed"]] + ([r for r in hit[2] if r["unnamed"]] if unnamed else [])
+    return [dict(r) for r in rows[:limit]]
 
 
 def _attendance_board(chat_id: int) -> Optional[List[Dict]]:
@@ -5487,7 +5490,7 @@ def _attendance_board(chat_id: int) -> Optional[List[Dict]]:
                     collapsed[key] = {
                         'kind': canonical['kind'] if canonical['kind'] == 'proxy' else 'real',
                         'user_id': canonical['user_id'], 'proxy_name': canonical['proxy_name'],
-                        'display_name': display_name, 'username': username,
+                        'display_name': display_name, 'username': username, 'unnamed': guest_ids.nobody(canonical),
                         'attended': 0, 'total_rollcalls': 0, 'total_in': 0, 'total_out': 0, 'total_maybe': 0,
                     }
                 bucket = collapsed[key]

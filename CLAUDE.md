@@ -318,8 +318,11 @@ names a guest files the id with it. A new "+1" gets an id of its own each game.
 Games (stats card, leaderboard, streaks, reviews) are counted by id:
 `guest_ids.who(chat_id)` says whose an entry is (cached until the next write;
 an entry without an id is read by its name) — never match a game's guest by
-name in SQL. Money, no-shows and late marks still go by name, and all "+1"
-games are still shown as one guest. Rules: a db.py writer of a guest's name calls
+name in SQL. Money, no-shows and late marks still go by name.
+A "+1" (or "Guest 2") nobody named is not a person (owner, 2026-12-28;
+`guest_ids.nobody`): never ranked, celebrated, suggested for a merge or given a
+card; its games stay in the group's totals (`unnamed` rows in the board, the
+review and the CSV). Rules: a db.py writer of a guest's name calls
 `_guest_id(cursor, "seen"|"unseen"|"refiled", …)`; anything that changes who a
 name is ends with `guest_ids.follow` in the same transaction (or
 `@guest_ids.followed`). After either, `build` (run for every group at start)

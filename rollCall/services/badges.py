@@ -48,6 +48,7 @@ def collect_badges(chat_id: int, in_members: list) -> list:
     just-ended rollcall. Must be called AFTER the DB end-rollcall commit so
     the counts include the current game. render() turns them into one post.
     """
+    from services import guest_ids
     from services.identity import identity_stats
     hits = []
     seen = set()
@@ -58,6 +59,8 @@ def collect_badges(chat_id: int, in_members: list) -> list:
             if key in seen:           # member + their merged guest name both IN
                 continue
             seen.add(key)
+            if key[0] == "p" and guest_ids.nobody({"kind": "proxy", "proxy_name": key[1]}):
+                continue              # "+1": someone else each game
             stats = (identity_stats(chat_id, user_id=uid) if uid is not None
                      else identity_stats(chat_id, proxy_name=name))
             streak = stats["current_streak"]

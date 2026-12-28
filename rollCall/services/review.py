@@ -134,6 +134,8 @@ def period(chat_id: int, start: date, end: date) -> dict:
      game_count, turnouts (people-games), avg_players, players (people who
      played), people: [{key, name, kind ('real'|'proxy'), played, voted,
      answers: {in, waitlist, maybe, out}, best_run}] most games first,
+     unnamed: the same rows for "+1"s nobody named (guest_ids.nobody): in the
+     games' numbers, never ranked or counted as a player,
      best_game, by_month {(y, m): games}, every_game [names],
      longest_run {n, names}, late_drops}"""
     tz = _group_tz(chat_id)
@@ -196,6 +198,11 @@ def period(chat_id: int, start: date, end: date) -> dict:
                      "voted": len(p["games"]), "answers": answers, "best_run": best})
     rows.sort(key=lambda r: (-r["played"], -r["voted"], r["name"].lower()))
 
+    from services import guest_ids
+    unnamed = [r for r in rows if r["kind"] == "proxy"
+               and guest_ids.nobody({"kind": "proxy", "proxy_name": people[r["key"]]["guest_name"]})]
+    rows = [r for r in rows if r not in unnamed]
+
     turnouts = sum(g["players"] for g in out_games)
     players = [r for r in rows if r["played"] > 0]
     best_game = max(out_games, key=lambda g: (g["players"], -order[g["id"]])) if out_games else None
@@ -208,7 +215,7 @@ def period(chat_id: int, start: date, end: date) -> dict:
         "start": start, "end": end, "on_record_since": on_record_since,
         "games": out_games, "game_count": n, "turnouts": turnouts,
         "avg_players": round(turnouts / n, 1) if n else 0.0,
-        "players": len(players), "people": rows,
+        "players": len(players), "people": rows, "unnamed": unnamed,
         "best_game": best_game, "by_month": by_month,
         "every_game": [r["name"] for r in players if n and r["played"] == n],
         "longest_run": {"n": top_run,

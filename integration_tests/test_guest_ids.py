@@ -18,7 +18,7 @@ from unittest.mock import patch
 
 import db
 from exceptions import incorrectParameter, parameterMissing
-from helpers import ADMIN_USER, CHAT_ID, USERS
+from helpers import ADMIN_USER, CHAT_ID, USERS, get_mock_bot
 from services import dues as dues_svc, ghost as ghost_svc, guest_ids, identity as identity_svc, rename
 from test_data_audit_legacy import LegacyGroup, _exec
 
@@ -271,6 +271,46 @@ class TestGuestIds(LegacyGroup):
         for t in TABLES:                             # no ids at all: by the name, as before
             _exec(f"DELETE FROM {t}")
         self.assertEqual((shown("Mohn"), shown("Zubin")), ((4, 4, 4, 4), (1, 1, 1, 1)))
+
+    async def test_plus_one_is_not_a_person(self):
+        """Its games count for the group; it is never ranked, celebrated or
+        given a card, until somebody says who it was."""
+        from services import badges, identity, review, stats
+        before = stats.group_stats(CHAT_ID)["total_attendance_slots"]
+        for i in range(10):
+            await self._game(ins=[A], guests=["+1", "+2"], title=f"G{i}")
+        await self._game(ins=[A, B], guests=["Mohn"], title="Last")
+        year = review.today(CHAT_ID).year
+
+        def everywhere():
+            r = review.year_review(CHAT_ID, year)
+            return "\n".join([str(stats.leaderboard(CHAT_ID)), str(stats.group_stats(CHAT_ID)),
+                              str(r["people"]), str(r["every_game"]), str(r["longest_run"]), review.text(r, "Group"),
+                              str(stats.period_summary(CHAT_ID)["top_attendees"]), str(identity.list_suggestions(CHAT_ID))])
+        self.assertNotIn("+1", everywhere())
+        g, r = stats.group_stats(CHAT_ID), review.year_review(CHAT_ID, year)
+        self.assertEqual(g["total_attendance_slots"] - before, 33)              # every game's players still count
+        self.assertEqual((r["turnouts"], [x["players"] for x in r["games"]]), (33, [3] * 11))
+        self.assertEqual((g["real_participants"], g["proxy_participants"], r["players"]), (2, 1, 3))
+        self.assertEqual([(p["name"], p["played"]) for p in r["unnamed"]], [("+1", 10), ("+2", 10)])
+        self.assertEqual([(e["rank"], e["sessions_attended"]) for e in stats.leaderboard(CHAT_ID)["entries"]],
+                         [(1, 11), (2, 1), (3, 1)])
+        self.assertEqual(db.get_user_rank_in_chat(CHAT_ID, B["id"]), 3)
+        self.assertEqual(badges.collect_badges(CHAT_ID, [(None, "+1"), (None, "+2")]), [])
+        csv = stats.export_stats_csv(CHAT_ID).splitlines()
+        self.assertEqual([line.split(",")[0] for line in csv[1:]], ["1", "2", "3", "", ""])      # in the file, unranked
+        self.assertIsNone(stats.member_stats(CHAT_ID, proxy_name="+1"))
+        get_mock_bot().send_message.reset_mock()
+        await self.stats_command(self.msg("/stats +1", ADMIN_USER))
+        self.assertIn("isn't one person", get_mock_bot().send_message.call_args.args[1])
+
+        # Somebody says who one was: he is a player like any other.
+        await rename.rename(CHAT_ID, "Tariq", guest="+1", **WHO)
+        self.ok()
+        self.assertIn("Tariq", everywhere())
+        self.assertEqual(stats.group_stats(CHAT_ID)["proxy_participants"], 2)
+        import data_audit
+        self.assertEqual({k: v for k, v in data_audit.run_chat(CHAT_ID).items() if v}, {})
 
     async def test_an_accented_capital_is_the_same_guest(self):
         from services import review, stats

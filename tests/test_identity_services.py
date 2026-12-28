@@ -584,20 +584,13 @@ class TestStandaloneIdentity(unittest.TestCase):
 
 class TestCombinedGhostCount(unittest.TestCase):
 
-    def test_sums_across_group(self):
-        with patch("services.identity.db.get_identity_link", return_value=None), \
-             patch("services.identity.db.get_links_by_canonical",
-                   return_value=[{"alias_proxy_name": "Rex"}, {"alias_proxy_name": "Rexx"}]), \
-             patch("services.identity.db.get_ghost_count", return_value=2), \
-             patch("services.identity.db.get_ghost_count_by_proxy_name", side_effect=[3, 1]):
-            total = identity.combined_ghost_count(1, user_id=999)
-        self.assertEqual(total, 6)  # 2 (own) + 3 (Rex) + 1 (Rexx)
+    BOARD = [{"user_id": 999, "proxy_name": None, "ghost_count": 6},     # the board adds a person's names up
+             {"user_id": -1, "proxy_name": "Rex", "ghost_count": 3}]
 
-    def test_matches_single_value_when_unmerged(self):
-        with patch("services.identity.db.get_links_by_canonical", return_value=[]), \
-             patch("services.identity.db.get_ghost_count", return_value=4):
-            total = identity.combined_ghost_count(1, user_id=999)
-        self.assertEqual(total, 4)
+    def test_reads_the_same_board_the_group_sees(self):
+        with patch("services.identity.db.get_ghost_leaderboard", return_value=self.BOARD):
+            self.assertEqual(identity.combined_ghost_count(1, user_id=999), 6)
+            self.assertEqual(identity.combined_ghost_count(1, user_id=5), 0)
 
 
 class TestListSuggestions(unittest.TestCase):
@@ -785,7 +778,6 @@ class TestIdentityStats(unittest.TestCase):
             get_chat_ended_rollcall_count=10,
             get_user_attendance_count=5,
             get_waitlist_promotions=0,
-            get_ghost_count=1,
         )
         defaults.update(overrides)
         return defaults
@@ -797,7 +789,7 @@ class TestIdentityStats(unittest.TestCase):
                    return_value={"total_rollcalls": 6, "attended": 5, "total_in": 5, "total_out": 1,
                                  "total_maybe": 0, "total_waitlist": 0}), \
              patch("services.identity.db.get_waitlist_promotions", return_value=0), \
-             patch("services.identity.db.get_ghost_count", return_value=1), \
+             patch("services.identity.combined_ghost_count", return_value=1), \
              patch("services.identity.db.get_streaks_for",
                    return_value={"best_streak": 3, "current_streak": 2}), \
              patch("services.identity.manager") as mock_mgr:
@@ -819,8 +811,7 @@ class TestIdentityStats(unittest.TestCase):
                    return_value={"total_rollcalls": 7, "attended": 6, "total_in": 6, "total_out": 1,
                                  "total_maybe": 0, "total_waitlist": 0}) as person, \
              patch("services.identity.db.get_waitlist_promotions", return_value=0), \
-             patch("services.identity.db.get_ghost_count", return_value=1), \
-             patch("services.identity.db.get_ghost_count_by_proxy_name", return_value=3), \
+             patch("services.identity.combined_ghost_count", return_value=4), \
              patch("services.identity.db.get_streaks_for",
                    return_value={"best_streak": 5, "current_streak": 1}), \
              patch("services.identity.manager") as mock_mgr:
@@ -830,7 +821,7 @@ class TestIdentityStats(unittest.TestCase):
         self.assertEqual(s["sessions_attended"], 6)
         self.assertEqual(s["total_in_votes"], 6)
         self.assertEqual(s["total_sessions_voted"], 7)
-        self.assertEqual(s["ghost_count"], 4)          # 1 + 3
+        self.assertEqual(s["ghost_count"], 4)
         self.assertEqual(s["best_streak"], 5)
 
     def test_streak_is_computed_over_the_whole_alias_group(self):

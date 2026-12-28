@@ -119,7 +119,7 @@ def check_stats(chat_id: int, names: bool = False) -> list[str]:
     portal_rows: dict = {}
     ghost_board = {(("proxy", (g["proxy_name"] or "").lower()) if g.get("proxy_name")
                     else ("user", g["user_id"])): int(g["ghost_count"] or 0)
-                   for g in db.get_ghost_leaderboard(chat_id)}
+                   for g in db.get_ghost_leaderboard(chat_id, unnamed=True)}
     ghosts = dict(ghost_board)
     for e in board:
         p = (stats_svc.personal_stats(chat_id, e["user_id"]) if e["kind"] == "real"
@@ -225,11 +225,12 @@ def check_stats(chat_id: int, names: bool = False) -> list[str]:
                            r["rollcall_id"], r["user_id"])
             who = _who({"user_id": r["user_id"]}, names)
         else:
-            was_in = _one(f"SELECT COUNT(*) FROM proxy_users WHERE rollcall_id = {ph} "
-                          f"AND LOWER(name) = LOWER({ph}) AND status = 'in'",
-                          r["rollcall_id"], r["proxy_name"])
-            ghosted = _one(f"SELECT COUNT(*) FROM ghost_events WHERE rollcall_id = {ph} AND user_id IS NULL "
-                           f"AND LOWER(proxy_name) = LOWER({ph})", r["rollcall_id"], r["proxy_name"])
+            k = r["proxy_name"].casefold()          # LOWER() leaves "É" alone on SQLite
+            was_in = any((x["n"] or "").casefold() == k for x in _rows(
+                f"SELECT name AS n FROM proxy_users WHERE rollcall_id = {ph} AND status = 'in'", r["rollcall_id"]))
+            ghosted = any((x["n"] or "").casefold() == k for x in _rows(
+                f"SELECT proxy_name AS n FROM ghost_events WHERE rollcall_id = {ph} AND user_id IS NULL",
+                r["rollcall_id"]))
             who = _who({"display_name": r["proxy_name"]}, names)
         if not was_in:
             fails.append(f"{who}: marked late for game {r['rollcall_id']} but wasn't IN")

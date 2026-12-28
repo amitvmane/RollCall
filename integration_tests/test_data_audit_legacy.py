@@ -191,13 +191,15 @@ class TestEachCheckBites(LegacyGroup):
               "VALUES (?, -1, 'RAJU', 'RAJU', 2)", CHAT_ID)
         self.assertEqual(data_audit.check_stats(CHAT_ID), [])
 
-        def exact(chat_id, name):
-            return sum(int(r["ghost_count"] or 0) for r in data_audit._rows(
-                f"SELECT ghost_count FROM ghost_records WHERE chat_id = {db.ph()} "
-                f"AND proxy_name = {db.ph()}", chat_id, name))
-        with patch.object(db, "get_ghost_count_by_proxy_name", exact):
+        from services import guest_ids, identity
+        with patch.object(identity, "combined_ghost_count", return_value=0):
             fails = data_audit.check_stats(CHAT_ID)
         self.assertTrue(any("no-shows on /stats" in f for f in fails), fails)
+        board = db.get_ghost_leaderboard
+        # Both wrong together: the count through the names alone still tells.
+        with patch.object(db, "get_ghost_leaderboard", lambda *a, **k: board(*a, **k)[1:]):
+            fails = guest_ids.compare(CHAT_ID)["problems"]
+        self.assertTrue(any("No-shows" in f for f in fails), fails)
 
     def test_team_versions_after_the_game_or_too_many(self):
         open_id = self.rc().id

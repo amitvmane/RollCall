@@ -315,10 +315,12 @@ names one game's guest and leaves no link.
 Permanent guest ids (`services/guest_ids`, branch `feat/guest-ids`, step 3):
 `guests` / `guest_names` / `guest_games` sit beside the names; every write that
 names a guest files the id with it. A new "+1" gets an id of its own each game.
-Games (stats card, leaderboard, streaks, reviews) are counted by id:
+Games (stats card, leaderboard, streaks, reviews), no-shows and late marks
+are counted by id:
 `guest_ids.who(chat_id)` says whose an entry is (cached until the next write;
 an entry without an id is read by its name) — never match a game's guest by
-name in SQL. Money, no-shows and late marks still go by name.
+name in SQL. One person's no-shows are `identity.combined_ghost_count`, which
+reads the 👻 board. Money still goes by name.
 A "+1" (or "Guest 2") nobody named is not a person (owner, 2026-12-28;
 `guest_ids.nobody`): never ranked, celebrated, suggested for a merge or given a
 card; its games stay in the group's totals (`unnamed` rows in the board, the

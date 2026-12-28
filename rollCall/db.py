@@ -4242,10 +4242,11 @@ def reverse_ghosts_on_cancelled_rollcalls() -> List[Dict]:
     return reversed_rows
 
 
-def get_ghost_leaderboard(chat_id: int) -> List[Dict]:
-    """Return all users with ghost_count > 0 for a chat, combined across
-    any merged identity aliases (ghost_count summed, last_ghosted_at is the
-    most recent across the group), sorted descending."""
+def get_ghost_leaderboard(chat_id: int, unnamed: bool = False) -> List[Dict]:
+    """Return everyone with ghost_count > 0 for a chat, each person once under
+    all their names (services/guest_ids: ghost_count summed, last_ghosted_at
+    the most recent), sorted descending. An unnamed "+1" is somebody else each
+    game, so its no-shows are nobody's: left out unless `unnamed`."""
     try:
         with _cursor() as cursor:
             ph = '%s' if db_type == 'postgresql' else '?'
@@ -4258,17 +4259,15 @@ def get_ghost_leaderboard(chat_id: int) -> List[Dict]:
             raw_rows = [dict(row) for row in cursor.fetchall()]
 
         from services import identity as identity_svc
-        # Batch-fetched once instead of one get_identity_link query per
-        # proxy row below (real-user rows are already O(1) in-memory via
-        # resolve_canonical's early return) — see get_canonical_map.
-        canonical_map = identity_svc.get_canonical_map(chat_id)
+        from services import guest_ids
+        who = guest_ids.who(chat_id)
         collapsed: Dict[tuple, Dict] = {}
         for row in raw_rows:
             is_proxy = row.get('proxy_name') is not None
-            canonical = (canonical_map.get((row['proxy_name'] or '').lower(),
-                                            {"kind": "proxy", "user_id": None, "proxy_name": row['proxy_name']})
-                         if is_proxy
+            canonical = (who.person(None, row['proxy_name']) if is_proxy
                          else identity_svc.resolve_canonical(chat_id, user_id=row['user_id']))
+            if not unnamed and guest_ids.nobody(canonical):
+                continue
             if canonical['kind'] == 'user':
                 key = ('user', canonical['user_id'])
             else:
@@ -5728,18 +5727,14 @@ def find_proxy_in_chat(chat_id: int, name: str) -> bool:
     on the leaderboard as the new name, which no game row carries yet.
     Used by resolve_user_for_stats to fall through to proxy lookup."""
     try:
-        from services import identity as identity_svc
-        group = identity_svc.get_alias_group(chat_id, proxy_name=name)
-        names = [n for n in {name, group["proxy_name"], *group["aliases"]} if n]
+        from services import guest_ids
+        who = guest_ids.who(chat_id)
+        them = who.person(None, name)
         with _cursor() as cursor:
-            ph = '%s' if db_type == 'postgresql' else '?'
-            cursor.execute(f"""
-                SELECT 1 FROM proxy_users pu
-                JOIN rollcalls r ON pu.rollcall_id = r.id
-                WHERE r.chat_id = {ph} AND LOWER(pu.name) IN ({','.join([f'LOWER({ph})'] * len(names))})
-                LIMIT 1
-            """, (chat_id, *names))
-            return cursor.fetchone() is not None
+            cursor.execute(f"SELECT DISTINCT pu.name FROM proxy_users pu JOIN rollcalls r ON pu.rollcall_id = r.id "
+                           f"WHERE r.chat_id = {ph()} AND pu.name IS NOT NULL", (chat_id,))
+            names = [tuple(r.values())[0] if isinstance(r, dict) else r[0] for r in cursor.fetchall()]
+        return any(guest_ids.same(who.person(None, n), them) for n in names)
     except Exception as e:
         logging.exception(f"Error finding proxy in chat: {e}")
         return False
@@ -8483,20 +8478,16 @@ def count_late_arrivals(chat_id: int, user_ids=(), proxy_names=()) -> int:
     try:
         with _cursor() as cursor:
             p = ph()
-            conds, params = [], [chat_id]
-            if user_ids:
-                conds.append(f"la.user_id IN ({','.join([p] * len(user_ids))})")
-                params += user_ids
-            if proxy_names:
-                conds.append(f"LOWER(la.proxy_name) IN ({','.join([f'LOWER({p})'] * len(proxy_names))})")
-                params += proxy_names
             cursor.execute(
-                f"SELECT COUNT(DISTINCT la.rollcall_id) FROM late_arrivals la "
+                f"SELECT la.rollcall_id, la.user_id, la.proxy_name FROM late_arrivals la "
                 f"JOIN rollcalls r ON r.id = la.rollcall_id "
-                f"WHERE la.chat_id = {p} AND {_completed_sql('r')} AND ({' OR '.join(conds)})",
-                params)
-            row = cursor.fetchone()
-            return int((list(row.values())[0] if isinstance(row, dict) else row[0]) or 0)
+                f"WHERE la.chat_id = {p} AND {_completed_sql('r')}", (chat_id,))
+            rows = [dict(r) for r in cursor.fetchall()]
+        from services import guest_ids
+        theirs = guest_ids.who(chat_id).one_of(proxy_names)
+        return len({r["rollcall_id"] for r in rows
+                    if (r["user_id"] in user_ids if r["proxy_name"] is None
+                        else theirs(r["rollcall_id"], r["proxy_name"]))})
     except Exception:
         logging.exception("count_late_arrivals failed")
         return 0
@@ -8821,54 +8812,36 @@ def get_top_teammates(chat_id: int, user_id: int, limit: int = 3) -> List[Dict]:
     """Who this member has played the most completed games alongside.
 
     "Played" is the one shared rule (_completed_sql + _user_played_sql /
-    _proxy_played_sql), so these counts never disagree with /stats. Guest
-    names merged into the member count as the member's own games; other
-    guests appear under their guest name. Returns [{name, games}], most first.
+    _proxy_played_sql), so these counts never disagree with /stats. A person's
+    merged guest names are that person; an unnamed "+1" is nobody. Returns
+    [{name, games}], most first.
     """
     try:
-        aliases = _merged_alias_names(chat_id, user_id)
+        from services import guest_ids
+        who = guest_ids.who(chat_id)
+        # {person: {"name", "games"}}: a member by id, a guest by permanent id,
+        # so two people sharing a first name stay two.
+        people: Dict[tuple, Dict] = {}
         with _cursor() as cursor:
-            ph = "%s" if db_type == "postgresql" else "?"
-            # "I played game r": my own IN row, or a merged alias's.
-            i_played = (f"(EXISTS (SELECT 1 FROM users u WHERE u.rollcall_id = r.id "
-                        f"AND u.user_id = {ph} AND {_user_played_sql('u', 'r')})")
-            i_played_params: tuple = (user_id,)
-            not_alias, not_alias_params = "", ()
-            if aliases:
-                alias_in = ",".join(["LOWER(" + ph + ")"] * len(aliases))
-                i_played += (f" OR EXISTS (SELECT 1 FROM proxy_users p WHERE p.rollcall_id = r.id "
-                             f"AND LOWER(p.name) IN ({alias_in}) AND {_proxy_played_sql('p', 'r')})")
-                i_played_params += tuple(aliases)
-                not_alias = f"AND LOWER(p2.name) NOT IN ({alias_in})"
-                not_alias_params = tuple(aliases)
-            i_played += ")"
-            # One row per person per game, keyed on identity — a member by
-            # user id, a guest by lower-cased name — so two members sharing a
-            # first name stay two people (tests/test_stats_identity_guard.py).
-            cursor.execute(f"""
-                SELECT MAX(name) AS name, COUNT(*) AS games FROM (
-                    SELECT u2.first_name AS name, 'u' || CAST(u2.user_id AS TEXT) AS who_key
-                    FROM rollcalls r
-                    JOIN users u2 ON u2.rollcall_id = r.id
-                    WHERE r.chat_id = {ph} AND {_completed_sql('r')}
-                      AND u2.user_id != {ph} AND {_user_played_sql('u2', 'r')}
-                      AND {i_played}
-                    UNION ALL
-                    SELECT p2.name, 'p' || LOWER(p2.name)
-                    FROM rollcalls r
-                    JOIN proxy_users p2 ON p2.rollcall_id = r.id
-                    WHERE r.chat_id = {ph} AND {_completed_sql('r')}
-                      AND {_proxy_played_sql('p2', 'r')} {not_alias}
-                      AND {i_played}
-                ) t
-                GROUP BY who_key
-                ORDER BY games DESC, MAX(name)
-                LIMIT {ph}
-            """, (chat_id, user_id, *i_played_params,
-                  chat_id, *not_alias_params, *i_played_params, limit))
-            return [{"name": row["name"] if isinstance(row, dict) else row[0],
-                     "games": int(row["games"] if isinstance(row, dict) else row[1])}
-                    for row in cursor.fetchall()]
+            cursor.execute(f"SELECT r.id, u.user_id, u.first_name FROM users u JOIN rollcalls r "
+                           f"ON r.id = u.rollcall_id WHERE r.chat_id = {ph()} AND {_completed_sql('r')} "
+                           f"AND {_user_played_sql('u', 'r')} ORDER BY r.id", (chat_id,))
+            for gid, uid, name in (tuple(r.values()) if isinstance(r, dict) else tuple(r) for r in cursor.fetchall()):
+                one = people.setdefault(("u", uid), {"name": name, "games": set()})
+                one["name"] = name or one["name"]
+                one["games"].add(gid)
+            guests = _guest_game_rows(cursor, chat_id)
+        for g in guests:
+            person = who.person(g["id"], g["name"])
+            if not g["played"] or guest_ids.nobody(person):
+                continue
+            member = person["kind"] == "user"
+            key = ("u", person["user_id"]) if member else ("p", person["proxy_name"].casefold())
+            people.setdefault(key, {"name": g["name"] if member else person["proxy_name"],
+                                    "games": set()})["games"].add(g["id"])
+        mine = people.pop(("u", user_id), {"games": set()})["games"]
+        rows = [{"name": x["name"], "games": len(x["games"] & mine)} for x in people.values() if x["games"] & mine]
+        return sorted(rows, key=lambda r: (-r["games"], r["name"] or ""))[:limit]
     except Exception:
         logging.exception("get_top_teammates failed")
         return []

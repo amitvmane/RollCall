@@ -25,7 +25,7 @@ Both ways must agree: after any change `build` has nothing left to write
 alone, it never costs the vote or the payment it came with.
 
 `who` answers "whose entry is this?" for the screens. Moved to it so far: games
-(stats card, leaderboard, streaks, reviews). Money, no-shows and late marks are
+(stats card, leaderboard, streaks, reviews), no-shows and late marks. Money is
 still found by name. An entry without an id is read by its name, as before.
 
 `compare` counts every number twice more, once through the ids and once through
@@ -354,6 +354,10 @@ class Who:
             gid = g["merged_into_guest_id"]
         return self._links.get((name or "").lower()) or {"kind": "proxy", "user_id": None, "proxy_name": name}
 
+    def names(self, person: dict) -> list:
+        """Every guest name that is this person today (as keys)."""
+        return sorted(k for k in self._names if same(self.person(None, k), person))
+
     def one_of(self, names):
         """fn(rollcall_id, name): is this entry one of these guests'?"""
         keys = {_key(n) for n in names}
@@ -363,6 +367,11 @@ class Who:
             gid = self._guest(rollcall_id, name)
             return gid in ids if gid is not None else _key(name) in keys
         return match
+
+
+def same(a: dict, b: dict) -> bool:
+    """Two answers of `person`: is it one and the same?"""
+    return (a["kind"], a["user_id"], _key(a["proxy_name"])) == (b["kind"], b["user_id"], _key(b["proxy_name"]))
 
 
 def nobody(person: dict) -> bool:

@@ -762,16 +762,17 @@ def dismiss_suggestion(chat_id: int, alias_proxy_name: str, *,
 
 def combined_ghost_count(chat_id: int, *, user_id: Optional[int] = None,
                           proxy_name: Optional[str] = None) -> int:
-    """Sum of ghost_count across every member of the alias group (canonical
-    + all aliases). Used by both check_ghost_reconfirmation_needed and
-    check_proxy_ghost_reconfirmation_needed."""
-    group = get_alias_group(chat_id, user_id=user_id, proxy_name=proxy_name)
-    total = db.get_ghost_count(chat_id, group["user_id"]) if group["kind"] == "user" else 0
-    # Each guest name once, any capitals: the count already folds them.
-    for name in _distinct_names(([group["proxy_name"]] if group["kind"] != "user" else [])
-                                + list(group["aliases"])):
-        total += db.get_ghost_count_by_proxy_name(chat_id, name)
-    return total
+    """One person's no-shows under all their names, as the 👻 board has them.
+    Used by the reconfirm prompts, the stats card and the export."""
+    from services import guest_ids
+    if user_id is not None:
+        me = resolve_canonical(chat_id, user_id=user_id)
+    else:
+        me = guest_ids.who(chat_id).person(None, proxy_name)
+    return next((int(r["ghost_count"] or 0) for r in db.get_ghost_leaderboard(chat_id, unnamed=True)
+                 if guest_ids.same(me, {"kind": "user" if r["proxy_name"] is None else "proxy",
+                                        "user_id": r["user_id"] if r["proxy_name"] is None else None,
+                                        "proxy_name": r["proxy_name"]})), 0)
 
 
 def _distinct_names(names) -> list:
@@ -810,15 +811,9 @@ def identity_stats(chat_id: int, *, user_id: Optional[int] = None,
     members = [(k, i) for k, i in members if k == "user" or i in _keep]
 
     total_rollcalls = db.get_chat_ended_rollcall_count(chat_id)
-    total_waiting = 0
-    ghost_count = 0
-
-    for kind, ident in members:
-        if kind == "user":
-            total_waiting += db.get_waitlist_promotions(chat_id, ident)
-            ghost_count += db.get_ghost_count(chat_id, ident)
-        else:
-            ghost_count += db.get_ghost_count_by_proxy_name(chat_id, ident)
+    total_waiting = sum(db.get_waitlist_promotions(chat_id, ident) for kind, ident in members if kind == "user")
+    ghost_count = (combined_ghost_count(chat_id, user_id=group["user_id"]) if group["kind"] == "user"
+                   else combined_ghost_count(chat_id, proxy_name=group["proxy_name"]))
 
     # Every count from game history, one rule for members and guest names
     # alike: the final answer in each completed game. The user_stats counters

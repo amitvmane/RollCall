@@ -114,8 +114,7 @@ class TestExportStatsCsv(unittest.TestCase):
     def test_export_includes_real_and_proxy_rows_with_ghost_and_streaks(self):
         import services.stats as stats_svc
         with patch.object(stats_svc, "leaderboard", return_value=self._leaderboard()), \
-             patch.object(stats_svc, "get_ghost_count", return_value=1) as mock_gc, \
-             patch.object(stats_svc, "get_ghost_count_by_proxy_name", return_value=2) as mock_gcp, \
+             patch("services.identity.combined_ghost_count", return_value=2) as mock_gc, \
              patch.object(stats_svc, "get_user_streaks", return_value={"current_streak": 3, "best_streak": 4}), \
              patch.object(stats_svc, "_folded_proxy_streaks", return_value={"current_streak": 0, "best_streak": 1}):
             csv_str = stats_svc.export_stats_csv(-100)
@@ -135,8 +134,8 @@ class TestExportStatsCsv(unittest.TestCase):
         self.assertIn("proxy", lines[2])
         self.assertIn("0,1", lines[2])
 
-        mock_gc.assert_called_once_with(-100, 111)
-        mock_gcp.assert_called_once_with(-100, "GhostProxy")
+        self.assertEqual([c.kwargs for c in mock_gc.call_args_list],
+                         [{"user_id": 111}, {"proxy_name": "GhostProxy"}])
 
     def test_export_empty_group_produces_header_only(self):
         import services.stats as stats_svc

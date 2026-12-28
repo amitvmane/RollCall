@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import db
+from services import guest_ids
 from helpers import ADMIN_USER, CHAT_ID, USERS
 from mock_helpers import get_mock_bot
 from rollcall_manager import manager
@@ -277,6 +278,7 @@ class TestSplit(_Base):
         await self._plus_one()
         db.merge_identity_link(CHAT_ID, "+1", canonical_proxy_name=self.NEW, created_by=1, created_by_name="Boss")
         db.mark_link_renamed(CHAT_ID, "+1")
+        guest_ids.build(CHAT_ID)                                        # as at every start
         self.assertEqual(self._card(self.NEW)[0], 2)                    # everyone's +1 on one person
         self.assertIn("+1", _names(await self._plus_one(end=False)))
         await self.end_roll_call(self.msg("/erc played", ADMIN_USER))

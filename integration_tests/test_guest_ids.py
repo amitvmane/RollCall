@@ -16,6 +16,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import data_audit
 import db
 from exceptions import incorrectParameter, parameterMissing
 from helpers import ADMIN_USER, CHAT_ID, USERS, get_mock_bot
@@ -343,6 +344,60 @@ class TestGuestIds(LegacyGroup):
             self.assertEqual(guest_ids.who(CHAT_ID).person(0, "mohn")["proxy_name"], "Zubin")
             raise RuntimeError
         self.assertEqual(guest_ids.who(CHAT_ID).person(0, "mohn")["proxy_name"], "Mohn")
+
+    async def test_three_plus_ones_are_not_one_person_with_three_no_shows(self):
+        await self.build()
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
+        ghost_svc.set_absent_limit(CHAT_ID, 99, 1, "Admin")            # /sif asks nothing first
+        self.addCleanup(ghost_svc.set_absent_limit, CHAT_ID, 1, 1, "Admin")
+        for i in range(3):
+            g = await self._game(ins=[A], guests=["+1", "Mohn"], title=f"G{i}")
+            r = ghost_svc.review_session(CHAT_ID, g, {"+1"})
+            self.assertEqual(r["lines"], ["👻 +1 (via /sif)"])
+        self.assertNotIn("+1", [x["name"] for x in ghost_svc.ghost_leaderboard(CHAT_ID)])
+        mates = [t["name"] for t in db.get_top_teammates(CHAT_ID, A["id"], limit=50)]
+        self.assertIn("Mohn", mates)
+        self.assertNotIn("+1", mates)
+        # Another "+1" turning up forgives nobody.
+        g = await self._game(ins=[A], guests=["+1"], title="Next")
+        ghost_svc.review_session(CHAT_ID, g, set())
+        self.assertEqual(db.get_ghost_count_by_proxy_name(CHAT_ID, "+1"), 3)
+        # Known after all: that one no-show is theirs, and only that one.
+        await rename.rename(CHAT_ID, "Tariq", guest="+1", **WHO)
+        self.assertEqual(data_audit.run_chat(CHAT_ID)["stats"], [])
+        self.ok()
+
+    async def test_no_shows_and_late_marks_follow_the_person(self):
+        from services import late_arrivals, stats
+        ghost_svc.set_absent_limit(CHAT_ID, 99, 1, "Admin")
+        self.addCleanup(ghost_svc.set_absent_limit, CHAT_ID, 1, 1, "Admin")
+        await self.build()
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
+        for name in ("Émile", "Emil"):
+            g = await self._game(ins=[A], guests=[name], title=name)
+            ghost_svc.review_session(CHAT_ID, g, {name})
+            g = await self._game(ins=[A], guests=[name.lower() if name == "Émile" else name], title=name)
+            late_arrivals.set_late(CHAT_ID, g, proxy_name=name, late=True, marked_by=1)
+
+        def card(name):
+            s = stats.proxy_stats(CHAT_ID, name)
+            return s["ghost_count"], s["late_arrivals"]
+        self.assertEqual((card("Émile"), card("émile"), card("Emil")), ((1, 1), (1, 1), (1, 1)))
+        await rename.rename(CHAT_ID, "Emile", guest="Émile", **WHO)
+        identity_svc.link_identities(CHAT_ID, "Emil", canonical_proxy_name="Emile", **WHO)
+        self.assertEqual(card("Emile"), (2, 2))
+        board = {x["name"]: x["ghost_count"] for x in ghost_svc.ghost_leaderboard(CHAT_ID)}
+        self.assertEqual(board["Emile"], 2)
+        self.assertNotIn("Emil", board)
+        row = next(ln for ln in stats.export_stats_csv(CHAT_ID).splitlines() if ",Emile," in ln)
+        self.assertEqual(row.split(",")[9], "2")               # the export said 0 for a merged name
+        g = await self._game(ins=[A], guests=["Emile"], title="Came")
+        ghost_svc.review_session(CHAT_ID, g, set())
+        self.assertEqual(card("Emile")[0], 1)                   # forgiven, whichever name it sat under
+        ghost_svc.clear_absent(CHAT_ID, 1, "Admin", proxy_name="Emile")
+        self.assertEqual(card("Emile")[0], 0)
+        self.assertEqual(data_audit.run_chat(CHAT_ID)["stats"], [])
+        self.ok()
 
     async def test_it_lists_what_it_cannot_know(self):
         await self._season()

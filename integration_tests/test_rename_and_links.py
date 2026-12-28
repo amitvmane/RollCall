@@ -251,7 +251,8 @@ class TestSplit(_Base):
     async def _plus_one(self, end=True):
         rc = await self.start_rc("Turf")
         await self.vote_in(A)
-        await self.set_in_for(self.msg("/sif +1 mohn", ADMIN_USER))    # "+1", comment "mohn"
+        with patch.object(proxy_svc, "_check_guest_name"):    # as older builds took it
+            await self.set_in_for(self.msg("/sif +1 mohn", ADMIN_USER))    # "+1", comment "mohn"
         if end:
             await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         return rc

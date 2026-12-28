@@ -307,7 +307,8 @@ class TestMergeNudge(_Games):
 
     async def test_names_the_pending_guests_once_from_the_20th(self):
         await self.game("2026-12-06", ins=[A])
-        await self.game("2026-12-13", guests=[A["first_name"]])   # same name, not merged
+        with patch("services.proxy._check_guest_name"):    # as older builds filed it
+            await self.game("2026-12-13", guests=[A["first_name"]])   # same name, not merged
         await self._run_at(datetime(2026, 12, 19, 12, 0))
         self.assertEqual(self._nudges(), [])
         await self._run_at(datetime(2026, 12, 20, 10, 0))

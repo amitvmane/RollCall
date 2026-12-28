@@ -5233,6 +5233,9 @@ window.addGuestKey=function(ev){
   if(ev&&ev.key==="Enter"&&!ev.isComposing&&ev.keyCode!==229){ev.preventDefault();doProxyVoteWeb("in");}
   else if(ev&&ev.key==="Escape")closeAddGuest();
 };
+// "+1", "+2 Raju", "Guest 2" aren't names (services/proxy._needs_a_name; the
+// server refuses them too, in Telegram's words).
+const _NOT_A_NAME=/^([^\p{L}]+|(guest|friend|player)[^\p{L}]*|.*\+\s*\d.*)$/iu;
 window.doProxyVoteWeb=async function(voteType){
   if(!_idToken){toast("Sign in first (top right) — with Telegram or email.",3000);return;}
   if(!activeRcData){toast("No active rollcall.",2500);return;}
@@ -5240,6 +5243,11 @@ window.doProxyVoteWeb=async function(voteType){
   const nameEl=document.getElementById("proxy-name-input");
   const name=(nameEl?.value||"").trim();
   if(!name){toast("Type a name or pick one first.",2500);nameEl?.focus();return;}
+  if(_NOT_A_NAME.test(name)&&!_namesOnThisRollcall().has(name.toLowerCase())){
+    toast(`Type the guest's name instead of ${name}, e.g. Raju. We note who added them.`,4500);
+    nameEl?.focus();nameEl?.select();
+    return;
+  }
   _proxyVoting=true;
   try{
     const res=await fetch(`/api/v1/web/group/${URL_TOKEN}/proxy-vote`,{

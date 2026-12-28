@@ -36,6 +36,16 @@ class timeError(Exception):
 class incorrectParameter(Exception):
     pass
 
+class guestNameNeeded(incorrectParameter):
+    """What was typed doesn't say who the guest is: nobody was added, ask again.
+    str() suits any page; on_telegram(command) shows the command to send."""
+    def __init__(self, message, telegram=""):
+        super().__init__(message)
+        self.telegram = telegram or message
+
+    def on_telegram(self, command):
+        return guestNameNeeded(self.telegram.replace("{cmd}", command))
+
 class duesTooMuch(incorrectParameter):
     """A payment (or waiver) of more than the person owes: not recorded.
     owed / amount let the caller offer to record it anyway."""

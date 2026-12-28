@@ -69,8 +69,8 @@ class TestSifAtUsername(IntegrationBase):
         await self.start_rc("Sunday")
         await self._known(A)
         await self.set_in_for(self.msg(f"/sif {A['first_name']}", ADMIN_USER))
-        self.assertEqual([u.user_id for u in self._rc().inList], [A["first_name"]],
-                         "a plain name never matches a member by spelling alone")
+        self.assertEqual(self._rc().inList, [], "never the member by spelling alone, and never a guess")
+        self.assertIn(f"There is a member called {A['first_name']}.", self.sent_texts()[-1])
 
     async def test_sof_counts_one_vote_not_two(self):
         from services import app_usage

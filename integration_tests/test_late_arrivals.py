@@ -5,6 +5,7 @@ default), ⏰ late or 👻 a no-show. One record per player per game, read by
 off; never before Done). In dues groups the penalty panel's late tiers write the same
 record. Real handlers, real SQLite, mocked Telegram.
 """
+from unittest.mock import patch
 import db
 from helpers import IntegrationBase, ADMIN_USER, CHAT_ID, USERS
 from mock_helpers import get_mock_bot
@@ -383,7 +384,8 @@ class TestNamesakesToldApart(_Review):
         await self.start_rc("Sunday")
         for u in (self.AMIT1, self.AMIT2, self.AMIT3, A):
             await self.vote_in(u)
-        await self.set_in_for(self.msg("/sif AMIT", ADMIN_USER))
+        with patch("services.proxy._check_guest_name"):    # as older builds filed it
+            await self.set_in_for(self.msg("/sif AMIT", ADMIN_USER))
         await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         self.rc_id = _last_rc_id()
 

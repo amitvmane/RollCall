@@ -322,7 +322,9 @@ name in SQL. Money, no-shows and late marks still go by name.
 A "+1" (or "Guest 2") nobody named is not a person (owner, 2026-12-28;
 `guest_ids.nobody`): never ranked, celebrated, suggested for a merge or given a
 card; its games stay in the group's totals (`unnamed` rows in the board, the
-review and the CSV). Rules: a db.py writer of a guest's name calls
+review and the CSV). New ones are refused with a request for the name
+(`proxy._check_guest_name`: also "Raju+2", "Raju's friend", or a member's name
+nobody has settled; the text after a name is a note, never a name). Rules: a db.py writer of a guest's name calls
 `_guest_id(cursor, "seen"|"unseen"|"refiled", …)`; anything that changes who a
 name is ends with `guest_ids.follow` in the same transaction (or
 `@guest_ids.followed`). After either, `build` (run for every group at start)

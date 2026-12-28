@@ -2155,6 +2155,18 @@ async def phase_ux_copy():
     ok, d = contains(out, "name after the command", "/sif Raju")
     record("/sif without a name says what to type", ok, d)
 
+    # "+1" is nobody's name: refused, with the way to do it. The note is a note.
+    tuesday = manager.get_rollcalls(CHAT_ID)[1]
+    before = [u.name for u in tuesday.allNames]
+    for cmd in ("/sif +1", "/sif +1 Tariq", "/sof Guest", "/smf Raju+2"):
+        out = await feed(f"{cmd} ::2", ALICE)
+        ok, d = contains(out, "by their own name instead of", f"e.g. {cmd.split()[0]} Raju", "who added them")
+        record(f"{cmd} asks for the guest's name and adds nobody",
+               ok and [u.name for u in tuesday.allNames] == before, d)
+    out = await feed("/sif Bob ::2", ALICE)
+    ok, d = contains(out, "There is a member called Bob", "send /sif @username", "e.g. /sif Bob K.")
+    record("/sif with a member's name asks which of the two", ok and [u.name for u in tuesday.allNames] == before, d)
+
     _outbound.clear()
     out = await feed("/erc played ::2", ALICE)
     await _settle()

@@ -151,8 +151,8 @@ class TestGuestPush(IntegrationBase):
         import check_reminders
         rc = await self.start_rc("Friday Football")
         from services.web import vote_by_token, _ensure_web_token
-        await vote_by_token(_ensure_web_token(rc), "Voted Guest", "in")
-        self._sub("https://fcm.googleapis.com/voted", "voted guest")
+        await vote_by_token(_ensure_web_token(rc), "Voted Visitor", "in")
+        self._sub("https://fcm.googleapis.com/voted", "voted visitor")
         self._sub("https://fcm.googleapis.com/quiet", "Quiet Guest")
         # Every member has voted — guests must still be reminded.
         with patch("services.lists.get_non_responders", return_value={"candidates": []}):

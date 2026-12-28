@@ -113,8 +113,8 @@ class TestAttendanceBetween(unittest.TestCase):
 
     def test_nobody_exceeds_the_session_count(self):
         self._session("G1", [(AMIT_A, "Amit", "amit_a"), (AMIT_B, "Amit", "amit_b"), (SOLO_ID, "Ravi", "ravi")],
-                      proxies=["Guest"])
-        self._session("G2", [(AMIT_A, "Amit", "amit_a"), (SOLO_ID, "Ravi", "ravi")], proxies=["Guest"])
+                      proxies=["Visitor"])
+        self._session("G2", [(AMIT_A, "Amit", "amit_a"), (SOLO_ID, "Ravi", "ravi")], proxies=["Visitor"])
         sessions = _period()["game_count"]
         for r in self._attendance():
             self.assertLessEqual(r["attended"], sessions,

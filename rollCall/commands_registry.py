@@ -493,6 +493,8 @@ COMMANDS = [
         "summary": "Mark a non-Telegram member as IN",
         "details": (
             "Adds a proxy member to the IN list. Useful for members without Telegram. Their attendance is tracked.\n\n"
+            "Use the guest's own name, not +1 or Raju's friend: /sif Tariq. The bot notes who added them, and "
+            "asks when a name could be two people. Anything after the name is a note: /sif Tariq running late.\n\n"
             "Adding someone who IS in this Telegram group? Use /sif @username — /buzz and the "
             "reminders then know they're in and don't ping them. A plain name counts as that "
             "member once it's merged with them (web page → Admin → 🧬 Merge identities)."

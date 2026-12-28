@@ -41,14 +41,14 @@ class _AnnounceBase(IntegrationBase):
         self.assertEqual([u.name for u in rc.waitList], ["User3"])
 
     async def capped_proxy(self):
-        """Cap of 2: Guest1 + Guest2 IN, Guest3 WAITING."""
+        """Cap of 2: Visitor1 + Visitor2 IN, Visitor3 WAITING."""
         await self.start_rc()
         await self.wait_limit(self.msg("/set_limit 2", ADMIN_USER))
-        for n in ("Guest1", "Guest2", "Guest3"):
+        for n in ("Visitor1", "Visitor2", "Visitor3"):
             await self.set_in_for(self.msg(f"/sif {n}", ADMIN_USER))
         rc = self.rc(0)
-        self.assertEqual([u.name for u in rc.inList], ["Guest1", "Guest2"])
-        self.assertEqual([u.name for u in rc.waitList], ["Guest3"])
+        self.assertEqual([u.name for u in rc.inList], ["Visitor1", "Visitor2"])
+        self.assertEqual([u.name for u in rc.waitList], ["Visitor3"])
 
     def announced(self):
         return " | ".join(self.sent_texts())
@@ -83,18 +83,18 @@ class TestPromotionDoesNotSwallowTheVote(_AnnounceBase):
     async def test_sof_announces_proxy_and_promotion(self):
         await self.capped_proxy()
         get_mock_bot().send_message.reset_mock()
-        await self.set_out_for(self.msg("/sof Guest1", ADMIN_USER))
+        await self.set_out_for(self.msg("/sof Visitor1", ADMIN_USER))
         t = self.announced()
-        self.assertIn("Guest1", t, f"proxy's own OUT was not announced: {t}")
-        self.assertIn("Guest3", t, f"promotion was not announced: {t}")
+        self.assertIn("Visitor1", t, f"proxy's own OUT was not announced: {t}")
+        self.assertIn("Visitor3", t, f"promotion was not announced: {t}")
 
     async def test_smf_announces_proxy_and_promotion(self):
         await self.capped_proxy()
         get_mock_bot().send_message.reset_mock()
-        await self.set_maybe_for(self.msg("/smf Guest1", ADMIN_USER))
+        await self.set_maybe_for(self.msg("/smf Visitor1", ADMIN_USER))
         t = self.announced()
-        self.assertIn("Guest1", t, f"proxy's own MAYBE was not announced: {t}")
-        self.assertIn("Guest3", t, f"promotion was not announced: {t}")
+        self.assertIn("Visitor1", t, f"proxy's own MAYBE was not announced: {t}")
+        self.assertIn("Visitor3", t, f"promotion was not announced: {t}")
 
     async def test_panel_button_still_announces_both(self):
         """The path that was already correct stays correct."""
@@ -150,9 +150,9 @@ class TestStateChangesSurviveDeadTelegram(_AnnounceBase):
     async def test_proxy_vote_lands_when_telegram_is_banned(self):
         await self.capped_proxy()
         self.ban_telegram()
-        await self.set_out_for(self.msg("/sof Guest1", ADMIN_USER))
+        await self.set_out_for(self.msg("/sof Visitor1", ADMIN_USER))
         rc = self.rc(0)
-        self.assertEqual([u.name for u in rc.inList], ["Guest2", "Guest3"])
+        self.assertEqual([u.name for u in rc.inList], ["Visitor2", "Visitor3"])
         self.assertEqual(rc.waitList, [])
 
     async def test_failure_is_logged_not_silent(self):

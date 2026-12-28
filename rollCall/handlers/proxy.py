@@ -17,6 +17,7 @@ from bot_state import (
 )
 from exceptions import (
     rollCallNotStarted, insufficientPermissions, parameterMissing, incorrectParameter,
+    guestNameNeeded,
 )
 from functions import admin_rights, roll_call_not_started
 from handlers.promotion import announce_one
@@ -39,6 +40,19 @@ def _shown(proxy_name: str, result: dict) -> str:
     them, else the guest name without a leading '@' — "@x" in a group
     message is a mention, i.e. a ping on every announcement."""
     return result.get("display_name") or proxy_name.lstrip("@") or proxy_name
+
+
+def _typed(message) -> str:
+    """The command as typed, a member picked from Telegram's @ list who has no
+    username written as "@<their id>" (services/proxy._member_for_handle)."""
+    text = message.text
+    for e in getattr(message, "entities", None) or []:
+        if e.type == "text_mention" and e.user:
+            raw = text.encode("utf-16-le")                       # Telegram counts in UTF-16
+            before = raw[:e.offset * 2].decode("utf-16-le")
+            if len(before.split()) == 1:                         # right after the command
+                return f"{before}@{e.user.id}{raw[(e.offset + e.length) * 2:].decode('utf-16-le')}"
+    return text
 
 
 def _parse_proxy_args(text: str) -> tuple[int, str, str]:
@@ -68,7 +82,9 @@ async def set_in_for(message):
             raise insufficientPermissions("Only an admin can do that.")
 
         cid = message.chat.id
-        rc_number, proxy_name, comment = _parse_proxy_args(message.text)
+        rc_number, proxy_name, comment = _parse_proxy_args(_typed(message))
+
+        proxy_svc.check_guest_name(cid, proxy_name, rc_number)
 
         # Ghost reconfirmation for proxy (Telegram inline-button UI)
         reconf = proxy_svc.check_proxy_ghost_reconfirmation_needed(cid, proxy_name)
@@ -116,6 +132,8 @@ async def set_in_for(message):
         from handlers.lifecycle import show_panel_for_rollcall
         await show_panel_for_rollcall(cid, result["rc_number_1based"])
 
+    except guestNameNeeded as e:
+        await reply_error(message, e.on_telegram("/sif"))
     except Exception as e:
         await reply_error(message, e)
 
@@ -130,7 +148,7 @@ async def set_out_for(message):
             raise insufficientPermissions("Only an admin can do that.")
 
         cid = message.chat.id
-        rc_number, proxy_name, comment = _parse_proxy_args(message.text)
+        rc_number, proxy_name, comment = _parse_proxy_args(_typed(message))
 
         result = await proxy_svc.set_out_for(
             cid, message.from_user.id, message.from_user.first_name,
@@ -153,6 +171,8 @@ async def set_out_for(message):
         from handlers.lifecycle import show_panel_for_rollcall
         await show_panel_for_rollcall(cid, rc_number_1based)
 
+    except guestNameNeeded as e:
+        await reply_error(message, e.on_telegram("/sof"))
     except Exception as e:
         await reply_error(message, e)
 
@@ -167,7 +187,7 @@ async def set_maybe_for(message):
             raise insufficientPermissions("Only an admin can do that.")
 
         cid = message.chat.id
-        rc_number, proxy_name, comment = _parse_proxy_args(message.text)
+        rc_number, proxy_name, comment = _parse_proxy_args(_typed(message))
 
         result = await proxy_svc.set_maybe_for(
             cid, message.from_user.id, message.from_user.first_name,
@@ -190,5 +210,7 @@ async def set_maybe_for(message):
         from handlers.lifecycle import show_panel_for_rollcall
         await show_panel_for_rollcall(cid, rc_number_1based)
 
+    except guestNameNeeded as e:
+        await reply_error(message, e.on_telegram("/smf"))
     except Exception as e:
         await reply_error(message, e)

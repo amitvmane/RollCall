@@ -369,7 +369,8 @@ class TestGuestStats(_WebBase):
         await self.start_rc()
         await self.vote_in({**A, "first_name": "Amit"})
         await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
-        await self._guest_game("Amit")
+        with patch("services.proxy._check_guest_name"):    # as older builds filed it
+            await self._guest_game("Amit")
         r = self.client.get(f"/api/v1/web/group/{self.gt}/stats/member", params={"name": "Amit"},
                             headers={"X-Identity-Token": self._tok()})
         self.assertEqual((r.status_code, r.json().get("kind")), (200, "proxy"), r.text)

@@ -67,9 +67,9 @@ class TestWebActionsByRollcallId(unittest.TestCase):
         # Page still shows Bravo as tab #2.
         r = self.client.post(self._url("proxy-vote"), json={
             "id_token": self.token, "rollcall_num": 2, "rollcall_id": self.bravo_id,
-            "proxy_name": "Guest", "vote": "in"})
+            "proxy_name": "Visitor", "vote": "in"})
         self.assertEqual(r.status_code, 201, r.text)
-        self.assertEqual([u.name for u in self.manager.get_rollcall(CHAT_ID, 0).inList], ["Guest"])
+        self.assertEqual([u.name for u in self.manager.get_rollcall(CHAT_ID, 0).inList], ["Visitor"])
 
     def test_proxy_vote_announces_the_recorded_name(self):
         # The group notice names the entry as recorded: the listed guest's
@@ -96,7 +96,7 @@ class TestWebActionsByRollcallId(unittest.TestCase):
         self._end_alpha()
         r = self.client.post(self._url("proxy-vote"), json={
             "id_token": self.token, "rollcall_num": 1, "rollcall_id": self.alpha_id,
-            "proxy_name": "Guest", "vote": "in"})
+            "proxy_name": "Visitor", "vote": "in"})
         self.assertEqual(r.status_code, 409, r.text)
         self.assertEqual(self.manager.get_rollcall(CHAT_ID, 0).inList, [])
 
@@ -145,10 +145,10 @@ class TestWebActionsByRollcallId(unittest.TestCase):
 
     def test_remove_proxy_by_exact_name(self):
         from services.proxy import set_in_for
-        asyncio.run(set_in_for(CHAT_ID, ALICE_ID, "Alice", "Guest"))
+        asyncio.run(set_in_for(CHAT_ID, ALICE_ID, "Alice", "Visitor"))
         r = self.client.post(self._url("rollcalls/remove-user"), json={
             "id_token": self.token, "rollcall_num": 1, "rollcall_id": self.alpha_id,
-            "name": "Guest", "is_proxy": True})
+            "name": "Visitor", "is_proxy": True})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(self.manager.get_rollcall(CHAT_ID, 0).inList, [])
 

@@ -2743,6 +2743,40 @@ const WIDTHS = [
     await page.close();
   }
 
+  // ── Add someone: a "+1" is asked for a name, nothing is sent ──────────────
+  {
+    const page = await browser.newPage();
+    await page.evaluateOnNewDocument(() => { localStorage.setItem("rc_identity_token", "tok"); });
+    const rc = { rollcall_id: 1, id: 1, title: "Alpha", web_token: "tok1", status: "open", in: [], out: [], maybe: [], waiting: [] };
+    const sent = [];
+    await page.setRequestInterception(true);
+    page.on("request", req => {
+      const u = req.url();
+      const json = b => req.respond({ status: 200, contentType: "application/json", body: JSON.stringify(b) });
+      if (!u.startsWith(BASE)) return req.respond({ status: 200, contentType: "text/plain", body: "" });
+      if (/\/proxy-vote$/.test(u)) { sent.push(JSON.parse(req.postData()).proxy_name); return json(rc); }
+      if (/\/guest-names/.test(u)) return json({ guests: [] });
+      if (u.split("?")[0].endsWith("/api/v1/web/group/testtoken123"))
+        return json({ group_name: "Test FC", bot_username: "TestBot", rollcalls: [rc], upcoming: [] });
+      req.continue();
+    });
+    await page.goto(`${BASE}/web/group/testtoken123`, { waitUntil: "load" });
+    await new Promise(r => setTimeout(r, 400));
+    const add = name => page.evaluate(async n => {
+      document.getElementById("proxy-name-input").value = n;
+      await window.doProxyVoteWeb("in");
+      return document.body.innerText + [...document.querySelectorAll("[id*=toast],[class*=toast]")].map(e => e.textContent).join();
+    }, name);
+    for (const n of ["+1", "Tariq+2", "Guest 2"]) {
+      const t = await add(n);
+      if (sent.length || !t.includes(`instead of ${n}`)) failures.push(`add someone: "${n}" should be asked for a name — sent ${sent}`);
+    }
+    await add("Tariq"); await add("आदित्य"); await add("Friendly Joe");
+    if (sent.length !== 3) failures.push(`add someone: real names must be sent — ${sent}`);
+    console.log("  add someone: +1 is asked for a name");
+    await page.close();
+  }
+
   // ── Rename people ─────────────────────────────────────────────────────────
   {
     const page = await browser.newPage();

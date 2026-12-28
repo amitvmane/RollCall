@@ -1695,7 +1695,7 @@ class TestSifDuplicateProxyGuard(unittest.IsolatedAsyncioTestCase):
         existing_proxy = self._make_proxy_user("Charlie")
         rc.inList = [existing_proxy]
         rc.waitList = []
-        rc.allNames = ["Charlie"]
+        rc.allNames = [existing_proxy]
         rc.absent_marked = False
 
         m = MagicMock()
@@ -1727,7 +1727,7 @@ class TestSifDuplicateProxyGuard(unittest.IsolatedAsyncioTestCase):
         existing_proxy = self._make_proxy_user("Dave")
         rc.inList = []
         rc.waitList = [existing_proxy]
-        rc.allNames = ["Dave"]
+        rc.allNames = list(rc.waitList)
         rc.absent_marked = False
 
         m = MagicMock()

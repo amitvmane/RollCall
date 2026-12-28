@@ -195,7 +195,7 @@ class TestConfirmationsResolveById(_Base):
 
 class TestProxyAddConfirm(_Base):
 
-    async def _ghosted_proxy_prompt(self, name="Guest"):
+    async def _ghosted_proxy_prompt(self, name="Visitor"):
         await self.toggle_ghost_tracking(self.msg("/toggle_ghost_tracking on", ADMIN_USER))
         await self.set_absent_limit(self.msg("/absent 1", ADMIN_USER))
         db.increment_ghost_count(CHAT_ID, -1, name, proxy_name=name)
@@ -213,8 +213,8 @@ class TestProxyAddConfirm(_Base):
         await self.ghost_callback_handler(self.call(data, USERS[0]))
         self.assertEqual(self.names(self.rc(0)), [])
         await self.ghost_callback_handler(self.call(data, ADMIN_USER))
-        self.assertEqual(self.names(self.rc(0)), ["Guest"])
-        self.assertEqual(self.rc(0).get_proxy_owner("Guest"), ADMIN_USER["id"])
+        self.assertEqual(self.names(self.rc(0)), ["Visitor"])
+        self.assertEqual(self.rc(0).get_proxy_owner("Visitor"), ADMIN_USER["id"])
 
     async def test_full_list_reports_waiting_not_in(self):
         await self.start_rc()
@@ -222,7 +222,7 @@ class TestProxyAddConfirm(_Base):
         await self.vote_in(USERS[0])
         data = await self._ghosted_proxy_prompt()
         await self.ghost_callback_handler(self.call(data, ADMIN_USER))
-        self.assertEqual(self.names(self.rc(0), "waitList"), ["Guest"])
+        self.assertEqual(self.names(self.rc(0), "waitList"), ["Visitor"])
         self.assertTrue(any("WAITING" in t for t in self.edited_texts()))
 
 
@@ -248,12 +248,12 @@ class TestMoveToIn(_Base):
     async def test_moving_a_proxy_keeps_its_owner(self):
         from services import admin as admin_svc
         await self.start_rc()
-        await self.set_in_for(self.msg("/sif Guest", ADMIN_USER))
-        admin_svc.set_user_status(CHAT_ID, 0, "Guest", "out", ADMIN_USER["id"], "Admin")
+        await self.set_in_for(self.msg("/sif Visitor", ADMIN_USER))
+        admin_svc.set_user_status(CHAT_ID, 0, "Visitor", "out", ADMIN_USER["id"], "Admin")
         rc = self.rc(0)
         rc._load_users_from_db()
-        self.assertEqual(self.names(rc, "outList"), ["Guest"])
-        self.assertEqual(rc.get_proxy_owner("Guest"), ADMIN_USER["id"])
+        self.assertEqual(self.names(rc, "outList"), ["Visitor"])
+        self.assertEqual(rc.get_proxy_owner("Visitor"), ADMIN_USER["id"])
 
     async def test_namesakes_are_addressable_by_user_id(self):
         from services import admin as admin_svc
@@ -292,10 +292,10 @@ class TestLimitChanges(_Base):
         await self.wait_limit(self.msg("/set_limit 3", ADMIN_USER))
         for u in USERS[:4]:
             await self.vote_in(u)                 # User4 waits
-        await self.set_in_for(self.msg("/sif Guest", ADMIN_USER))   # waits too
+        await self.set_in_for(self.msg("/sif Visitor", ADMIN_USER))   # waits too
         await self.wait_limit(self.msg("/set_limit 1", ADMIN_USER))
         rc = self.rc(0)
-        expected = ["User2", "User3", "User4", "Guest"]
+        expected = ["User2", "User3", "User4", "Visitor"]
         self.assertEqual(self.names(rc, "waitList"), expected)
         rc._load_users_from_db()
         self.assertEqual(self.names(rc, "waitList"), expected, "order not persisted")
@@ -303,11 +303,11 @@ class TestLimitChanges(_Base):
     async def test_demoted_proxy_is_announced(self):
         await self.start_rc()
         await self.vote_in(USERS[0])
-        await self.set_in_for(self.msg("/sif Guest", ADMIN_USER))
+        await self.set_in_for(self.msg("/sif Visitor", ADMIN_USER))
         get_mock_bot().send_message.reset_mock()
         await self.wait_limit(self.msg("/set_limit 1", ADMIN_USER))
-        self.assertEqual(self.names(self.rc(0), "waitList"), ["Guest"])
-        self.assertTrue(any(t.startswith("Guest moved from IN to WAITING") for t in self.sent_texts()),
+        self.assertEqual(self.names(self.rc(0), "waitList"), ["Visitor"])
+        self.assertTrue(any(t.startswith("Visitor moved from IN to WAITING") for t in self.sent_texts()),
                         self.sent_texts())
 
 

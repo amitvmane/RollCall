@@ -19,7 +19,7 @@ from unittest.mock import patch
 import db
 from exceptions import incorrectParameter, parameterMissing
 from helpers import ADMIN_USER, CHAT_ID, USERS, get_mock_bot
-from services import dues as dues_svc, ghost as ghost_svc, guest_ids, identity as identity_svc, rename
+from services import dues as dues_svc, ghost as ghost_svc, guest_ids, identity as identity_svc, proxy as proxy_svc, rename
 from test_data_audit_legacy import LegacyGroup, _exec
 
 A, B, C = USERS[:3]
@@ -49,6 +49,12 @@ def _guest(gid):
 
 
 class TestGuestIds(LegacyGroup):
+
+    def setUp(self):
+        super().setUp()
+        p = patch.object(proxy_svc, "_check_guest_name")    # "+1" from an older build
+        p.start()
+        self.addCleanup(p.stop)
 
     async def _season(self):
         """The aged group, plus everything that can happen to a guest's name."""

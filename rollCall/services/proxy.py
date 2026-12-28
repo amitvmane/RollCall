@@ -11,12 +11,14 @@ promotion semantics are identical to real voting.
 from __future__ import annotations
 
 import logging
+import re
 
 from services import app_usage as _app_usage
 from datetime import datetime
 
 from exceptions import (
     duplicateProxy,
+    guestNameNeeded,
     parameterMissing,
     repeatlyName,
     rollCallNotStarted,
@@ -118,6 +120,8 @@ def _member_for_handle(chat_id: int, name: str):
             if (m.get("username") or "").strip().lstrip("@").lower() == wanted
             and isinstance(m.get("user_id"), int) and not isinstance(m.get("user_id"), bool)
             and m["user_id"] > 0]
+    if wanted.isdigit():        # picked from Telegram's @ list, no username (handlers/proxy)
+        hits = [m for m in (db.get_active_members(chat_id) or []) if str(m.get("user_id")) == wanted]
     if len(hits) != 1:
         return None
     m = hits[0]
@@ -163,6 +167,67 @@ def check_proxy_ghost_reconfirmation_needed(chat_id: int, proxy_name: str) -> di
     }
 
 
+def _needs_a_name(name: str) -> bool:
+    """"+1", "Guest 2", "Raju+2", "Raju's friend": a place on the list, or whose
+    guest it is, not who they are."""
+    from services.rename import is_stand_in
+    return is_stand_in(name) or bool(re.search(r"\+\s*\d|\b(friends?|guests?)\b", name, re.IGNORECASE))
+
+
+def _member_called(chat_id: int, name: str, known: bool) -> str | None:
+    """A member this guest name could mean. For a name new to the group the
+    first name is enough ("Carol" and Carol Smith)."""
+    want = name.casefold()
+    for m in db.get_active_members(chat_id) or []:
+        shown = " ".join((m.get("first_name") or "").split())
+        if want == shown.casefold() or (not known and shown and want == shown.split()[0].casefold()):
+            return shown
+    return None
+
+
+def _check_guest_name(chat_id: int, rc, name: str, by_admin: bool = True) -> None:
+    """In any doubt who a guest is, add nobody and ask, with an example
+    (owner, 2026-12-28). Never a guess: a guest filed under the wrong person
+    takes that person's games, no-shows and dues. The note is only a note.
+
+    No doubt: someone already on this list, or a name an admin has settled
+    (merged into a member, renamed to, or marked a guest of their own)."""
+    from services.rename import _known_guest, is_stand_in
+    want = name.casefold()
+    if any(isinstance(u.user_id, str) and u.user_id.casefold() == want for u in rc.allNames):
+        return
+    known = _known_guest(chat_id, name) is not None
+    if _needs_a_name(name) and (not known or is_stand_in(name) or re.search(r"\+\s*\d", name)):
+        ask = f"Please add each guest by their own name instead of '{name}', e.g. "
+        raise guestNameNeeded(ask + "Raju.", ask + "{cmd} Raju. No need to say whose guest it is: "
+                                                   "the bot notes who added them.")
+    # A visitor on the group link types their own name; only an admin is adding
+    # someone who may be a member.
+    member = _member_called(chat_id, name, known) if by_admin else None
+    if member is None or _settled(chat_id, want):
+        return
+    ask = f"There is a member called {member}. If you mean them, "
+    other = "If it's someone else, add more of their name, e.g. "
+    raise guestNameNeeded(ask + f"use their @username. {other}{name} K.",
+                          ask + "send {cmd} @username (type @ and pick them). " + other + "{cmd} " + f"{name} K.")
+
+
+def _settled(chat_id: int, want: str) -> bool:
+    links = db.list_identity_links(chat_id, status="linked") or []
+    return (any(ln["alias_proxy_name"].casefold() == want
+                or (ln.get("renamed") and (ln.get("canonical_proxy_name") or "").casefold() == want) for ln in links)
+            or any(ln["alias_proxy_name"].casefold() == want
+                   for ln in db.list_identity_links(chat_id, status="standalone") or []))
+
+
+def check_guest_name(chat_id: int, name: str, rc_number: int = 0) -> None:
+    """_check_guest_name before anything else is asked about them (/sif's
+    no-show warning). A member's @username is no doubt at all."""
+    name = (name or "").strip()
+    if _member_for_handle(chat_id, name) is None:
+        _check_guest_name(chat_id, resolve_rollcall_ref(chat_id, rc_number)[1], _validate_proxy_name(name))
+
+
 async def set_in_for(
     chat_id: int,
     admin_user_id: int,
@@ -204,6 +269,7 @@ def set_in_for_locked(chat_id, admin_user_id, admin_name, proxy_name, comment=No
                           comment, rc_number, rollcall_id, "sif")
     proxy_name = _validate_proxy_name(proxy_name)
     rc_number, rc = resolve_rollcall_ref(chat_id, rc_number, rollcall_id)
+    _check_guest_name(chat_id, rc, proxy_name, by_admin=allow_member)
     proxy_name = _known_spelling(chat_id, rc, proxy_name)
 
     # Pre-check matches the bot handler: hard-stop if this proxy is
@@ -293,6 +359,7 @@ def set_out_for_locked(chat_id, admin_user_id, admin_name, proxy_name, comment=N
                           comment, rc_number, rollcall_id, "sof")
     proxy_name = _validate_proxy_name(proxy_name)
     rc_number, rc = resolve_rollcall_ref(chat_id, rc_number, rollcall_id)
+    _check_guest_name(chat_id, rc, proxy_name, by_admin=allow_member)
     proxy_name = _known_spelling(chat_id, rc, proxy_name)
     user = User(proxy_name, None, proxy_name, rc.allNames)
     user.comment = clean_comment(comment)
@@ -375,6 +442,7 @@ def set_maybe_for_locked(chat_id, admin_user_id, admin_name, proxy_name, comment
                           comment, rc_number, rollcall_id, "smf")
     proxy_name = _validate_proxy_name(proxy_name)
     rc_number, rc = resolve_rollcall_ref(chat_id, rc_number, rollcall_id)
+    _check_guest_name(chat_id, rc, proxy_name, by_admin=allow_member)
     proxy_name = _known_spelling(chat_id, rc, proxy_name)
     user = User(proxy_name, None, proxy_name, rc.allNames)
     user.comment = clean_comment(comment)

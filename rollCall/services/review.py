@@ -82,14 +82,14 @@ def today(chat_id: int) -> date:
 
 class _People:
     """Row → person key, folding merged names exactly like the leaderboard
-    (services.identity: resolve_canonical for members, the canonical map
-    for guest names, keyed case-insensitively)."""
+    (services.identity for members, the guest's permanent id for guests —
+    services.guest_ids.who)."""
 
     def __init__(self, chat_id: int):
-        from services import identity as identity_svc
+        from services import guest_ids, identity as identity_svc
         self._svc = identity_svc
         self._chat = chat_id
-        self._map = identity_svc.get_canonical_map(chat_id)
+        self._guests = guest_ids.who(chat_id)
         self._members: dict = {}
 
     def key(self, row: dict) -> tuple:
@@ -99,8 +99,7 @@ class _People:
                 self._members[uid] = self._svc.resolve_canonical(self._chat, user_id=uid)
             c = self._members[uid]
         else:
-            name = row["name"] or ""
-            c = self._map.get(name.lower(), {"kind": "proxy", "user_id": None, "proxy_name": name})
+            c = self._guests.person(row["rollcall_id"], row["name"] or "")
         if c["kind"] == "user":
             return ("real", int(c["user_id"])), None
         return ("proxy", (c["proxy_name"] or "").lower()), c["proxy_name"]

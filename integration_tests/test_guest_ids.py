@@ -1,6 +1,6 @@
 """
-Permanent guest ids (services/guest_ids): written with every guest entry, read
-by nothing yet. On an aged group with renames, merges, splits, no-shows, late
+Permanent guest ids (services/guest_ids): written with every guest entry; games
+are counted by them. On an aged group with renames, merges, splits, no-shows, late
 marks and money, every number counted through the ids must equal what the group
 sees; an id stays with its person; what the writes filed is what working it all
 out from scratch gives; and the comparison must bite.
@@ -241,11 +241,62 @@ class TestGuestIds(LegacyGroup):
         ids = _ids()
         _exec("UPDATE guest_games SET guest_id = ? WHERE rollcall_id = ? AND name_key = 'mohn'", ids["zubin"], g1)
         problems = "\n".join(guest_ids.compare(CHAT_ID)["problems"])
-        for what in ("Mohn: Played", "Mohn: Balance", "Zubin: Played", "review says"):
+        for what in ("Mohn: Played by name", "Mohn: Balance", "Zubin: Played by name"):
             self.assertIn(what, problems)
         _exec("DELETE FROM guest_games WHERE rollcall_id = ? AND name_key = 'mohn'", g1)
         _exec("DELETE FROM guest_names WHERE name_key = 'mohn'")
         self.assertIn("no id: Mohn", "\n".join(guest_ids.compare(CHAT_ID)["problems"]))
+
+    async def test_a_screen_that_miscounts_is_caught(self):
+        await self._season()
+        real = db.get_completed_game_rows
+        with patch.object(db, "get_completed_game_rows", lambda c: [r for r in real(c) if r["name"] != "Zubin"]):
+            problems = "\n".join(guest_ids.compare(CHAT_ID)["problems"])
+        self.assertRegex(problems, r"zubin: \d+ review says 0 games, 1 by id")
+
+    async def test_the_screens_count_games_by_id(self):
+        """Whose game it was is the id's to say, on every screen alike."""
+        from services import review, stats
+        g1, *_ = await self._season()
+        year = review.today(CHAT_ID).year
+
+        def shown(name):
+            board = {e["display_name"]: e["sessions_attended"] for e in stats.leaderboard(CHAT_ID, limit=99)["entries"]}
+            rev = {p["name"]: p["played"] for p in review.year_review(CHAT_ID, year)["people"]}
+            card = stats.proxy_stats(CHAT_ID, name)
+            return board.get(name), rev.get(name), card["sessions_attended"], card["best_streak"]
+        self.assertEqual((shown("Mohn"), shown("Zubin")), ((4, 4, 4, 4), (1, 1, 1, 1)))
+        _exec("UPDATE guest_games SET guest_id = ? WHERE rollcall_id = ? AND name_key = 'mohn'", _ids()["zubin"], g1)
+        self.assertEqual((shown("Mohn"), shown("Zubin")), ((3, 3, 3, 3), (2, 2, 2, 2)))
+        for t in TABLES:                             # no ids at all: by the name, as before
+            _exec(f"DELETE FROM {t}")
+        self.assertEqual((shown("Mohn"), shown("Zubin")), ((4, 4, 4, 4), (1, 1, 1, 1)))
+
+    async def test_an_accented_capital_is_the_same_guest(self):
+        from services import review, stats
+        await self._game(ins=[A], guests=["Émile"])
+        rc = await self.start_rc("Next")
+        db.add_or_update_proxy_user(rc.id, "émile", "in")
+        rc._load_users_from_db()
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
+        board = [(e["display_name"], e["sessions_attended"]) for e in stats.leaderboard(CHAT_ID, limit=99)["entries"]]
+        self.assertIn(("Émile", 2), board)
+        self.assertEqual(len(board), 2, board)
+        people = review.year_review(CHAT_ID, review.today(CHAT_ID).year)["people"]
+        self.assertEqual([p["played"] for p in people if p["name"] == "Émile"], [2])
+        for name in ("Émile", "émile"):
+            card = stats.proxy_stats(CHAT_ID, name)
+            self.assertEqual((card["sessions_attended"], card["best_streak"]), (2, 2))
+
+    async def test_nothing_uncommitted_is_remembered(self):
+        await self._season()
+        guest_ids.who(CHAT_ID)
+        with self.assertRaises(RuntimeError), db.transaction():
+            _exec("DELETE FROM guest_games")
+            _exec("UPDATE guest_names SET guest_id = ? WHERE name_key = 'mohn'", _ids()["zubin"])
+            self.assertEqual(guest_ids.who(CHAT_ID).person(0, "mohn")["proxy_name"], "Zubin")
+            raise RuntimeError
+        self.assertEqual(guest_ids.who(CHAT_ID).person(0, "mohn")["proxy_name"], "Mohn")
 
     async def test_it_lists_what_it_cannot_know(self):
         await self._season()

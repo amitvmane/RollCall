@@ -77,6 +77,11 @@ def dump(code: str, snapshot: str, out: str) -> int:
     db.init_db()
     import money
     from services import stats as stats_svc
+    try:                       # as the bot does at start (runner.py)
+        from services import guest_ids
+        guest_ids.build_all()
+    except (ImportError, AttributeError):
+        pass                   # a version from before the guest ids
 
     conn = sqlite3.connect(work)
     chats = sorted({r[0] for r in conn.execute(

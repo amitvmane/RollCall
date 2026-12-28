@@ -1,4 +1,4 @@
-"""Permanent guest ids — written with every guest entry, read by nothing yet.
+"""Permanent guest ids — written with every guest entry; games are counted by them.
 
 A guest (/sif) is stored by name everywhere, so a name that changes hands, is
 renamed or is just "+1" can put one person's games and money on another. Here
@@ -24,16 +24,21 @@ Both ways must agree: after any change `build` has nothing left to write
 (integration_tests/test_guest_ids.py). A failure here is logged and undone
 alone, it never costs the vote or the payment it came with.
 
-`compare` counts every number again through the ids alone, not through the
-names, and lists each one that differs from what the group sees (nightly audit,
-scripts/guest_ids_check.py). The group sees all its "+1" games as one guest
-today, so `compare` adds those ids up the same way. `unclear` lists what only
-the owner can answer. Nothing here is guessed.
+`who` answers "whose entry is this?" for the screens. Moved to it so far: games
+(stats card, leaderboard, streaks, reviews). Money, no-shows and late marks are
+still found by name. An entry without an id is read by its name, as before.
+
+`compare` counts every number twice more, once through the ids and once through
+the names, in code no screen uses, and lists each one where the two and what
+the group sees don't agree (nightly audit, scripts/guest_ids_check.py). All
+"+1" games are still shown as one guest, so the ids are added up the same way.
+`unclear` lists what only the owner can answer. Nothing here is guessed.
 """
 from __future__ import annotations
 
 import functools
 import logging
+import time
 from collections import Counter
 
 import db
@@ -312,14 +317,80 @@ def _sync(cur, table: str, col: str, have: dict, want: dict, pk) -> None:
             cur.execute(f"UPDATE {table} SET guest_id = {p} {where}", (gid, *pk(k)))
 
 
-# ── The same numbers, counted through the ids alone ────────────────────────
+# ── Whose entry is this? (the screens) ─────────────────────────────────────
+
+class Who:
+    """One group's guest entries → the people they are. Built once, then every
+    answer is from memory."""
+
+    def __init__(self, chat_id: int):
+        from services import identity
+        from services.rename import is_stand_in
+        p = db.ph()
+        self._guests = {g["id"]: g for g in _rows(f"SELECT * FROM guests WHERE chat_id = {p}", chat_id)}
+        self._names = {r["name_key"]: r["guest_id"] for r in _rows(
+            f"SELECT name_key, guest_id FROM guest_names WHERE chat_id = {p}", chat_id)}
+        # Every "+1" is still shown as one guest: its games go by the name.
+        self._games = {(r["rollcall_id"], r["name_key"]): r["guest_id"] for r in _rows(
+            f"SELECT g.* FROM guest_games g JOIN rollcalls r ON r.id = g.rollcall_id WHERE r.chat_id = {p}", chat_id)
+            if not is_stand_in(r["name_key"])}
+        self._links = identity.get_canonical_map(chat_id)
+
+    def _guest(self, rollcall_id, name):
+        gid = self._games.get((rollcall_id, _key(name))) or self._names.get(_key(name))
+        return gid if gid in self._guests else None
+
+    def person(self, rollcall_id, name) -> dict:
+        """{"kind": "user"|"proxy", "user_id", "proxy_name"}, merges followed —
+        the shape of services.identity.resolve_canonical."""
+        gid, been = self._guest(rollcall_id, name), set()
+        while gid in self._guests and gid not in been:
+            been.add(gid)
+            g = self._guests[gid]
+            if g["member_user_id"] is not None:
+                return {"kind": "user", "user_id": int(g["member_user_id"]), "proxy_name": None}
+            if g["merged_into_guest_id"] is None:
+                return {"kind": "proxy", "user_id": None, "proxy_name": g["name"]}
+            gid = g["merged_into_guest_id"]
+        return self._links.get((name or "").lower()) or {"kind": "proxy", "user_id": None, "proxy_name": name}
+
+    def one_of(self, names):
+        """fn(rollcall_id, name): is this entry one of these guests'?"""
+        keys = {_key(n) for n in names}
+        ids = {self._names.get(k) for k in keys} - {None}
+
+        def match(rollcall_id, name) -> bool:
+            gid = self._guest(rollcall_id, name)
+            return gid in ids if gid is not None else _key(name) in keys
+        return match
+
+
+_who_cache: dict = {}
+_CACHE_SECONDS = 20          # a write by another process (a restore) moves no write_seq
+
+
+def who(chat_id: int) -> Who:
+    """The group's Who, kept until the next write."""
+    if db.in_transaction():
+        return Who(chat_id)                          # may see rows that are never committed
+    seq, now = db.write_seq(), time.monotonic()
+    hit = _who_cache.get(chat_id)
+    if not hit or hit[0] != seq or now - hit[1] >= _CACHE_SECONDS:
+        if len(_who_cache) >= 200:
+            _who_cache.clear()
+        hit = _who_cache[chat_id] = (seq, now, Who(chat_id))
+    return hit[2]
+
+
+# ── The same numbers, counted again: through the ids, and through the names ─
 
 _RANK = {"in": 4, "waitlist": 3, "maybe": 2, "out": 1}
 
 
 def _by_id(chat_id: int) -> tuple[dict, dict]:
     """({person: numbers}, {person: label}); a person is ("member", user id)
-    or ("guest", guest id). Reads names only to look up their id."""
+    or ("guest", guest id). Reads names only to look up their id. Shares no
+    code with `Who`: it is what checks it."""
     from services.rename import is_stand_in
     p = db.ph()
     guests = {g["id"]: g for g in _rows(f"SELECT * FROM guests WHERE chat_id = {p}", chat_id)}
@@ -346,6 +417,31 @@ def _by_id(chat_id: int) -> tuple[dict, dict]:
             gid = g["merged_into_guest_id"]
         return "guest", f"goes round in circles: {name}"
 
+    out = _count(chat_id, person)
+    return out, {w: guests[w[1]]["name"] if w[0] == "guest" and w[1] in guests else str(w[1]) for w in out}
+
+
+def _by_name(chat_id: int) -> dict:
+    """{person: numbers} with nothing but names and the admins' merges; a guest
+    is ("guest", the key of the name they go by)."""
+    links = {_key(ln["alias_proxy_name"]): ln for ln in db.list_identity_links(chat_id, status="linked")}
+
+    def person(user_id, name, game=None):
+        if user_id is not None and user_id != -1:
+            return "member", int(user_id)
+        k, been = _key(name), set()
+        while k in links and k not in been:
+            been.add(k)
+            if links[k]["canonical_user_id"] is not None:
+                return "member", int(links[k]["canonical_user_id"])
+            k = _key(links[k]["canonical_proxy_name"])
+        return "guest", k
+    return _count(chat_id, person)
+
+
+def _count(chat_id: int, person) -> dict:
+    """{person: numbers}; person(user_id, name, rollcall_id) says whose a row is."""
+    p = db.ph()
     people: dict = {}
 
     def of(who):
@@ -398,7 +494,7 @@ def _by_id(chat_id: int) -> tuple[dict, dict]:
                     "Waiting": answers["waitlist"], "Streak now": run, "Best streak": best,
                     "No-shows": d["ghosts"], "Late": len(d["late"]), "Balance": d["balance"],
                     "_games": {i for i, g in d["games"].items() if g["played"]}}
-    return out, {w: guests[w[1]]["name"] if w[0] == "guest" and w[1] in guests else str(w[1]) for w in out}
+    return out
 
 
 def _today(chat_id: int, who: tuple, label: str, balances: dict) -> dict:
@@ -422,13 +518,19 @@ def compare(chat_id: int, name_of=str) -> dict:
     balances = {(("member", int(b["user_id"])) if b["user_id"] is not None else ("guest", _key(b["member_name"]))):
                 int(b["balance"] or 0) for b in db.get_all_dues_balances(chat_id)}
     problems, n = [], 0
+    by_name = _by_name(chat_id)
     for who, got in ids.items():
+        old = by_name.pop(who if who[0] == "member" else ("guest", _key(labels[who])), None) or {}
+        problems += [f"{name_of(labels[who]) if who[0] == 'guest' else f'member {who[1]}'}: {what.strip('_')} "
+                     f"by name isn't what it is by id" for what, value in got.items() if old.get(what) != value]
         shown = _today(chat_id, who, labels[who], balances)
         name = name_of(labels[who]) if who[0] == "guest" else f"member {who[1]}"
         for what, value in shown.items():
             n += 1
             if got[what] != value:
                 problems.append(f"{name}: {what} is {value} today, {got[what]} by id")
+    problems += [f"{name_of(k[1]) if k[0] == 'guest' else f'member {k[1]}'}: has numbers by name, none by id"
+                 for k, d in by_name.items() if any(d.values())]
     problems += [f"{name_of(k[1]) if k[0] == 'guest' else k[1]}: owes {v} today, has no id"
                  for k, v in balances.items()]
     filed = {(r["rollcall_id"], r["name_key"]) for r in _rows(

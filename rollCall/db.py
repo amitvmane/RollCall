@@ -430,6 +430,10 @@ def transaction():
                 _hook_state.pending = []
 
 
+def in_transaction() -> bool:
+    return getattr(_hook_state, "txn", None) is not None
+
+
 def atomic(fn):
     """Run a (synchronous) function inside transaction()."""
     @functools.wraps(fn)
@@ -1300,7 +1304,7 @@ def create_tables():
         """)
 
         # Permanent guest ids (services/guest_ids): written with every guest
-        # entry, read by nothing but the nightly audit yet.
+        # entry; games are counted by them.
         cursor.execute(f"""
             CREATE TABLE IF NOT EXISTS guests (
                 id                   {serial},
@@ -5021,13 +5025,10 @@ def get_streaks_for(chat_id: int, user_ids=(), proxy_names=()) -> Dict:
                 )
                 played.update((row[0] if not isinstance(row, dict) else row['id']) for row in cursor.fetchall())
             if proxy_names:
-                cursor.execute(
-                    f"SELECT r.id FROM proxy_users p JOIN rollcalls r ON r.id = p.rollcall_id "
-                    f"WHERE r.chat_id = {ph} AND {_completed_sql('r')} AND {_proxy_played_sql('p', 'r')} "
-                    f"AND LOWER(p.name) IN ({','.join(['LOWER(' + ph + ')'] * len(proxy_names))})",
-                    (chat_id, *proxy_names),
-                )
-                played.update((row[0] if not isinstance(row, dict) else row['id']) for row in cursor.fetchall())
+                from services import guest_ids
+                theirs = guest_ids.who(chat_id).one_of(proxy_names)
+                played.update(g["id"] for g in _guest_game_rows(cursor, chat_id)
+                              if g["played"] and theirs(g["id"], g["name"]))
         run = best = 0
         for gid in games:
             run = run + 1 if gid in played else 0
@@ -5133,6 +5134,25 @@ def get_user_game_breakdown(chat_id: int, user_id: int) -> Dict:
 _ANSWER_RANK = {'in': 4, 'waitlist': 3, 'maybe': 2, 'out': 1}
 
 
+def _each_game_once(rows) -> Dict:
+    """One person's (game id, status, played) rows → their record."""
+    games: Dict = {}
+    for gid, status, played in rows:
+        g = games.setdefault(gid, {'played': False, 'answer': None})
+        g['played'] = g['played'] or bool(played)
+        if _ANSWER_RANK.get(status, 0) > _ANSWER_RANK.get(g['answer'], 0):
+            g['answer'] = status
+    out = dict(_ZERO_GAMES)
+    out['total_rollcalls'] = len(games)
+    out['attended'] = sum(1 for g in games.values() if g['played'])
+    for g in games.values():
+        key = {'in': 'total_in', 'out': 'total_out', 'maybe': 'total_maybe',
+               'waitlist': 'total_waitlist'}.get(g['answer'])
+        if key:
+            out[key] += 1
+    return out
+
+
 def get_person_game_breakdown(chat_id: int, user_ids=(), proxy_names=()) -> Dict:
     """One PERSON's record across all their identities (member ids and guest
     names merged into them), each completed game counted ONCE — the same
@@ -5148,41 +5168,34 @@ def get_person_game_breakdown(chat_id: int, user_ids=(), proxy_names=()) -> Dict
     try:
         with _cursor() as cursor:
             p = ph()
-            parts, params = [], []
+            rows = []
             if user_ids:
-                parts.append(
+                cursor.execute(
                     f"SELECT r.id, u.status, CASE WHEN {_user_played_sql('u', 'r')} THEN 1 ELSE 0 END "
                     f"FROM users u JOIN rollcalls r ON u.rollcall_id = r.id "
                     f"WHERE r.chat_id = {p} AND {_completed_sql('r')} "
-                    f"AND u.user_id IN ({','.join([p] * len(user_ids))})")
-                params += [chat_id, *user_ids]
+                    f"AND u.user_id IN ({','.join([p] * len(user_ids))})", (chat_id, *user_ids))
+                rows += [tuple(r.values()) if isinstance(r, dict) else tuple(r) for r in cursor.fetchall()]
             if proxy_names:
-                parts.append(
-                    f"SELECT r.id, pu.status, CASE WHEN {_proxy_played_sql('pu', 'r')} THEN 1 ELSE 0 END "
-                    f"FROM proxy_users pu JOIN rollcalls r ON pu.rollcall_id = r.id "
-                    f"WHERE r.chat_id = {p} AND {_completed_sql('r')} "
-                    f"AND LOWER(pu.name) IN ({','.join([f'LOWER({p})'] * len(proxy_names))})")
-                params += [chat_id, *proxy_names]
-            cursor.execute(" UNION ALL ".join(parts), params)
-            games: Dict = {}
-            for row in cursor.fetchall():
-                gid, status, played = (list(row.values()) if isinstance(row, dict) else list(row))[:3]
-                g = games.setdefault(gid, {'played': False, 'answer': None})
-                g['played'] = g['played'] or bool(played)
-                if _ANSWER_RANK.get(status, 0) > _ANSWER_RANK.get(g['answer'], 0):
-                    g['answer'] = status
-            out = dict(_ZERO_GAMES)
-            out['total_rollcalls'] = len(games)
-            out['attended'] = sum(1 for g in games.values() if g['played'])
-            for g in games.values():
-                key = {'in': 'total_in', 'out': 'total_out', 'maybe': 'total_maybe',
-                       'waitlist': 'total_waitlist'}.get(g['answer'])
-                if key:
-                    out[key] += 1
-            return out
+                from services import guest_ids
+                theirs = guest_ids.who(chat_id).one_of(proxy_names)
+                rows += [(g["id"], g["status"], g["played"]) for g in _guest_game_rows(cursor, chat_id)
+                         if theirs(g["id"], g["name"])]
+            return _each_game_once(rows)
     except Exception:
         logging.exception("get_person_game_breakdown failed")
         return dict(_ZERO_GAMES)
+
+
+def _guest_game_rows(cursor, chat_id: int) -> List[Dict]:
+    """Every guest entry on this chat's completed games: {id (the game's),
+    name, status, played}. Whose each one is: services.guest_ids.who."""
+    cursor.execute(
+        f"SELECT r.id, pu.name, pu.status, CASE WHEN {_proxy_played_sql('pu', 'r')} THEN 1 ELSE 0 END "
+        f"FROM proxy_users pu JOIN rollcalls r ON pu.rollcall_id = r.id "
+        f"WHERE r.chat_id = {ph()} AND {_completed_sql('r')} AND pu.name IS NOT NULL", (chat_id,))
+    return [dict(zip(("id", "name", "status", "played"), list(r.values()) if isinstance(r, dict) else r))
+            for r in cursor.fetchall()]
 
 
 def _proxy_played_sql(p: str = "p", r: str = "r") -> str:
@@ -5382,24 +5395,17 @@ def _attendance_board(chat_id: int) -> Optional[List[Dict]]:
             """, (chat_id,))
             real_rows = cursor.fetchall()
 
-            # Proxies — derived entirely from proxy_users because they have no
-            # user_stats counter row. Per-row metrics: attended = COUNT where
-            # status='in', total_rc = COUNT (any status), in/out/maybe = COUNT
-            # of each. proxy_users is UNIQUE(rollcall_id, name) so each row
-            # counts at most once per rollcall.
-            cursor.execute(f"""
-                SELECT pu.name,
-                       SUM(CASE WHEN {_proxy_played_sql('pu', 'r')} THEN 1 ELSE 0 END) AS attended,
-                       COUNT(*) AS total_rc,
-                       SUM(CASE WHEN pu.status = 'in'    THEN 1 ELSE 0 END) AS total_in,
-                       SUM(CASE WHEN pu.status = 'out'   THEN 1 ELSE 0 END) AS total_out,
-                       SUM(CASE WHEN pu.status = 'maybe' THEN 1 ELSE 0 END) AS total_maybe
-                FROM proxy_users pu
-                JOIN rollcalls r ON pu.rollcall_id = r.id
-                WHERE r.chat_id = {ph} AND {_completed_sql('r')}
-                GROUP BY pu.name
-            """, (chat_id,))
-            proxy_rows = cursor.fetchall()
+            # Guests — each entry goes to the person it is (services/guest_ids),
+            # whatever name it was written under.
+            from services import guest_ids
+            who = guest_ids.who(chat_id)
+            guests: Dict[tuple, Dict] = {}
+            for g in _guest_game_rows(cursor, chat_id):
+                c = who.person(g["id"], g["name"])
+                key = ("real", c["user_id"]) if c["kind"] == "user" else ("proxy", (c["proxy_name"] or "").casefold())
+                person = guests.setdefault(key, {"canonical": c, "names": set(), "rows": []})
+                person["names"].add(g["name"])
+                person["rows"].append((g["id"], g["status"], g["played"]))
 
             # Real-user display names — latest first_name/username per user_id
             # from ended rollcalls. Filtered by is_active so we don't pull
@@ -5452,39 +5458,24 @@ def _attendance_board(chat_id: int) -> Optional[List[Dict]]:
                     'total_out':       int((r['total_out']   if isinstance(r, dict) else r[4]) or 0),
                     'total_maybe':     int((r['total_maybe'] if isinstance(r, dict) else r[5]) or 0),
                 })
-            for r in proxy_rows:
-                name = r['name'] if isinstance(r, dict) else r[0]
-                unified.append({
-                    'kind':            'proxy',
-                    'user_id':         None,
-                    'proxy_name':      name,
-                    'display_name':    name,
-                    'username':        None,
-                    'attended':        int((r['attended']    if isinstance(r, dict) else r[1]) or 0),
-                    'total_rollcalls': int((r['total_rc']    if isinstance(r, dict) else r[2]) or 0),
-                    'total_in':        int((r['total_in']    if isinstance(r, dict) else r[3]) or 0),
-                    'total_out':       int((r['total_out']   if isinstance(r, dict) else r[4]) or 0),
-                    'total_maybe':     int((r['total_maybe'] if isinstance(r, dict) else r[5]) or 0),
-                })
+            for person in guests.values():
+                unified.append({'kind': 'proxy', 'user_id': None, 'proxy_name': person["canonical"]["proxy_name"],
+                                'canonical': person["canonical"], 'names': person["names"],
+                                **_each_game_once(person["rows"])})
 
             # Fold merged identity aliases into one combined entry before
             # ranking — a proxy merged into a real user (or into another
             # proxy) must show as a single participant, not two. See
             # services/identity.py.
             from services import identity as identity_svc
-            # Batch-fetched once instead of one get_identity_link query per
-            # proxy row below — see get_canonical_map.
-            canonical_map = identity_svc.get_canonical_map(chat_id)
             collapsed: Dict[tuple, Dict] = {}
             for entry in unified:
                 canonical = (identity_svc.resolve_canonical(chat_id, user_id=entry['user_id'])
-                             if entry['kind'] == 'real'
-                             else canonical_map.get((entry['proxy_name'] or '').lower(),
-                                                     {"kind": "proxy", "user_id": None, "proxy_name": entry['proxy_name']}))
+                             if entry['kind'] == 'real' else entry['canonical'])
                 if canonical['kind'] == 'user':
                     key = ('real', canonical['user_id'])
                 else:
-                    key = ('proxy', (canonical['proxy_name'] or '').lower())
+                    key = ('proxy', (canonical['proxy_name'] or '').casefold())
 
                 if key not in collapsed:
                     if canonical['kind'] == 'user':
@@ -5500,7 +5491,7 @@ def _attendance_board(chat_id: int) -> Optional[List[Dict]]:
                         'attended': 0, 'total_rollcalls': 0, 'total_in': 0, 'total_out': 0, 'total_maybe': 0,
                     }
                 bucket = collapsed[key]
-                bucket.setdefault('_ids', []).append((entry['kind'], entry['user_id'], entry['proxy_name']))
+                bucket.setdefault('_ids', []).append((entry['kind'], entry['user_id'], entry.get('names') or ()))
                 bucket['attended'] += entry['attended']
                 bucket['total_rollcalls'] += entry['total_rollcalls']
                 bucket['total_in'] += entry['total_in']
@@ -5510,11 +5501,11 @@ def _attendance_board(chat_id: int) -> Optional[List[Dict]]:
             for bucket in unified:
                 ids = bucket.pop('_ids', [])
                 if len(ids) > 1:
-                    # One person under several names: two of them on the same
-                    # game is still one game (get_person_game_breakdown).
+                    # A member's own votes and a guest's games that are theirs:
+                    # both on one game is still one game (get_person_game_breakdown).
                     g = get_person_game_breakdown(
                         chat_id, [u for k, u, _n in ids if k == 'real'],
-                        [n for k, _u, n in ids if k == 'proxy'])
+                        [n for _k, _u, names in ids for n in names])
                     bucket.update(attended=g['attended'], total_rollcalls=g['total_rollcalls'],
                                   total_in=g['total_in'], total_out=g['total_out'],
                                   total_maybe=g['total_maybe'])

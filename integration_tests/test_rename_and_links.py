@@ -297,6 +297,8 @@ class TestSplit(_Base):
         self.assertIn(("+1", 3, 3), before)
         db.merge_identity_link(CHAT_ID, "+1", canonical_proxy_name=self.NEW, created_by=1, created_by_name="Boss")
         db.mark_link_renamed(CHAT_ID, "+1")
+        from services import guest_ids
+        guest_ids.build_all()                                           # as this build does when it starts
         self.assertIn((self.NEW, 3, 3), year()[0])                      # what the older build did
         await self._split(self.NEW, "+1", plus[:2])
         want = sorted([p for p in before if p[0] != "+1"] + [("+1", 2, 2), (self.NEW, 1, 1)])

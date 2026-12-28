@@ -312,16 +312,20 @@ rows. A new per-game table keyed on a guest's name joins it.
 A stand-in ("+1", `is_stand_in`) is a different person each game: renaming it
 names one game's guest and leaves no link.
 
-Permanent guest ids (`services/guest_ids`, branch `feat/guest-ids`, step 2):
+Permanent guest ids (`services/guest_ids`, branch `feat/guest-ids`, step 3):
 `guests` / `guest_names` / `guest_games` sit beside the names; every write that
-names a guest files the id with it, no screen reads them yet. A new "+1" gets an
-id of its own each game. Rules: a db.py writer of a guest's name calls
+names a guest files the id with it. A new "+1" gets an id of its own each game.
+Games (stats card, leaderboard, streaks, reviews) are counted by id:
+`guest_ids.who(chat_id)` says whose an entry is (cached until the next write;
+an entry without an id is read by its name) — never match a game's guest by
+name in SQL. Money, no-shows and late marks still go by name, and all "+1"
+games are still shown as one guest. Rules: a db.py writer of a guest's name calls
 `_guest_id(cursor, "seen"|"unseen"|"refiled", …)`; anything that changes who a
 name is ends with `guest_ids.follow` in the same transaction (or
 `@guest_ids.followed`). After either, `build` (run for every group at start)
 must have nothing to write — the random test checks it. A failure is logged and
 undone alone, never the vote. The nightly audit recounts every number through
-the ids. `scripts/guest_ids_check.py` does it on a copy and lists the guests
+the ids and through the names, sharing no code with `who`. `scripts/guest_ids_check.py` does it on a copy and lists the guests
 only the owner can place. Never guess those.
 
 ## Links from Telegram to the web page

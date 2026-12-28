@@ -34,6 +34,9 @@ class _Dues(_Hub):
     async def asyncSetUp(self):
         await super().asyncSetUp()
         db.set_system_config(f"dues_reminded:{CHAT_ID}", "")
+        self.h._follow_reminder(CHAT_ID, None)
+        self.addCleanup(db.set_system_config, f"dues_reminded:{CHAT_ID}", "")
+        self.addCleanup(self.h._follow_reminder, CHAT_ID, None)
 
     def labels(self):
         return list(self.screen()[1])
@@ -555,6 +558,78 @@ class TestReminder(_Dues):
         db.set_system_config(f"dues_reminded:{CHAT_ID}", ago.isoformat())
         self.assertFalse((await self.h.send_dues_reminder(CHAT_ID, weekly=True))["sent"])
         self.assertTrue((await self.h.send_dues_reminder(CHAT_ID))["sent"])
+
+    async def _reminded(self):
+        """Three people owe and were reminded; returns the post's id."""
+        import live_sync
+        live_sync._last_rev.clear()
+        for u, amount in ((A, 100), (B, 200), (C, 300)):
+            charge(u, amount)
+        self.quiet()
+        await self.h.send_dues_reminder(CHAT_ID)
+        get_mock_bot().edit_message_text.reset_mock()
+        return self.h._reminders[CHAT_ID][0]
+
+    async def _edits(self):
+        """What the next pass changes on a reminder: [(message id, text, buttons)].
+        (Live messages of earlier tests may be redrawn in the same pass.)"""
+        import live_sync
+        edits = get_mock_bot().edit_message_text
+        edits.reset_mock()
+        await live_sync.sync_chat(CHAT_ID)
+        return [(c.args[2], c.args[0], c.kwargs["reply_markup"]) for c in edits.call_args_list
+                if "Dues reminder" in c.args[0] or "Everyone is settled up" in c.args[0]]
+
+    async def test_whoever_pays_comes_off_the_reminder(self):
+        mid = await self._reminded()
+        self.assertEqual(await self._edits(), [])                # nothing changed yet
+        sent = self.sent_count()
+        paid(A)                                                  # as the web page or /mark_paid does
+        (m, text, kb), = await self._edits()
+        self.assertEqual(m, mid)
+        self.assertNotIn("User1", text)
+        self.assertIn("2 people owe ₹500", text)
+        self.assertIn("User2](tg://user?id=", text)
+        self.assertTrue(self._buttons_of(kb))
+        paid(B, 50)
+        (_, text, _), = await self._edits()                      # a part payment: what is left
+        self.assertIn("₹150", text)
+        paid(B)
+        dues_svc.waive(CHAT_ID, C["first_name"], 300, "ok", 1, "Admin", known_identity=C["id"])
+        (_, text, kb), = await self._edits()
+        self.assertIn("Everyone is settled up", text)
+        self.assertEqual(self._buttons_of(kb), [])
+        charge(A, 100)
+        self.assertEqual(await self._edits(), [])                # done with; the next reminder is its own
+        self.assertEqual(self.sent_count(), sent)                # edits only: nobody pinged again
+
+    def _buttons_of(self, kb):
+        from bot_state import markup_sig
+        return [x for x in ("duespay:paid", "duespay:me") if x in markup_sig(kb)]
+
+    async def test_only_the_latest_reminder_is_followed_also_after_a_restart(self):
+        first = await self._reminded()
+        db.set_system_config(f"dues_reminded:{CHAT_ID}", "")
+        await self.h.send_dues_reminder(CHAT_ID)
+        second = self.h._reminders[CHAT_ID][0]
+        self.assertNotEqual(first, second)
+        self.h._reminders.clear()                                # restart
+        paid(A)
+        self.h.restore_reminders()
+        (m, text, _), = await self._edits()
+        self.assertEqual(m, second)
+        self.assertNotIn("User1", text)
+
+    async def test_a_deleted_reminder_is_not_posted_again(self):
+        await self._reminded()
+        sent = self.sent_count()
+        paid(A)
+        with patch.object(get_mock_bot(), "edit_message_text", side_effect=Exception("message to edit not found")):
+            await self.h.sync_reminder(CHAT_ID)
+        self.assertNotIn(CHAT_ID, self.h._reminders)
+        self.h.restore_reminders()
+        self.assertNotIn(CHAT_ID, self.h._reminders)
+        self.assertEqual(self.sent_count(), sent)
 
     async def test_nobody_owes_nothing_sent(self):
         self.quiet()

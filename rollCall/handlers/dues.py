@@ -36,7 +36,7 @@ import db as _db
 from bot_state import (
     bot, reply_error, _log_task_exc, send_md_fallback, _esc_md,
     safe_edit_markup, safe_edit_text, _pending_subsidy_input, _prune_pending,
-    _pending_live, is_chat_admin,
+    _pending_live, is_chat_admin, markup_sig,
 )
 from exceptions import (
     duesGameAlreadyClosed, duesNothingToClose, duesTooMuch,
@@ -47,7 +47,7 @@ from rollcall_manager import manager
 from services import dues as dues_svc
 from services import rollcalls as rollcalls_svc
 from services.common import find_rollcall_index
-from utils.text import parse_rc_suffix as _parse_rc_suffix
+from utils.text import parse_rc_suffix as _parse_rc_suffix, split_for_telegram
 from handlers.lifecycle import _post_end_cleanup
 import money as _money
 from handlers import dues_hub as _hub
@@ -2341,13 +2341,13 @@ async def send_dues_reminder(cid: int, weekly: bool = False) -> dict:
     if ago is not None and 0 <= ago < (48 if weekly else dues_svc.REMIND_GAP_HOURS):
         return {"sent": False, "owed": owed, "hours_ago": ago}
     dues_svc.stamp_reminded(cid)        # before sending: a retry must not ping twice
-    from telebot.types import InlineKeyboardMarkup
-    from handlers.payment_panel import member_buttons
     from identity_space import is_local_chat
     if not is_local_chat(cid):
-        kb = InlineKeyboardMarkup(row_width=2)
-        member_buttons(kb, cid)
-        await send_md_fallback(cid, result["announcement"], reply_markup=kb)
+        text, kb = _reminder_view(cid, result)
+        sent = await send_md_fallback(cid, text, reply_markup=kb)
+        # Too long for one message: it went out in parts, and stays as posted.
+        whole = sent is not None and len(split_for_telegram(text)) == 1
+        _follow_reminder(cid, sent.message_id if whole else None, (text, markup_sig(kb)))
     from services import push as push_svc
 
     async def others():
@@ -2355,6 +2355,61 @@ async def send_dues_reminder(cid: int, weekly: bool = False) -> dict:
             await push_svc.notify_users(cid, [who], "🔔 Dues reminder", text, tag="dues")
     _spawn(others())
     return {"sent": True, "owed": owed, "hours_ago": None}
+
+
+_REMINDER_KEY = "dues_reminder_post:"    # + chat id → message id of the last reminder
+_reminders: dict = {}                    # chat id → [message id, what it shows]
+
+
+def _reminder_view(cid: int, result: dict):
+    from telebot.types import InlineKeyboardMarkup
+    from handlers.payment_panel import member_buttons
+    kb = InlineKeyboardMarkup(row_width=2)
+    member_buttons(kb, cid, owed=bool(result["members_owed"]))
+    return result["announcement"], kb
+
+
+def _follow_reminder(cid: int, mid, drawn=None) -> None:
+    """The one reminder kept up to date in this chat (None: none)."""
+    if mid is None:
+        _reminders.pop(cid, None)
+    else:
+        _reminders[cid] = [mid, drawn]
+    _db.set_system_config(f"{_REMINDER_KEY}{cid}", str(mid or ""))
+
+
+def restore_reminders() -> None:
+    """After a restart: each group's last reminder is followed again."""
+    for key, value in _db.get_system_configs(_REMINDER_KEY).items():
+        if value.isdigit():
+            _reminders.setdefault(int(key[len(_REMINDER_KEY):]), [int(value), None])
+
+
+async def sync_reminder(cid: int) -> None:
+    """Bring the last reminder in line with the dues, wherever they changed:
+    who paid is off it, a part payment shows what is left (owner, 2026-12-28).
+    An edit, so nobody is tagged again. Once everyone is settled it is done."""
+    entry = _reminders.get(cid)
+    if entry is None or not _db.get_or_create_chat(cid).get("dues_enabled"):
+        return
+    result = dues_svc.remind_dues(cid)
+    text, kb = _reminder_view(cid, result)
+    now = (text, markup_sig(kb))
+    if entry[1] == now or len(split_for_telegram(text)) > 1:
+        return
+    try:
+        await bot.edit_message_text(text, cid, entry[0], reply_markup=kb, parse_mode="Markdown")
+    except Exception as e:
+        why = str(e).lower()
+        if "message to edit not found" in why or "message_id_invalid" in why:
+            _follow_reminder(cid, None)              # deleted; never posted again, that would ping
+            return
+        if "not modified" not in why:
+            logging.warning("dues reminder not redrawn (chat=%s msg=%s): %s", cid, entry[0], e)
+            return
+    entry[1] = now
+    if not result["members_owed"] and _reminders.get(cid) is entry:
+        _follow_reminder(cid, None)
 
 
 def reminded_text(ago: float) -> str:

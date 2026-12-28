@@ -1,7 +1,7 @@
 """Telegram's live messages follow the data, whoever changed it.
 
 Messages the bot keeps up to date in a group — the rollcall panel, team
-sheets, the /dues message, "Who still owes", the penalty panel, no-show review prompts — were
+sheets, the /dues message, the dues reminder, "Who still owes", the penalty panel, no-show review prompts — were
 redrawn only by the code path that made a change. A change from another
 surface (the web page, the partner API, another admin's /mark_paid, the
 scheduler) left them showing old data until someone tapped them.
@@ -29,13 +29,14 @@ _in_flight: set = set()
 
 def _chats_with_live_views() -> set:
     from bot_state import _panel_msg_ids
-    from handlers import dues_hub, payment_panel, penalty_panel
+    from handlers import dues, dues_hub, payment_panel, penalty_panel
     from handlers.ghost import _review_msgs
     from handlers.teams import _live
     chats = {cid for (cid, _n) in list(_panel_msg_ids)}
     chats |= {cid for (cid, _r) in list(_live)}
     chats |= {cid for (cid, _m) in list(payment_panel._sessions)}
     chats |= {cid for (cid, _m) in list(dues_hub._views)}
+    chats |= set(dues._reminders)
     chats |= {cid for (cid, _m) in list(penalty_panel._sessions)}
     chats |= {cid for (cid, _r) in list(_review_msgs)}
     return chats
@@ -66,13 +67,14 @@ async def sync_chat(cid: int) -> None:
     if is_local_chat(cid):
         return
     from services import sync as sync_svc
-    from handlers import dues_hub, payment_panel, penalty_panel
+    from handlers import dues, dues_hub, payment_panel, penalty_panel
     from handlers.ghost import close_finished_reviews, _review_msgs
     from handlers.teams import _live, refresh_sheets
     await _sync_panels(cid)
     has_other = (any(k[0] == cid for k in list(_live))
                  or any(k[0] == cid for k in list(payment_panel._sessions))
                  or any(k[0] == cid for k in list(dues_hub._views))
+                 or cid in dues._reminders
                  or any(k[0] == cid for k in list(penalty_panel._sessions))
                  or any(k[0] == cid for k in list(_review_msgs)))
     if not has_other:
@@ -89,6 +91,7 @@ async def sync_chat(cid: int) -> None:
         await refresh_sheets(c, rc_id)
     await dues_hub.sync_views(cid)
     await payment_panel.sync_panels(cid)
+    await dues.sync_reminder(cid)
     await penalty_panel.sync_panels(cid)
     await close_finished_reviews(cid)
 
@@ -107,6 +110,8 @@ async def live_sync_loop(interval: float = SYNC_SECONDS) -> None:
     try:
         from handlers.payment_panel import restore_posts
         restore_posts()
+        from handlers.dues import restore_reminders
+        restore_reminders()
     except Exception:
         logging.exception("[live_sync] settled-game posts not picked up again")
     while True:

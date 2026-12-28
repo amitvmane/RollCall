@@ -402,7 +402,9 @@ Every dues reminder — weekly, `/remind_dues`, `/dues`, web — is
 under who they pay, no private messages; push/email only for people a tag can't
 reach. Not twice in `REMIND_GAP_HOURS` (12), and the Sunday one is skipped
 within 48 h of any other (`system_config dues_reminded:<chat>`). Dues switched
-on for the first time comes with the Sunday reminder on.
+on for the first time comes with the Sunday reminder on. The last reminder is
+live (`sync_reminder`, from `live_sync`; `system_config dues_reminder_post:<chat>`):
+whoever pays comes off it by an edit, until everyone is settled; never re-posted.
 
 ## /dues is one message (Telegram)
 

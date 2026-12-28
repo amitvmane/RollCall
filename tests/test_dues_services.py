@@ -219,24 +219,24 @@ class TestResolveMember(unittest.TestCase):
         services/identity.py's module docstring): without it, /mark_paid
         <old-alias> after a merge would keep forking the ledger."""
         with self._mock_active([]), \
-             patch("services.identity.resolve_canonical",
-                   return_value={"kind": "user", "user_id": 777, "proxy_name": None}):
+             patch("services.guest_ids.who", **{
+                   "return_value.person.return_value": {"kind": "user", "user_id": 777, "proxy_name": None}}):
             r = self._call(1, "Rex", dues_names=["Rex"])
         self.assertEqual(r["user_id"], 777)
         self.assertEqual(r["member_name"], "Rex")
 
     def test_merged_proxy_canonicalizes_to_another_proxy(self):
         with self._mock_active([]), \
-             patch("services.identity.resolve_canonical",
-                   return_value={"kind": "proxy", "user_id": None, "proxy_name": "Ajay"}):
+             patch("services.guest_ids.who", **{
+                   "return_value.person.return_value": {"kind": "proxy", "user_id": None, "proxy_name": "Ajay"}}):
             r = self._call(1, "Ajya", dues_names=["Ajya"])
         self.assertIsNone(r["user_id"])
         self.assertEqual(r["member_name"], "Ajay")
 
     def test_unmerged_proxy_resolves_to_itself(self):
         with self._mock_active([]), \
-             patch("services.identity.resolve_canonical",
-                   return_value={"kind": "proxy", "user_id": None, "proxy_name": "Solo"}):
+             patch("services.guest_ids.who", **{
+                   "return_value.person.return_value": {"kind": "proxy", "user_id": None, "proxy_name": "Solo"}}):
             r = self._call(1, "Solo", dues_names=["Solo"])
         self.assertIsNone(r["user_id"])
         self.assertEqual(r["member_name"], "Solo")

@@ -104,7 +104,7 @@ def _resolve_member(
 
     # 2. Ledger history — proxies with prior entries, or real users no longer active
     history = db.get_all_dues_balances(chat_id, nonzero_only=False)
-    hist_matches = [r for r in history if (r.get("member_name") or "").lower() == token_lower]
+    hist_matches = [r for r in history if (r.get("member_name") or "").casefold() == token.casefold()]
     if len(hist_matches) == 1:
         r = hist_matches[0]
         return _canonicalize_member(chat_id, r.get("user_id"), r["member_name"])
@@ -114,11 +114,16 @@ def _resolve_member(
 
     # 3. Extra known names not yet in ledger history
     if dues_names:
-        proxy_matches = [n for n in dues_names if n.lower() == token_lower]
+        proxy_matches = [n for n in dues_names if n.casefold() == token.casefold()]
         if len(proxy_matches) == 1:
             return _canonicalize_member(chat_id, None, proxy_matches[0])
         if len(proxy_matches) > 1:
             raise incorrectParameter(f"'{token}' is ambiguous in dues history.")
+
+    # 4. A name the group knows a guest by (an old one, since renamed or merged)
+    from services import guest_ids
+    if guest_ids.who(chat_id).knows(token):
+        return _canonicalize_member(chat_id, None, token)
 
     raise incorrectParameter(
         f"'{token}' not found. Use the exact first name, @username, or proxy name."
@@ -137,8 +142,8 @@ def _canonicalize_member(chat_id: int, user_id: int | None, member_name: str) ->
     and ghost-increment stay untouched)."""
     if user_id is not None:
         return {"user_id": user_id, "member_name": member_name}
-    from services.identity import resolve_canonical
-    group = resolve_canonical(chat_id, proxy_name=member_name)
+    from services import guest_ids
+    group = guest_ids.who(chat_id).person(None, member_name)
     if group["kind"] == "user":
         return {"user_id": group["user_id"], "member_name": member_name}
     return {"user_id": None, "member_name": group["proxy_name"]}
@@ -1792,6 +1797,19 @@ def payees(chat_id: int, user_id: int | None, member_name: str | None = None) ->
     return out
 
 
+def games_owed_for(chat_id: int, member_name: str) -> str:
+    """" (Turf, 5 Dec +1 more)": the games an unnamed "+1" still owes for.
+    Short: the amount follows it on a 64-letter button."""
+    from services import review
+    tz, games = review._group_tz(chat_id), []
+    for x in (x for p in payees(chat_id, None, member_name) for x in p["parts"]):
+        rc = db.get_rollcall(x["rollcall_id"]) if x["rollcall_id"] is not None else None
+        if rc:
+            day, title = review.game_day(rc, tz), (rc.get("title") or "Game")[:20]
+            games.append(f"{title}, {day.day} {day:%b}" if day else title)
+    return f" ({games[0]}{f' +{len(games) - 1} more' if len(games) > 1 else ''})" if games else ""
+
+
 def payee_name(chat_id: int, upi: str | None, receiver_name: str | None, labels: list) -> str:
     """Who to pay, in words: the collector; "the treasury (fines)" when it is
     only penalties; else the treasury or the group, whose address it is."""
@@ -2058,7 +2076,7 @@ _GAME_REIMBURSEMENT_TYPE = "reimbursement"
 def _identity_key(user_id, member_name) -> tuple:
     if user_id is not None:
         return ("u", user_id)
-    return ("n", (member_name or "").strip().lower())
+    return ("n", (member_name or "").strip().casefold())
 
 
 def _game_nets(rollcall_id: int, entry_types) -> dict:
@@ -2332,6 +2350,7 @@ def remind_dues(chat_id: int) -> dict:
     Returns {members_owed, announcement, tagged: {ids}, reach: [(id or guest
     name, text)] — people a tag can't reach (no Telegram): push/email}."""
     from identity_space import is_local_chat, is_local_user
+    from services import guest_ids
     balances = db.get_all_dues_balances(chat_id, nonzero_only=True)
     owed = [b for b in balances if b["balance"] > 0]
     m = _money.fmt
@@ -2355,7 +2374,10 @@ def remind_dues(chat_id: int) -> dict:
         else:
             who = _esc_md(label)
             reach.append((b["member_name"], b, parts))
-            owner = db.get_proxy_owner_uid(chat_id, b["member_name"])
+            # A "+1" is somebody else each game: only who brought these ones.
+            games = ({x["rollcall_id"] for p in parts for x in p["parts"]}
+                     if guest_ids.nobody({"kind": "proxy", "proxy_name": b["member_name"]}) else None)
+            owner = db.get_proxy_owner_uid(chat_id, b["member_name"], games)
             if owner is not None and here and not is_local_user(owner) and db.is_active_chat_member(chat_id, owner):
                 info = db.get_member_display_info(chat_id, owner) or {}
                 who += f" (guest of {tag(owner, info.get('first_name') or 'a member')})"
@@ -2767,14 +2789,14 @@ def penalty_addable(chat_id: int, rollcall_id: int, limit: int = 300) -> list[di
     ended OUT first (a late drop-out), then members (latest seen first), then
     the group's other guests. [{user_id, member_name, _identity, was_out,
     label, _key}]"""
-    from services.identity import get_canonical_map
+    from services import guest_ids
     from utils.names import label_namesakes
-    links = get_canonical_map(chat_id)      # one query, not one per person
+    who = guest_ids.who(chat_id)
 
     def key_of(r) -> tuple:                 # ledger_key's answer
         if r.get("proxy_name") is None:
             return ("u", r["user_id"])
-        c = links.get(r["proxy_name"].lower()) or {"kind": "proxy", "proxy_name": r["proxy_name"]}
+        c = who.person(None, r["proxy_name"])
         return ("u", c["user_id"]) if c["kind"] == "user" else _identity_key(None, c["proxy_name"])
     seen = {key_of(r) for r in db.get_rollcall_in_users(rollcall_id)}
     rows = []

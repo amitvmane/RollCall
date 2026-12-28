@@ -399,6 +399,91 @@ class TestGuestIds(LegacyGroup):
         self.assertEqual(data_audit.run_chat(CHAT_ID)["stats"], [])
         self.ok()
 
+    async def _settled(self, guests, title, by=None):
+        """A settled game of ₹300 a head; `by`: which member brought the guests."""
+        await self.start_rc(title)
+        await self.event_fee(self.msg("/event_fee 600", ADMIN_USER))
+        await self.vote_in(A)
+        for g in guests:
+            await self.set_in_for(self.msg(f"/sif {g}", by or ADMIN_USER))
+        g = self.rc().id
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
+        await dues_svc.close_game(CHAT_ID, subsidy=0, admin_uid=ADMIN_USER["id"], admin_name="Admin",
+                                  target_rollcall_id=g)
+        return g
+
+    def _owes(self):
+        return {b["member_name"]: b["balance"] for b in db.get_all_dues_balances(CHAT_ID, nonzero_only=True)}
+
+    async def test_money_follows_the_person(self):
+        await self.build()
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
+        await self._settled(["Émile"], "One")
+        await self._settled(["émile"], "Two")
+        await self._settled(["Emil"], "Three")
+        rows = db.get_dues_entries(CHAT_ID, limit=1000)
+        one = db.get_dues_balance(CHAT_ID, member_name="Emil")
+        self.assertGreater(one, 0)
+        self.assertEqual(db.get_dues_balance(CHAT_ID, member_name="ÉMILE"), 2 * one)   # was two people on SQLite
+        self.assertEqual(len([n for n in self._owes() if n.casefold() == "émile"]), 1)
+        await rename.rename(CHAT_ID, "Emile", guest="Émile", **WHO)
+        identity_svc.link_identities(CHAT_ID, "Emil", canonical_proxy_name="Emile", **WHO)
+        self.assertEqual(self._owes()["Emile"], 3 * one)
+        self.assertEqual(db.get_dues_balance(CHAT_ID, member_name="emil"), 3 * one)
+        self.assertEqual(sum(p["amount"] for p in dues_svc.payees(CHAT_ID, None, "Émile")), 3 * one)
+        self.assertEqual(db.get_dues_entries(CHAT_ID, limit=1000), rows)       # not one row was edited
+        # Paid under a name from before: it is their money.
+        dues_svc.mark_paid(CHAT_ID, "émile", ADMIN_USER["id"], "Admin", is_admin=True)
+        self.assertNotIn("Emile", self._owes())
+        self.assertEqual(db.get_dues_entries(CHAT_ID, limit=1)[0]["member_name"], "Emile")
+        # One game's penalty is theirs whichever name is picked, and only once.
+        db.upsert_penalty_tier(CHAT_ID, "late", 5000, None, None, False)
+        g = await self._game(ins=[A], guests=["Emile"], title="Four")
+        dues_svc.charge_tier(CHAT_ID, g, "late", [{"member_name": "Émile", "_identity": "Émile"}],
+                             ADMIN_USER["id"], "Admin")
+        self.assertEqual([p["key"] for p in dues_svc.standing_penalties(CHAT_ID, g)],
+                         [dues_svc.ledger_key(CHAT_ID, None, "Emil")])
+        # Merged into a member: the member's from now on.
+        identity_svc.link_identities(CHAT_ID, "Emile", canonical_user_id=B["id"], **WHO)
+        self.assertNotIn("Emile", self._owes())
+        self.assertGreaterEqual(db.get_dues_balance(CHAT_ID, user_id=B["id"]), 5000)
+        self.assertEqual(data_audit.run_chat(CHAT_ID)["money"], [])
+        self.ok()
+
+    async def test_an_accented_name_is_merged_into_one_person_only(self):
+        await self.build()
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
+        await self._game(ins=[A], guests=["Émile", "Pinto", "Quin"], title="One")
+        await self._game(ins=[A], guests=["émile"], title="Two")
+        identity_svc.link_identities(CHAT_ID, "Émile", canonical_proxy_name="Pinto", **WHO)
+        identity_svc.link_identities(CHAT_ID, "émile", canonical_proxy_name="Quin", **WHO)   # changed their mind
+        self.assertEqual([ln["canonical_proxy_name"] for ln in db.list_identity_links(CHAT_ID, status="linked")
+                          if ln["alias_proxy_name"].casefold() == "émile"], ["Quin"])
+        self.assertEqual({k: v for k, v in data_audit.run_chat(CHAT_ID).items() if v}, {})
+        self.ok()
+        identity_svc.unmerge_identity(CHAT_ID, "ÉMILE", **WHO)
+        self.assertEqual(data_audit.run_chat(CHAT_ID)["stats"], [])
+        self.ok()
+
+    async def test_a_plus_one_that_owes_says_for_which_game(self):
+        await self.build()
+        await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
+        first = await self._settled(["+1"], "Turf", by=B)
+        await self._settled(["+1"], "Box", by=C)
+        row = next(b for b in db.get_all_dues_balances(CHAT_ID) if b["member_name"] == "+1")
+        self.assertRegex(row["label"], r"^\+1 \(Turf, \d+ \w+ \+1 more\)$")
+        # Two members brought them: neither is asked for the other's guest.
+        self.assertIsNone(db.get_proxy_owner_uid(CHAT_ID, "+1", {first, first + 1}))
+        self.assertEqual(db.get_proxy_owner_uid(CHAT_ID, "+1", {first}), B["id"])
+        dues_svc.mark_paid(CHAT_ID, "+1", ADMIN_USER["id"], "Admin", amount=row["balance"] // 2, is_admin=True)
+        row = next(b for b in db.get_all_dues_balances(CHAT_ID) if b["member_name"] == "+1")
+        self.assertRegex(row["label"], r"^\+1 \(Box, \d+ \w+\)$")
+        dues_svc.mark_paid(CHAT_ID, "+1", ADMIN_USER["id"], "Admin", is_admin=True)
+        row = next(b for b in db.get_all_dues_balances(CHAT_ID) if b["member_name"] == "+1")
+        self.assertEqual((row["balance"], row["label"]), (0, "+1"))
+        self.assertEqual(data_audit.run_chat(CHAT_ID)["money"], [])
+        self.ok()
+
     async def test_it_lists_what_it_cannot_know(self):
         await self._season()
         await self.start_rc("G5")

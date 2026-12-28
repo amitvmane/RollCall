@@ -25,8 +25,9 @@ Both ways must agree: after any change `build` has nothing left to write
 alone, it never costs the vote or the payment it came with.
 
 `who` answers "whose entry is this?" for the screens. Moved to it so far: games
-(stats card, leaderboard, streaks, reviews), no-shows and late marks. Money is
-still found by name. An entry without an id is read by its name, as before.
+(stats card, leaderboard, streaks, reviews), no-shows, late marks and money (the
+ledger's rows keep the name they were written under; only whose they are is
+asked here). An entry without an id is read by its name, as before.
 
 `compare` counts every number twice more, once through the ids and once through
 the names, in code no screen uses, and lists each one where the two and what
@@ -354,19 +355,24 @@ class Who:
             gid = g["merged_into_guest_id"]
         return self._links.get((name or "").lower()) or {"kind": "proxy", "user_id": None, "proxy_name": name}
 
+    def linked(self, name) -> bool:
+        """Was this name merged or renamed into another?"""
+        return (name or "").lower() in self._links
+
+    def knows(self, name) -> bool:
+        return _key(name) in self._names
+
     def names(self, person: dict) -> list:
         """Every guest name that is this person today (as keys)."""
         return sorted(k for k in self._names if same(self.person(None, k), person))
 
     def one_of(self, names):
-        """fn(rollcall_id, name): is this entry one of these guests'?"""
-        keys = {_key(n) for n in names}
-        ids = {self._names.get(k) for k in keys} - {None}
-
-        def match(rollcall_id, name) -> bool:
-            gid = self._guest(rollcall_id, name)
-            return gid in ids if gid is not None else _key(name) in keys
-        return match
+        """fn(rollcall_id, name): is this entry one of these people's? A name
+        stands for its person: every other name they have counts too."""
+        def key(person):
+            return person["kind"], person["user_id"], _key(person["proxy_name"])
+        people = {key(self.person(None, n)) for n in names}
+        return lambda rollcall_id, name: key(self.person(rollcall_id, name)) in people
 
 
 def same(a: dict, b: dict) -> bool:

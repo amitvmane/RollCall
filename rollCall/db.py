@@ -4353,6 +4353,20 @@ def get_links_by_canonical(chat_id: int, canonical_user_id: int = None,
         return []
 
 
+def _drop_accent_twins(cursor, chat_id: int, alias_proxy_name: str) -> int:
+    """A name has one link. "Émile" and "émile" are one name, but SQLite's
+    LOWER() folds only A–Z, so both could be linked, each to someone else:
+    the newest answer replaces the other. Returns how many were dropped."""
+    p = ph()
+    cursor.execute(f"SELECT id, alias_proxy_name FROM identity_links WHERE chat_id = {p} AND status = 'linked' "
+                   f"AND LOWER(alias_proxy_name) <> LOWER({p})", (chat_id, alias_proxy_name))
+    twins = [r["id"] for r in map(dict, cursor.fetchall())
+             if r["alias_proxy_name"].casefold() == alias_proxy_name.casefold()]
+    for i in twins:
+        cursor.execute(f"DELETE FROM identity_links WHERE id = {p}", (i,))
+    return len(twins)
+
+
 def _upsert_identity_link_tx(cursor, chat_id: int, alias_proxy_name: str, *,
                               canonical_user_id: int = None,
                               canonical_proxy_name: str = None,
@@ -4360,6 +4374,7 @@ def _upsert_identity_link_tx(cursor, chat_id: int, alias_proxy_name: str, *,
     """Cursor-level body of upsert_identity_link — shared with
     merge_identity_link so the upsert and its repoint cascade can share one
     transaction. Caller owns the connection/commit."""
+    _drop_accent_twins(cursor, chat_id, alias_proxy_name)
     if db_type == 'postgresql':
         cursor.execute(
             """INSERT INTO identity_links
@@ -4491,12 +4506,13 @@ def delete_identity_link(chat_id: int, alias_proxy_name: str) -> bool:
     try:
         with _cursor(commit=True) as cursor:
             ph = '%s' if db_type == 'postgresql' else '?'
+            twins = _drop_accent_twins(cursor, chat_id, alias_proxy_name)
             cursor.execute(
                 f"""DELETE FROM identity_links
                     WHERE chat_id = {ph} AND LOWER(alias_proxy_name) = LOWER({ph}) AND status = 'linked'""",
                 (chat_id, alias_proxy_name)
             )
-            return (cursor.rowcount or 0) > 0
+            return (cursor.rowcount or 0) + twins > 0
     except Exception:
         logging.exception("delete_identity_link failed")
         raise
@@ -7752,22 +7768,26 @@ def add_dues_entry(
         raise
 
 
-# Member key: entries for real users aggregate on user_id; entries for unowned
-# proxies (user_id NULL) aggregate on LOWER(member_name).
-_DUES_MEMBER_KEY = "COALESCE(CAST(user_id AS TEXT), LOWER(member_name))"
-
-
-def _dues_identity_group(chat_id: int, user_id: int = None, member_name: str = None) -> List[tuple]:
-    """Every (user_id, member_name) key to query for one dues identity,
-    expanded through any active merge (services/identity.py) — canonical +
-    every alias. Returns just [that one identity] when unmerged. Lazy
-    import: services/identity.py imports db, so db.py can't import it back
-    at module level."""
-    from services import identity as identity_svc
-    group = identity_svc.get_alias_group(chat_id, user_id=user_id, proxy_name=member_name)
-    keys = [(group["user_id"], None)] if group["kind"] == "user" else [(None, group["proxy_name"])]
-    keys.extend((None, alias) for alias in group["aliases"])
-    return keys
+def _dues_rows_of(chat_id: int, user_id: int = None, member_name: str = None) -> tuple:
+    """(SQL condition, params) for one person's ledger rows: a member's own and
+    those of every guest name that is them; a guest's under all their names.
+    Whose a name is: services/guest_ids — the rows themselves never change."""
+    from services import guest_ids
+    who, p = guest_ids.who(chat_id), ph()
+    me = ({"kind": "user", "user_id": user_id, "proxy_name": None} if user_id is not None
+          else who.person(None, member_name))
+    with _cursor() as cursor:
+        cursor.execute(f"SELECT DISTINCT member_name FROM dues_entries WHERE chat_id = {p} AND user_id IS NULL",
+                       (chat_id,))
+        names = [n for (n,) in cursor.fetchall() if n is not None and guest_ids.same(who.person(None, n), me)]
+    conds, params = [], [chat_id]
+    if me["kind"] == "user":
+        conds.append(f"user_id = {p}")
+        params.append(me["user_id"])
+    if names:
+        conds.append(f"(user_id IS NULL AND member_name IN ({','.join([p] * len(names))}))")
+        params += names
+    return f"chat_id = {p} AND ({' OR '.join(conds) or '1 = 0'})", tuple(params)
 
 
 def _member_display_name(chat_id: int, user_id: int) -> str:
@@ -7781,25 +7801,10 @@ def get_dues_balance(chat_id: int, user_id: int = None, member_name: str = None)
     """Balance for one member's full alias group (canonical + every merged
     alias, if any). Positive = owes."""
     try:
-        ph = "%s" if db_type == "postgresql" else "?"
-        total = 0
-        for uid, mname in _dues_identity_group(chat_id, user_id=user_id, member_name=member_name):
-            with _cursor() as cursor:
-                if uid is not None:
-                    cursor.execute(
-                        f"SELECT COALESCE(SUM({_AMOUNT}), 0) FROM dues_entries"
-                        f" WHERE chat_id = {ph} AND user_id = {ph}",
-                        (chat_id, uid),
-                    )
-                else:
-                    cursor.execute(
-                        f"SELECT COALESCE(SUM({_AMOUNT}), 0) FROM dues_entries"
-                        f" WHERE chat_id = {ph} AND user_id IS NULL AND LOWER(member_name) = {ph}",
-                        (chat_id, (mname or "").lower()),
-                    )
-                row = cursor.fetchone()
-                total += int(row[0] or 0)
-        return total
+        where, params = _dues_rows_of(chat_id, user_id=user_id, member_name=member_name)
+        with _cursor() as cursor:
+            cursor.execute(f"SELECT COALESCE(SUM({_AMOUNT}), 0) FROM dues_entries WHERE {where}", params)
+            return int(cursor.fetchone()[0] or 0)
     except Exception:
         logging.exception("get_dues_balance failed")
         return 0
@@ -7820,37 +7825,35 @@ def get_all_dues_balances(chat_id: int, nonzero_only: bool = False) -> List[Dict
         with _cursor() as cursor:
             ph = "%s" if db_type == "postgresql" else "?"
             cursor.execute(
-                f"SELECT MAX(user_id) AS user_id, MAX(member_name) AS member_name,"
+                f"SELECT user_id, MAX(member_name) AS member_name,"
                 f" SUM({_AMOUNT}) AS balance"
                 f" FROM dues_entries WHERE chat_id = {ph}"
-                f" GROUP BY {_DUES_MEMBER_KEY}",
+                f" GROUP BY user_id, CASE WHEN user_id IS NULL THEN member_name END"
+                f" ORDER BY MAX(member_name)",
                 (chat_id,),
             )
             raw_rows = [dict(r) for r in cursor.fetchall()]
 
-        from services import identity as identity_svc
-        # Batch-fetched once instead of one get_identity_link query per
-        # proxy row below — see get_canonical_map.
-        canonical_map = identity_svc.get_canonical_map(chat_id)
+        from services import guest_ids
+        who = guest_ids.who(chat_id)
         merged: Dict[tuple, Dict] = {}
         for row in raw_rows:
             uid = row.get("user_id")
             mname = row.get("member_name")
-            canonical = (identity_svc.resolve_canonical(chat_id, user_id=uid) if uid is not None
-                         else canonical_map.get((mname or "").lower(),
-                                                 {"kind": "proxy", "user_id": None, "proxy_name": mname}))
+            canonical = ({"kind": "user", "user_id": uid, "proxy_name": None} if uid is not None
+                         else who.person(None, mname))
             if canonical["kind"] == "user":
                 key = ("user", canonical["user_id"])
             else:
-                key = ("proxy", (canonical["proxy_name"] or "").lower())
+                key = ("proxy", (canonical["proxy_name"] or "").casefold())
             existing = merged.get(key)
             if existing is None:
                 existing = merged[key] = {
                     "user_id": canonical["user_id"], "member_name": None,
                     "balance": 0,
                 }
-                if canonical["kind"] == "proxy" and (mname or "").lower() in canonical_map:
-                    existing["_lead"] = canonical["proxy_name"]
+            if canonical["kind"] == "proxy" and who.linked(mname):
+                existing["_lead"] = canonical["proxy_name"]
             existing["balance"] = (existing["balance"] or 0) + (row.get("balance") or 0)
             # Prefer the canonical identity's OWN raw row's stored
             # member_name over an alias's — a real user's actual ledger
@@ -7861,7 +7864,7 @@ def get_all_dues_balances(chat_id: int, nonzero_only: bool = False) -> List[Dict
             is_canonical_own_row = (
                 (canonical["kind"] == "user" and uid == canonical["user_id"])
                 or (canonical["kind"] == "proxy" and uid is None
-                    and (mname or "").lower() == (canonical["proxy_name"] or "").lower())
+                    and (mname or "").casefold() == (canonical["proxy_name"] or "").casefold())
             )
             if mname and (existing["member_name"] is None or is_canonical_own_row):
                 existing["member_name"] = mname
@@ -7885,6 +7888,11 @@ def get_all_dues_balances(chat_id: int, nonzero_only: bool = False) -> List[Dict
                 result, name=lambda r: r["member_name"], is_guest=lambda r: r["user_id"] is None,
                 username=lambda r: member_username(chat_id, r))):
             row["label"] = lab
+            # "+1" is somebody else each game: say which games are owed for.
+            if row["user_id"] is None and row["balance"] > 0 and guest_ids.nobody(
+                    {"kind": "proxy", "proxy_name": row["member_name"]}):
+                from services.dues import games_owed_for
+                row["label"] += games_owed_for(chat_id, row["member_name"])
         if nonzero_only:
             result = [r for r in result if (r["balance"] or 0) != 0]
         result.sort(key=lambda r: r["balance"] or 0, reverse=True)
@@ -7912,24 +7920,11 @@ def get_dues_entries(
                 )
                 return _money_rows(cursor.fetchall())
 
-        rows = []
-        for uid, mname in _dues_identity_group(chat_id, user_id=user_id, member_name=member_name):
-            with _cursor() as cursor:
-                if uid is not None:
-                    cursor.execute(
-                        f"SELECT * FROM dues_entries WHERE chat_id = {ph} AND user_id = {ph}"
-                        f" ORDER BY id DESC",
-                        (chat_id, uid),
-                    )
-                else:
-                    cursor.execute(
-                        f"SELECT * FROM dues_entries WHERE chat_id = {ph} AND user_id IS NULL"
-                        f" AND LOWER(member_name) = {ph} ORDER BY id DESC",
-                        (chat_id, (mname or "").lower()),
-                    )
-                rows.extend(dict(r) for r in cursor.fetchall())
-        rows.sort(key=lambda r: r["id"], reverse=True)
-        return _money_rows(rows[offset:offset + limit])
+        where, params = _dues_rows_of(chat_id, user_id=user_id, member_name=member_name)
+        with _cursor() as cursor:
+            cursor.execute(f"SELECT * FROM dues_entries WHERE {where} ORDER BY id DESC LIMIT {ph} OFFSET {ph}",
+                           (*params, limit, offset))
+            return _money_rows(cursor.fetchall())
     except Exception:
         logging.exception("get_dues_entries failed")
         return []
@@ -7950,8 +7945,10 @@ def get_dues_entries_for_rollcall(rollcall_id: int) -> List[Dict]:
         return []
 
 
-def get_proxy_owner_uid(chat_id: int, member_name: str) -> Optional[int]:
+def get_proxy_owner_uid(chat_id: int, member_name: str, rollcall_ids=None) -> Optional[int]:
     """Return the Telegram user_id of the proxy owner for member_name, if recorded.
+    With `rollcall_ids`: who brought them to those games, None unless it was one
+    member for all of them (each "+1" has its own).
 
     Looks at the most recent dues_entry for member_name whose memo matches the
     format "owner:{uid}:{name}" written by close_game for owned proxies.
@@ -7959,21 +7956,19 @@ def get_proxy_owner_uid(chat_id: int, member_name: str) -> Optional[int]:
     """
     import re as _re
     try:
+        where, params = _dues_rows_of(chat_id, member_name=member_name)
         with _cursor() as cursor:
             ph = "%s" if db_type == "postgresql" else "?"
-            cursor.execute(
-                f"SELECT memo FROM dues_entries WHERE chat_id = {ph}"
-                f" AND LOWER(member_name) = LOWER({ph})"
-                # A bare % in the text breaks psycopg2's own placeholders.
-                f" AND memo LIKE {ph}"
-                f" ORDER BY id DESC LIMIT 1",
-                (chat_id, member_name, "owner:%"),
-            )
-            row = cursor.fetchone()
-            if not row:
-                return None
-            m = _re.match(r"owner:(\d+):", dict(row)["memo"])
-            return int(m.group(1)) if m else None
+            # A bare % in the text breaks psycopg2's own placeholders.
+            cursor.execute(f"SELECT memo, rollcall_id FROM dues_entries WHERE {where} AND memo LIKE {ph}"
+                           f" ORDER BY id DESC", (*params, "owner:%"))
+            rows = [dict(r) for r in cursor.fetchall()]
+        if rollcall_ids is None:
+            rows = rows[:1]
+        else:
+            rows = [r for r in rows if r["rollcall_id"] in rollcall_ids]
+        found = {m and int(m.group(1)) for m in (_re.match(r"owner:(\d+):", r["memo"]) for r in rows)}
+        return found.pop() if len(found) == 1 else None
     except Exception:
         logging.exception("get_proxy_owner_uid failed")
         return None

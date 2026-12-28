@@ -348,6 +348,7 @@ async def merge(local_uid: int, tg_uid: int, actor_name: str, email: Optional[st
             raise incorrectParameter(" ".join(blocked))
         # All or nothing: once merged_into is set a merge can't be run again,
         # so dues left behind by a failure here would be stuck for good.
+        from services import guest_ids
         with db.transaction():
             with db._cursor(commit=True) as cursor:
                 _save_snapshot(cursor, local_uid, tg_uid)
@@ -360,6 +361,8 @@ async def merge(local_uid: int, tg_uid: int, actor_name: str, email: Optional[st
                 principals.unlink(principals.EMAIL, email)
                 if not principals.link(principals.for_telegram(tg_uid), principals.EMAIL, email):
                     raise RuntimeError("account_merge: couldn't move the email sign-in")
+            for cid in chats:               # guests merged into the old id
+                guest_ids.follow(cid)
         # Open rollcalls hold their voters in memory: reload from the rows
         # just re-keyed, inside the same locks.
         for cid in chats:

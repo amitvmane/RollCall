@@ -162,7 +162,8 @@ class TestRenamedAfterTheGame(_Dues):
         rc = await self.game()
         self.penalty(rc, "ditch")
         db.upsert_chat_member(CHAT_ID, C["id"], "User3")
-        db.merge_identity_link(CHAT_ID, "Mohn", canonical_user_id=C["id"], created_by=1, created_by_name="Admin")
+        from services import identity
+        identity.link_identities(CHAT_ID, "Mohn", canonical_user_id=C["id"], admin_user_id=1, admin_name="Admin")
         await self.check(rc, lambda: self._balance(C["id"]))
 
     async def test_member_renamed(self):

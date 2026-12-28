@@ -84,7 +84,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[1])
     ap.add_argument("db", help="SQLite backup file (read via a temporary copy)")
     ap.add_argument("--chat", type=int, help="only this chat id")
-    ap.add_argument("--only", action="append", choices=["stats", "money", "rollcalls", "admins"],
+    ap.add_argument("--only", action="append", choices=["stats", "money", "rollcalls", "admins", "guest_ids"],
                     help="only this kind of check (repeatable)")
     ap.add_argument("--names", action="store_true", help="print names instead of ids")
     ap.add_argument("--state-dir", help="record the result (last.json) and the ledger digests here")

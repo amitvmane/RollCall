@@ -27,7 +27,7 @@ import logging
 import db
 import money as _money
 
-CHECKS = ("stats", "money", "rollcalls", "admins")
+CHECKS = ("stats", "money", "rollcalls", "admins", "guest_ids")
 LEDGER_TABLES = {
     "dues_entries": ("id", "chat_id", "rollcall_id", "user_id", "member_name",
                      "entry_type", "amount", "created_at"),
@@ -373,8 +373,17 @@ def check_admins(chat_id: int, names: bool = False) -> list[str]:
     return fails
 
 
-_CHECK_FNS = {"stats": check_stats, "money": check_money,
-              "rollcalls": check_rollcalls, "admins": check_admins}
+# ── guest ids: counted through them, every number is the one people see ───
+
+def check_guest_ids(chat_id: int, names: bool = False) -> list[str]:
+    from services import guest_ids
+    if not _one("SELECT COUNT(*) FROM guests"):
+        return []                                   # a snapshot from before the ids
+    return guest_ids.compare(chat_id, str if names else _guest_tag)["problems"]
+
+
+_CHECK_FNS = {"stats": check_stats, "money": check_money, "rollcalls": check_rollcalls,
+              "admins": check_admins, "guest_ids": check_guest_ids}
 
 
 # ── ledger: append-only means yesterday's rows are still there, unchanged ─

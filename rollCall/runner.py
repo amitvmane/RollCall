@@ -1007,6 +1007,14 @@ async def main():
     except Exception:
         logger.exception("⚠️  Principal backfill failed — continuing without it")
 
+    # Guests from before the permanent ids, or left out by a failure. Writes
+    # only what is missing; in one go, or a vote could land half-way through.
+    try:
+        from services import guest_ids as _guest_ids
+        _guest_ids.build_all()
+    except Exception:
+        logger.exception("⚠️  Guest ids not filed — continuing without them")
+
     # Undo no-show marks on cancelled games (they were reviewable before
     # 10.9). Idempotent — each event is claimed once — and best-effort.
     try:

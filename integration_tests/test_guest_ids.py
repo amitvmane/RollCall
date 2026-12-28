@@ -1,8 +1,9 @@
 """
-Permanent guest ids, step 1 (services/guest_ids): worked out beside the names
-and used by nothing. On an aged group with renames, merges, splits, no-shows,
-late marks and money, every number counted through the ids must equal what the
-group sees; an id stays with its person; and the comparison must bite.
+Permanent guest ids (services/guest_ids): written with every guest entry, read
+by nothing yet. On an aged group with renames, merges, splits, no-shows, late
+marks and money, every number counted through the ids must equal what the group
+sees; an id stays with its person; what the writes filed is what working it all
+out from scratch gives; and the comparison must bite.
 """
 import asyncio
 import os
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import db
 from exceptions import incorrectParameter, parameterMissing
@@ -28,6 +30,18 @@ WHO = {"admin_user_id": ADMIN_USER["id"], "admin_name": "Admin"}
 def _ids():
     return {r["name_key"]: r["guest_id"] for r in guest_ids._rows(
         f"SELECT name_key, guest_id FROM guest_names WHERE chat_id = {db.ph()}", CHAT_ID)}
+
+
+TABLES = ("guests", "guest_names", "guest_games")
+
+
+def _all():
+    return [guest_ids._rows(f"SELECT * FROM {t} ORDER BY 1, 2") for t in TABLES]
+
+
+def _on(rollcall_id):
+    return {r["name_key"]: r["guest_id"] for r in guest_ids._rows(
+        f"SELECT name_key, guest_id FROM guest_games WHERE rollcall_id = {db.ph()}", rollcall_id)}
 
 
 def _guest(gid):
@@ -51,7 +65,9 @@ class TestGuestIds(LegacyGroup):
         return g1, g3, g4
 
     def ok(self):
+        before = _all()
         guest_ids.build(CHAT_ID)
+        self.assertEqual(before, _all())             # filed as it happened: nothing left to do
         r = guest_ids.compare(CHAT_ID)
         self.assertEqual(r["problems"], [])
         return r
@@ -90,11 +106,134 @@ class TestGuestIds(LegacyGroup):
 
     async def test_running_it_again_writes_nothing(self):
         await self._season()
-        guest_ids.build(CHAT_ID)
-        before = [guest_ids._rows(f"SELECT * FROM {t} ORDER BY 1, 2") for t in ("guests", "guest_names", "guest_games")]
-        guest_ids.build(CHAT_ID)
-        self.assertEqual(before, [guest_ids._rows(f"SELECT * FROM {t} ORDER BY 1, 2")
-                                  for t in ("guests", "guest_names", "guest_games")])
+        for t in TABLES:                             # a group from before the ids: all from its history
+            _exec(f"DELETE FROM {t}")
+        self.assertIn("without an id", "\n".join(guest_ids.compare(CHAT_ID)["problems"]))
+        self.assertEqual(guest_ids.build_all(), 0)
+        self.assertEqual(guest_ids.compare(CHAT_ID)["problems"], [])
+        self.ok()
+
+    async def test_every_plus_one_is_someone_else(self):
+        g1, *_ = await self._season()
+        g2 = guest_ids._rows("SELECT id FROM rollcalls WHERE title = 'G2'")[0]["id"]
+        self.assertEqual(_on(g1)["mohn"], _on(g2)["mohn"])
+        one, two = _on(g1)["+1"], _on(g2)["+1"]
+        self.assertEqual(len({one, two, _ids()["+1"]}), 3)
+
+        # An admin says who it was: the id goes along, and stays with them.
+        await rename.rename(CHAT_ID, "Tariq", guest="+1", **WHO)
+        self.ok()
+        self.assertEqual((_ids()["tariq"], _on(g2)), (two, {**_on(g2), "tariq": two}))
+        self.assertEqual(_guest(two)["name"], "Tariq")
+        self.assertEqual(_on(g1)["+1"], one)
+        # The other one was Tariq too: that id points at his.
+        await rename.rename(CHAT_ID, "Tariq", guest="+1", **WHO)
+        self.ok()
+        self.assertEqual(_on(g1)["tariq"], two)
+        self.assertEqual(_guest(one)["merged_into_guest_id"], two)
+        # The next "+1" is nobody we know.
+        g5 = await self._game(ins=[A], guests=["+1", "tariq"], title="G5")
+        self.ok()
+        self.assertNotIn(_on(g5)["+1"], (one, two))
+        self.assertEqual(_on(g5)["tariq"], two)
+
+    async def test_merging_plus_one_and_undoing_it_keeps_the_ids(self):
+        g1, *_ = await self._season()
+        one = _on(g1)["+1"]
+        identity_svc.link_identities(CHAT_ID, "+1", canonical_proxy_name="Zubin", **WHO)
+        self.ok()
+        g5 = await self._game(ins=[A], guests=["+1"], title="G5")
+        self.ok()
+        for g in (g1, g5):
+            self.assertEqual(_guest(_on(g)["+1"])["merged_into_guest_id"], _ids()["+1"])
+        five = _on(g5)["+1"]
+        identity_svc.unmerge_identity(CHAT_ID, "+1", **WHO)
+        self.ok()
+        self.assertEqual((_on(g1)["+1"], _on(g5)["+1"]), (one, five))
+        self.assertIsNone(_guest(five)["merged_into_guest_id"])
+
+    async def test_taken_off_and_added_again(self):
+        await self.start_rc("G1")
+        rc = self.rc().id
+        for n in ("Mohn", "+1"):
+            await self.set_in_for(self.msg(f"/sif {n}", ADMIN_USER))
+        was = _on(rc)
+        for n in ("Mohn", "+1"):
+            self.assertTrue(db.delete_user_by_name(rc, n))
+        self.assertEqual(_on(rc), {})
+        self.ok()
+        for n in ("mohn", "+1"):
+            db.add_or_update_proxy_user(rc, n, "in")
+        self.ok()
+        self.assertEqual(_on(rc)["mohn"], was["mohn"])
+        self.assertNotIn(_on(rc)["+1"], was.values())      # an id is never used again
+        self.assertTrue(db.delete_user_by_id(rc, "+1"))
+        self.assertNotIn("+1", _on(rc))
+        self.ok()
+
+    async def test_a_failure_never_costs_the_vote_or_the_payment(self):
+        await self.start_rc("G1")
+        rc = self.rc().id
+
+        def broken(cur, chat_id, name, into=None):
+            cur.execute(f"INSERT INTO guests (chat_id, name) VALUES ({db.ph()}, 'half')", (chat_id,))
+            raise RuntimeError("disk")
+        with patch.object(guest_ids, "_new_guest", broken), self.assertLogs(level="ERROR"):
+            await self.set_in_for(self.msg("/sif Mohn", ADMIN_USER))
+            db.add_dues_entry(CHAT_ID, None, None, "Zubin", "adjustment", 100, None, 1, "Admin")
+            await rename.rename(CHAT_ID, "Mohn K", guest="Mohn", **WHO)
+        self.assertEqual([r["name"] for r in guest_ids._rows("SELECT name FROM proxy_users")], ["Mohn K"])
+        self.assertEqual(db.get_dues_balance(CHAT_ID, member_name="Zubin"), 100)
+        self.assertEqual(_all(), [[], [], []])               # undone whole, not half
+        guest_ids.build_all()
+        self.assertEqual(guest_ids.compare(CHAT_ID)["problems"], [])
+        self.assertEqual(set(_ids()), {"mohn", "mohn k", "zubin"})
+        self.assertIn("mohn k", _on(rc))
+
+    async def test_merged_accounts_and_double_spellings_are_followed(self):
+        import identity_space
+        from services import account_merge, principals
+        await self._season()
+        uid = identity_space.local_user_id(principals.get_or_create("email", "someone@example.com"))
+        db.upsert_chat_member(CHAT_ID, uid, "Someone", None)
+        identity_svc.link_identities(CHAT_ID, "Zubi", canonical_user_id=uid, **WHO)
+        self.assertEqual(_guest(_ids()["zubi"])["member_user_id"], uid)
+        await account_merge.merge(uid, A["id"], "Admin")
+        self.assertEqual(_guest(_ids()["zubi"])["member_user_id"], A["id"])
+        self.ok()
+        await self.start_rc("G5")
+        db.add_or_update_proxy_user(self.rc().id, "Mohn ", "in")      # as old entries can be
+        self.assertIsNone(_guest(_ids()["mohn "])["merged_into_guest_id"])
+        identity_svc.list_all_identities(CHAT_ID)
+        ids = _ids()
+        self.assertIn(True, [_guest(ids[a])["merged_into_guest_id"] == ids[b]
+                             for a, b in (("mohn", "mohn "), ("mohn ", "mohn"))])
+        self.ok()
+
+    async def test_only_the_services_that_follow_change_who_a_name_is(self):
+        import re
+        writes = re.compile(r"db\.(merge_identity_link|upsert_identity_link|delete_identity_link|repoint_links|"
+                            r"mark_link_renamed)\(|(INTO|UPDATE|DELETE FROM) (identity_links|proxy_users)\b")
+        found = set()
+        for folder, _, files in os.walk(os.path.join(ROOT, "rollCall")):
+            for f in files:
+                if f.endswith(".py"):
+                    with open(os.path.join(folder, f), encoding="utf-8") as fh:
+                        if writes.search(fh.read()):
+                            found.add(f)
+        self.assertEqual(found, {"db.py", "identity.py", "rename.py"})
+
+    async def test_the_nightly_audit_checks_the_ids_and_names_nobody(self):
+        import data_audit
+        g1, *_ = await self._season()
+        self.assertEqual(data_audit.run_chat(CHAT_ID, only=("guest_ids",)), {"guest_ids": []})
+        _exec("DELETE FROM guest_games WHERE rollcall_id = ? AND name_key = 'mohn'", g1)
+        found = "\n".join(data_audit.run_chat(CHAT_ID, only=("guest_ids",))["guest_ids"])
+        self.assertIn(f"on game {g1} without an id", found)
+        self.assertNotIn("mohn", found.lower())
+        for t in TABLES:                             # a snapshot from before the ids is no fault
+            _exec(f"DELETE FROM {t}")
+        self.assertEqual(data_audit.run_chat(CHAT_ID, only=("guest_ids",)), {"guest_ids": []})
 
     async def test_a_wrong_id_is_caught(self):
         g1, *_ = await self._season()
@@ -180,6 +319,12 @@ class TestRandomGuestLives(LegacyGroup):
                 elif rnd.random() < .3:
                     db.set_late_arrival(CHAT_ID, rc, "p" + n.lower(), None, n, 1)
 
+        def remove():
+            rc = rnd.choice(games)
+            rows = guest_ids._rows(f"SELECT name FROM proxy_users WHERE rollcall_id = {db.ph()} ORDER BY name", rc)
+            if rows:
+                db.delete_user_by_name(rc, rnd.choice(rows)["name"])
+
         def money():
             rc = rnd.choice(games)
             for n in on(rc):
@@ -205,7 +350,7 @@ class TestRandomGuestLives(LegacyGroup):
         for _ in range(3):
             await play()
         for i in range(45):
-            act = rnd.choice((play, mark, money, money, merge, unmerge, renamed, renamed, split, split))
+            act = rnd.choice((play, mark, remove, money, money, merge, unmerge, renamed, renamed, split, split))
             try:
                 r = act()
                 if r is not None:
@@ -213,7 +358,9 @@ class TestRandomGuestLives(LegacyGroup):
                 done.add(act.__name__)
             except (incorrectParameter, parameterMissing):
                 pass
+            before = _all()
             guest_ids.build(CHAT_ID)
+            self.assertEqual(before, _all(), f"seed {seed} step {i} {act.__name__}: not filed as it happened")
             self.assertEqual(guest_ids.compare(CHAT_ID)["problems"], [], f"seed {seed} step {i} {act.__name__}")
         return done
 
@@ -222,4 +369,4 @@ class TestRandomGuestLives(LegacyGroup):
         for seed in range(int(os.environ.get("GUEST_SEEDS", "3"))):
             with self.subTest(seed=seed):
                 done |= await self.life(seed)
-        self.assertEqual(done, {"play", "mark", "money", "merge", "unmerge", "renamed", "split"})
+        self.assertEqual(done, {"play", "mark", "remove", "money", "merge", "unmerge", "renamed", "split"})

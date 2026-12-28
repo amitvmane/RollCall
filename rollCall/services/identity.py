@@ -40,6 +40,7 @@ from typing import Optional
 import db
 from exceptions import incorrectParameter, parameterMissing
 from rollcall_manager import manager
+from services import guest_ids
 
 _MAX_ALIAS_LEN = 40  # matches services/proxy.py's _MAX_PROXY_NAME_LEN
 _SUGGEST_THRESHOLD = 2  # tighter than services/ghost.py's find_ghost_record's 3 —
@@ -253,6 +254,7 @@ def list_identity_groups(chat_id: int) -> list[dict]:
     return result
 
 
+@guest_ids.followed
 def link_identities(chat_id: int, alias_proxy_name: str, *,
                      canonical_user_id: Optional[int] = None,
                      canonical_proxy_name: Optional[str] = None,
@@ -320,6 +322,7 @@ def link_identities(chat_id: int, alias_proxy_name: str, *,
     return get_alias_group(chat_id, user_id=final_user_id, proxy_name=final_proxy_name)
 
 
+@guest_ids.followed
 def unmerge_identity(chat_id: int, alias_proxy_name: str, *,
                       admin_user_id: int, admin_name: str) -> dict:
     """Delete this alias's own link row. Sibling aliases in the same group
@@ -371,9 +374,15 @@ def _auto_merge_exact_duplicates(chat_id: int) -> None:
             continue
         key = " ".join(name.split()).lower()
         groups.setdefault(key, []).append(name)
+    groups = {k: v for k, v in groups.items() if len(v) > 1}
+    if not groups:
+        return
+    _link_variants(chat_id, groups, standalone_lower)
+
+
+@guest_ids.followed
+def _link_variants(chat_id: int, groups: dict, standalone_lower: set) -> None:
     for variants in groups.values():
-        if len(variants) < 2:
-            continue
         variants = sorted(variants)  # deterministic canonical pick
         # A standalone variant is an admin-confirmed real person, so it wins
         # the canonical slot outright rather than letting sort order decide —

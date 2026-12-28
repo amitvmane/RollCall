@@ -30,6 +30,7 @@ from typing import Optional
 import db
 from exceptions import incorrectParameter, parameterMissing
 from rollcall_manager import manager
+from services import guest_ids
 from services.common import rc_db_id
 from utils.text import clean_guest_text
 
@@ -121,6 +122,8 @@ async def rename(chat_id: int, new_name: Optional[str], *, user_id: Optional[int
             if old != new:
                 db.log_admin_action(chat_id, admin_user_id, admin_name, "rename_user",
                                     target_name=old, details=new)
+            if guest is not None:
+                guest_ids.follow(chat_id)
         if old != new:
             for rc in rcs:
                 try:
@@ -217,6 +220,7 @@ async def split(chat_id: int, guest: str, other: str, rollcall_ids, *,
                 _move_dues(chat_id, i, mine - {key} if new == other else {key}, new, admin_user_id, admin_name)
             db.log_admin_action(chat_id, admin_user_id, admin_name, "split_guest",
                                 target_name=lead, details=_trace(other, picked, moves))
+            guest_ids.follow(chat_id)
         for rc in manager.get_rollcalls(chat_id):
             if rc_db_id(rc) in {m[0] for m in moves}:
                 try:

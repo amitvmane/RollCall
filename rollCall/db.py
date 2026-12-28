@@ -335,6 +335,14 @@ def ph() -> str:
     its own copy."""
     return "%s" if db_type == "postgresql" else "?"
 
+
+def _guest_id(cursor, step: str, *args) -> None:
+    """Keep the guest ids beside a write that names a guest: `step` is
+    services/guest_ids' seen, unseen or refiled. Never costs the write."""
+    from services import guest_ids
+    guest_ids.safely(cursor, getattr(guest_ids, step), cursor, *args)
+
+
 @contextmanager
 def _cursor(commit: bool = False):
     """Yield a cursor with the connection lifecycle handled — replaces the
@@ -1291,8 +1299,8 @@ def create_tables():
             )
         """)
 
-        # Permanent guest ids (services/guest_ids). Filled by the check on a
-        # copy of a backup only; nothing in the app reads or writes them yet.
+        # Permanent guest ids (services/guest_ids): written with every guest
+        # entry, read by nothing but the nightly audit yet.
         cursor.execute(f"""
             CREATE TABLE IF NOT EXISTS guests (
                 id                   {serial},
@@ -3416,6 +3424,7 @@ def add_or_update_proxy_user(rollcall_id: int, name: str, status: str, comment: 
                         updated_at     = excluded.updated_at
                 """, (rollcall_id, name, status, comment, proxy_owner_id, in_pos, out_pos, wait_pos))
 
+            _guest_id(cursor, "seen", None, name, rollcall_id)
             _log_vote(cursor, rollcall_id, None, name, _prev_vote, status)
             _webhook("vote.changed", rollcall_id=rollcall_id,
                      data={"member": {"user_id": None, "name": name, "guest": True}, "status": status,
@@ -3688,6 +3697,8 @@ def delete_user_by_name(rollcall_id: int, name: str) -> bool:
                 (rollcall_id, name)
             )
             rows_deleted = cursor.rowcount
+            if rows_deleted:
+                _guest_id(cursor, "unseen", rollcall_id, name)
             # Who the activity log names: the guest by name, or — when the
             # name matched a real member below — that member's id and name,
             # so the feed never calls a member "(guest)".
@@ -3769,6 +3780,8 @@ def delete_user_by_id(rollcall_id: int, user_id) -> bool:
                     (rollcall_id, str(user_id))
                 )
                 rows_deleted = cursor.rowcount
+                if rows_deleted:
+                    _guest_id(cursor, "unseen", rollcall_id, str(user_id))
             if rows_deleted:
                 _log_vote(cursor, rollcall_id, user_id,
                           _gone_name if isinstance(user_id, int) else str(user_id), None, "removed")
@@ -4029,6 +4042,7 @@ def increment_ghost_count(chat_id: int, user_id: int, user_name: str, proxy_name
     try:
         with _cursor(commit=True) as cursor:
             if proxy_name:
+                _guest_id(cursor, "seen", chat_id, proxy_name)
                 # A guest already on record under other capitals keeps
                 # that row ("mohan" marked after "Mohan" → Mohan's row).
                 known = _guest_ghost_rows(cursor, chat_id, proxy_name)
@@ -4782,6 +4796,8 @@ def add_ghost_event(rollcall_id: int, chat_id: int, user_id: int = None, user_na
                     VALUES ({ph}, {ph}, {ph}, {ph}, {ph})""",
                 (rollcall_id, chat_id, user_id, proxy_name, user_name)
             )
+            if proxy_name:
+                _guest_id(cursor, "seen", chat_id, proxy_name)
             return True
     except Exception as e:
         logging.exception(f"Error adding ghost event: {e}")
@@ -6293,6 +6309,7 @@ def rename_guest_on_rollcall(rollcall_id: int, old: str, new: str, rekey) -> Non
         for name in [r[0] for r in cursor.fetchall() if r[0].casefold() == old.casefold()]:
             cursor.execute(f"UPDATE proxy_users SET name = {p} WHERE rollcall_id = {p} AND name = {p}",
                            (new, rollcall_id, name))
+        _guest_id(cursor, "refiled", rollcall_id, old, new)
         cursor.execute(f"UPDATE rollcall_teams SET who_key = {p}, name = {p} "
                        f"WHERE rollcall_id = {p} AND who_key = {p}", (new_key, new, rollcall_id, old_key))
         cursor.execute(f"SELECT lineup FROM rollcalls WHERE id = {p}", (rollcall_id,))
@@ -7520,6 +7537,8 @@ def write_game_closure_batch(
             else:
                 cur.execute("SELECT last_insert_rowid()")
             closure_id = cur.fetchone()[0]
+            for name in {e["member_name"] for e in dues_entries if e["user_id"] is None and e["member_name"]}:
+                _guest_id(cur, "seen", closure["chat_id"], name)
 
             for e in dues_entries:
                 cur.execute(
@@ -7730,6 +7749,8 @@ def add_dues_entry(
             else:
                 cur.execute("SELECT last_insert_rowid()")
             entry_id = cur.fetchone()[0]
+            if user_id is None and member_name:
+                _guest_id(cur, "seen", chat_id, member_name)
         _webhook("dues.posted", chat_id=chat_id, rollcall_id=rollcall_id,
                  data={"entry_id": entry_id, "member": {"user_id": user_id, "name": member_name},
                        "entry_type": entry_type, "amount": amount, "memo": memo,
@@ -8436,6 +8457,8 @@ def set_late_arrival(chat_id: int, rollcall_id: int, who_key: str, user_id, prox
             f"INSERT INTO late_arrivals (rollcall_id, chat_id, who_key, user_id, proxy_name, marked_by) "
             f"VALUES ({p}, {p}, {p}, {p}, {p}, {p}) {conflict}",
             (rollcall_id, chat_id, who_key, user_id, proxy_name, marked_by))
+        if proxy_name:
+            _guest_id(cursor, "seen", chat_id, proxy_name)
 
 
 def clear_late_arrival(rollcall_id: int, who_key: str) -> None:

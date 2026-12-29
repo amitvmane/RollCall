@@ -80,7 +80,7 @@ class TestWebActionsByRollcallId(unittest.TestCase):
         self.db.upsert_chat_member(CHAT_ID, 4003, "Bob", "bob")
         said = []
 
-        async def notice(chat_id, name, vote):
+        async def notice(chat_id, name, vote, result=None):
             said.append(name)
         with patch("api.routes.web._send_vote_notification", notice):
             for name in ("mohan", "@bob"):

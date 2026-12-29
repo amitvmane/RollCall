@@ -86,11 +86,15 @@ async def send_vote_notification(
     chat_id: int,
     name: str,
     vote_type: str,
+    result: dict | None = None,
 ) -> None:
     """Send a brief vote-notification message to the group so the web vote
     is visible in chat history (just like the bot does for /in, /out, /maybe).
 
     vote_type is "in", "out", "maybe", or "waitlist" (an IN on a full game).
+    result: what the vote service returned — it knows whether an IN became
+    WAITING (the group was told "→ IN" for a guest on the waitlist) and
+    whether only the note changed. Silent in shh mode, like the bot.
     """
     if _web_only(chat_id):
         return   # no Telegram chat to mirror into — the web page is the group
@@ -101,9 +105,17 @@ async def send_vote_notification(
         if manager.get_shh_mode(chat_id):
             return
 
-        label = {"in": "IN", "out": "OUT", "maybe": "MAYBE",
-                 "waitlist": "WAITING (game full)"}.get(vote_type, vote_type.upper())
-        text = f"{name} → {label} (via 🌐 web)"
+        result = result or {}
+        if vote_type == "in" and result.get("action") == "waitlisted":
+            vote_type = "waitlist"
+        if result.get("note_only"):
+            label = {"waitlist": "WAITING"}.get(vote_type, vote_type.upper())
+            note = ((result.get("user") or {}).get("comment") or "").strip()
+            text = f"📝 {name} is still {label} — {f'note: {note}' if note else 'note cleared'} (via 🌐 web)"
+        else:
+            label = {"in": "IN", "out": "OUT", "maybe": "MAYBE",
+                     "waitlist": "WAITING (game full)"}.get(vote_type, vote_type.upper())
+            text = f"{name} → {label} (via 🌐 web)"
         logging.info("[mirror] sending vote notification chat=%s name=%s vote=%s", chat_id, name, vote_type)
         await bot.send_message(chat_id, text)   # paced below (chat_outbox)
         logging.info("[mirror] vote notification sent ok chat=%s", chat_id)
@@ -118,11 +130,14 @@ async def send_promotion_notification(
     chat_id: int,
     promoted: list,
     rc_number_1based: int,
+    rollcall_id: int | None = None,
 ) -> None:
     """Announce waitlist→IN promotions caused by a web/REST action.
 
     Web actions free IN slots exactly as bot commands do; without this the
-    promoted member finds out only by re-opening the panel.
+    promoted member finds out only by re-opening the panel. rollcall_id: the
+    game, found by id NOW (its number may have changed while an earlier
+    message waited its turn).
     """
     if not promoted:
         return
@@ -130,6 +145,12 @@ async def send_promotion_notification(
         from rollcall_manager import manager
         from handlers.promotion import announce_promotions
 
+        if rollcall_id is not None:
+            from services.common import find_rollcall_index
+            idx = find_rollcall_index(chat_id, rollcall_id, manager)
+            if idx is None:
+                return
+            rc_number_1based = idx + 1
         rc = manager.get_rollcall(chat_id, rc_number_1based - 1)
         if rc is None:
             return
@@ -139,3 +160,35 @@ async def send_promotion_notification(
             "[mirror] promotion notification failed chat=%s rc=%s",
             chat_id, rc_number_1based, exc_info=True,
         )
+
+
+async def send_roster_change(chat_id: int, text: str) -> None:
+    """An admin moved or removed someone from the web page or the API: the
+    group hears it, as it does for /set_status and /delete_user. Silent in
+    shh mode, like a vote."""
+    from rollcall_manager import manager
+    if not manager.get_shh_mode(chat_id):
+        await send_event_notification(chat_id, text)
+
+
+async def after_close(chat_id: int, result: dict, retired) -> None:
+    """The Telegram side of a rollcall ended or cancelled from the web page or
+    the API — the same tail as /erc and /xrc: the closed panel loses its
+    buttons, later rollcalls' panels get their new number, milestones, then
+    the settle reminder or the late / no-show question.
+
+    retired: what lifecycle._close_panel_bookkeeping returned under the chat
+    lock. Without it the next rollcall's list was drawn INTO the closed one's
+    panel, and its own panel kept the old number. Call after the lock."""
+    if _web_only(chat_id):
+        return
+    try:
+        from handlers.lifecycle import _post_cancel_cleanup, _post_end_cleanup
+        ended = result["rc_number_ended_1based"]
+        if "cancelled" in result:
+            await _post_cancel_cleanup(chat_id, ended, result, retired=retired)
+        else:
+            await _post_end_cleanup(chat_id, ended, result, retired=retired,
+                                    rc_title=(result.get("ended") or {}).get("title") or "")
+    except Exception:
+        logging.warning("[mirror] closing messages failed chat=%s", chat_id, exc_info=True)

@@ -15,7 +15,7 @@ from services import rollcalls as rc_svc
 
 from api.auth import AuthedToken, require_scope
 from api.rollcall_ref import BY_ID, RcRef, by_id, rollcall_ref
-from api.telegram_mirror import mirror_panel_to_telegram, send_event_notification
+from api.telegram_mirror import after_close, mirror_panel_to_telegram, send_event_notification
 from api.schemas.rollcalls import (
     EndRollcallRequest,
     EndRollcallResponse,
@@ -102,6 +102,7 @@ async def end_rollcall(
     # rule — and find the rollcall by id INSIDE the lock, so a call that
     # waited behind another /erc can't end whichever one slid into its place.
     chat_id = ref.chat_id
+    from handlers.lifecycle import _close_panel_bookkeeping
     from rollcall_manager import manager as _mgr
     async with _mgr.get_chat_write_lock(chat_id):
         idx = ref.index_now()
@@ -112,6 +113,7 @@ async def end_rollcall(
             ended_by_name=body.ended_by_name,
             ended_by_username=body.ended_by_username,
         )
+        retired = _close_panel_bookkeeping(chat_id, result["rc_number_ended_1based"], result, result.get("rc_db_id"))
     # Mirroring the panel alone never says WHO ended it — without this an
     # API-driven end is the one silent path, unlike /erc and the panel
     # button, which both post "Ended by X" as part of the finish list.
@@ -119,7 +121,5 @@ async def end_rollcall(
     await send_event_notification(
         chat_id, f"🏁 '{title}' ended by {body.ended_by_name} (via API)."
     )
-    await mirror_panel_to_telegram(chat_id, result.get("rc_number_ended_1based", idx + 1))
-    from handlers.lifecycle import announce_milestones
-    await announce_milestones(chat_id, result)
+    await after_close(chat_id, result, retired)
     return EndRollcallResponse(**result)

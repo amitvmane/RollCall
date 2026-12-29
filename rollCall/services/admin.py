@@ -58,6 +58,10 @@ def _find_by_user_id(rc, user_id) -> list:
         for u in lst:
             if u.user_id == user_id and isinstance(u.user_id, type(user_id)):
                 found.append((u, status_name))
+    if not found and isinstance(user_id, str):      # a guest: capitals never make a different one
+        listed = _guest_spelling(rc, user_id)
+        if listed != user_id:
+            return _find_by_user_id(rc, listed)
     return found
 
 

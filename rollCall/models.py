@@ -177,10 +177,10 @@ class RollCall:
         members = db.get_all_users(self.id)
 
         STATUS_ORDER = {'in': 1, 'out': 2, 'maybe': 3, 'waitlist': 4}
-        POS = {'in': 'in_pos', 'out': 'out_pos', 'waitlist': 'wait_pos'}
+        POS = db._POS_COL
 
         def _key(status, row):
-            pos = (row.get(POS[status]) or 0) if status in POS else 0
+            pos = row.get(POS[status]) or 0 if status in POS else 0
             return STATUS_ORDER.get(status, 5), pos, row.get('created_at') or ''
 
         # Namesakes get the label the vote itself gave them (User.__init__ /

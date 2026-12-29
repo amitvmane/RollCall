@@ -14,7 +14,7 @@ import db
 from bot_state import (
     bot, _pending_proxy_add, _prune_pending,
     _esc_md,
-    reply_error,
+    best_effort, reply_error,
 )
 from exceptions import (
     rollCallNotStarted, insufficientPermissions, parameterMissing, incorrectParameter,
@@ -55,6 +55,30 @@ def _typed(message) -> str:
             if len(before.split()) == 1 and db.is_active_chat_member(message.chat.id, e.user.id):
                 return f"{before}@{e.user.id}{raw[(e.offset + e.length) * 2:].decode('utf-16-le')}"
     return text
+
+
+async def _announce(cid: int, typed: str, label: str, result: dict) -> None:
+    """The vote is saved: tell the group, then whoever moved up, then redraw
+    the panel. As in handlers/voting.py every send is best_effort (a refused
+    one must not read as a failed vote or cost the next step) and the
+    rollcall is found by id each time — a send can wait out a rate limit
+    while another rollcall closes and this one is renumbered."""
+    from handlers.lifecycle import _update_panel
+    from handlers.voting import _voted_rollcall, _waitlisted_text
+    waiting = result["action"] == "waitlisted"
+    if not manager.get_shh_mode(cid):
+        name = _shown(typed, result)
+        text = (_waitlisted_text(cid, name, result) if waiting and not result.get("note_only")
+                else _proxy_line(name, "WAITING" if waiting else label, result))
+        await best_effort(bot.send_message(cid, text), "vote announcement", cid)
+    if result.get("promoted"):
+        idx, rc = _voted_rollcall(cid, result)
+        await best_effort(announce_one(cid, result["promoted"], result["rollcall"]["title"],
+                                       result["rc_number_1based"] if idx is None else idx + 1, rc),
+                          "promotion notice", cid)
+    idx, rc = _voted_rollcall(cid, result)
+    if rc:
+        await best_effort(_update_panel(cid, idx + 1, rc), "panel refresh", cid)
 
 
 def _parse_proxy_args(text: str) -> tuple[int, str, str]:
@@ -120,19 +144,7 @@ async def set_in_for(message):
             proxy_name, comment, rc_number, allow_member=True,   # admin-only command
         )
 
-        if result["action"] == "waitlisted" and result.get("note_only"):
-            if not manager.get_shh_mode(cid):
-                await bot.send_message(cid, _proxy_line(_shown(proxy_name, result), "WAITING", result))
-        elif result["action"] == "waitlisted":
-            if not manager.get_shh_mode(cid):
-                from handlers.voting import _waitlisted_text
-                await bot.send_message(cid, _waitlisted_text(cid, _shown(proxy_name, result), result))
-        elif result["action"] == "added":
-            if not manager.get_shh_mode(cid):
-                await bot.send_message(cid, _proxy_line(_shown(proxy_name, result), "IN", result))
-
-        from handlers.lifecycle import show_panel_for_rollcall
-        await show_panel_for_rollcall(cid, result["rc_number_1based"])
+        await _announce(cid, proxy_name, "IN", result)
 
     except guestNameNeeded as e:
         await reply_error(message, e.on_telegram("/sif"))
@@ -157,21 +169,7 @@ async def set_out_for(message):
             proxy_name, comment, rc_number, allow_member=True,   # admin-only command
         )
 
-        rc_title = result["rollcall"]["title"]
-        rc_number_1based = result["rc_number_1based"]
-
-        # Two announcements, not an either/or — see the same note in
-        # handlers/voting.py. A proxy going OUT and freeing a slot used to
-        # announce only whoever moved up.
-        if not manager.get_shh_mode(cid):
-            await bot.send_message(cid, _proxy_line(_shown(proxy_name, result), "OUT", result))
-
-        if result["promoted"]:
-            await announce_one(cid, result["promoted"], rc_title, rc_number_1based,
-                               manager.get_rollcall(cid, rc_number))
-
-        from handlers.lifecycle import show_panel_for_rollcall
-        await show_panel_for_rollcall(cid, rc_number_1based)
+        await _announce(cid, proxy_name, "OUT", result)
 
     except guestNameNeeded as e:
         await reply_error(message, e.on_telegram("/sof"))
@@ -196,21 +194,7 @@ async def set_maybe_for(message):
             proxy_name, comment, rc_number, allow_member=True,   # admin-only command
         )
 
-        rc_title = result["rollcall"]["title"]
-        rc_number_1based = result["rc_number_1based"]
-
-        # Two announcements, not an either/or — see the same note in
-        # handlers/voting.py. A proxy going OUT and freeing a slot used to
-        # announce only whoever moved up.
-        if not manager.get_shh_mode(cid):
-            await bot.send_message(cid, _proxy_line(_shown(proxy_name, result), "MAYBE", result))
-
-        if result["promoted"]:
-            await announce_one(cid, result["promoted"], rc_title, rc_number_1based,
-                               manager.get_rollcall(cid, rc_number))
-
-        from handlers.lifecycle import show_panel_for_rollcall
-        await show_panel_for_rollcall(cid, rc_number_1based)
+        await _announce(cid, proxy_name, "MAYBE", result)
 
     except guestNameNeeded as e:
         await reply_error(message, e.on_telegram("/smf"))

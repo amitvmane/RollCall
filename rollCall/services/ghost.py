@@ -262,7 +262,7 @@ def apply_marking(chat_id: int, rollcall_id: int, selected: set, candidate_rows:
             # played and breaks their streak (both computed from history).
             add_ghost_event(rollcall_id, chat_id, item, name)
             _not_late(chat_id, rollcall_id, user_id=item)
-            lines.append(f"👻 {name} — ghosted {get_ghost_count(chat_id, item)} session(s) total")
+            lines.append(f"👻 {name} — ghosted {combined_ghost_count(chat_id, user_id=item)} session(s) total")
         else:
             proxy_name = str(item)
             if proxy_name not in proxy_map:

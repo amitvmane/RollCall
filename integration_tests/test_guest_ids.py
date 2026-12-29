@@ -335,6 +335,13 @@ class TestGuestIds(LegacyGroup):
             card = stats.proxy_stats(CHAT_ID, name)
             self.assertEqual((card["sessions_attended"], card["best_streak"]), (2, 2))
 
+    async def test_the_list_of_past_games_is_by_id_too(self):
+        await self._game(ins=[A], title="G0")
+        await self._game(ins=[B], guests=["émile"], title="G1")
+        identity_svc.link_identities(CHAT_ID, "Émile", canonical_user_id=A["id"], **WHO)
+        rows = {g["title"]: g["status"] for g in db.get_user_session_history(CHAT_ID, A["id"])}
+        self.assertEqual(rows["G1"], "in")
+
     async def test_nothing_uncommitted_is_remembered(self):
         await self._season()
         guest_ids.who(CHAT_ID)

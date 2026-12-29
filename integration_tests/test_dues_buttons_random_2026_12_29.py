@@ -19,7 +19,7 @@ from mock_helpers import _next_msg_id, get_mock_bot
 from services import dues as dues_svc
 from test_dues_one_message_2026_12_27 import _rows
 
-SEEDS = range(int(os.environ.get("DUES_TAP_SEEDS", "8")))
+SEEDS = range(int(os.environ.get("DUES_TAP_SEEDS", "4")))
 BOT_TOKEN = "123456789:TEST_BOT_TOKEN_FOR_UNIT_TESTS_ONLY"
 PLAYERS, GUESTS = USERS[:6], ("Raju", "Mohan", "Tariq")
 
@@ -222,9 +222,12 @@ class TestRandomTaps(books.TestRandomSeason):
         return seen
 
     async def test_random_taps(self):
-        seen = set()
-        for seed in SEEDS:
+        must = {"settle_confirm", "pay_full", "pen_g", "duespay", "season", "webclose-game", "webmark-paid",
+                "played_a", "webplayer"}
+        seen, seed = set(), 0
+        # More seasons until each of these was tapped at least once.
+        while seed < len(SEEDS) or (must - seen and seed < 40):
             with self.subTest(seed=seed):
                 seen |= await self.season(seed)
-        for must in ("settle_confirm", "pay_full", "pen_g", "duespay", "season", "webclose-game", "webmark-paid", "played_a", "webplayer"):
-            self.assertIn(must, seen)
+            seed += 1
+        self.assertEqual(must - seen, set())

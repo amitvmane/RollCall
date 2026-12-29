@@ -201,7 +201,7 @@ class TestTelegram(_Players):
         await self.set_in_for(self.msg("/sif Mohan"))
         rc = self.rc(0).id
         await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
-        db.update_chat_settings(CHAT_ID, collector_rotation=True)
+        db.update_chat_settings(CHAT_ID, collector_rotation=1)
         self.assertEqual(self.hub._collector(CHAT_ID, dues_svc.game_preview(CHAT_ID, rc)), "none, only guests played")
         await self.tap(f"setcol_l:{rc}")
         self.assertIn("only guests", self.screen()[0])

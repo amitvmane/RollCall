@@ -455,8 +455,11 @@ Picking a collector is not posted; the settled game's post names them.
 cost to its collector, penalties and the rest to the fund; the amounts add up
 to the balance. `/my_dues`, reminders, the web card and its QR, the portal and
 "Who received it?" all read it — never show the whole balance next to one
-address. Its `to` (`payee_name`) is who to pay in words: the collector, "the
-treasury (fines)" for penalties only, else the treasury or the group. `mark_paid(receiver=…)` (None = whoever they owe, "fund", a
+address. A credit not tied to a game clears what was owed when it was recorded,
+never a later fine first; a season reset starts clean, and
+`_refuse_past_season` guards every write to a settled game. Its `to`
+(`payee_name`) is who to pay in words: the collector, "the treasury (fines)"
+for penalties only, else the treasury or the group. `mark_paid(receiver=…)` (None = whoever they owe, "fund", a
 collector's id) and `self_paid` write a payment row per game (memo
 `collected by <name>` / `to the fund`), and a collector who paid the ground
 gets a matching `received` row (+): the cash pays their ground credit back.

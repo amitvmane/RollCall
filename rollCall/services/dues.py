@@ -1098,7 +1098,7 @@ def new_season(chat_id: int, zero_fund: bool, admin_uid: int, admin_name: str) -
         db.add_dues_entry(
             chat_id, None, b.get("user_id"), b.get("member_name") or "?",
             "adjustment", -b["balance"],
-            "Season reset — balance cleared",
+            _SEASON_RESET,
             admin_uid, admin_name,
         )
 
@@ -1432,6 +1432,7 @@ def set_collector(
         closure = target_closure or db.get_latest_game_closure(chat_id)
         if closure is None:
             raise duesNothingToClose("No active rollcall or closed game to assign a collector to.")
+        _refuse_past_season(chat_id, closure)
         paid_flag = _paid_flag(closure.get("collector_uid"), closure.get("collector_paid_ground"))
         rc_id = closure["rollcall_id"]
         deltas = _reimbursement_deltas(
@@ -1668,6 +1669,8 @@ def pay_back(chat_id: int, token: str, actor_uid: int, actor_name: str,
                 who = memo[len(_COLLECTED):].split(", ", 1)[0]
                 g["got"][who] = g["got"].get(who, 0) - e["amount"]
     for rc, g in sorted(games.items(), reverse=True):
+        if ("u", member["user_id"]) in _game_nets(rc, ("received",)):
+            continue        # they collect this game now: taking it off their takings would undo it
         over = -g["net"]
         for who, got in g["got"].items():
             take = min(rest, over, got)
@@ -1731,6 +1734,7 @@ def self_paid(
 # prefix below says the collector (not the fund) got it.
 _COLLECTED = "collected by "
 _TO_FUND = "to the fund"
+_SEASON_RESET = "Season reset — balance cleared"
 
 
 def payees(chat_id: int, user_id: int | None, member_name: str | None = None) -> list[dict]:
@@ -1740,38 +1744,56 @@ def payees(chat_id: int, user_id: int | None, member_name: str | None = None) ->
     [{amount, upi, receiver_uid, receiver_name, parts: [{rollcall_id, label,
     amount}]}] — a game's cost goes to its collector (their address, else the
     group's), penalties and anything else to the fund's (/set_treasury_upi,
-    else the group's). One address is one payee."""
+    else the group's). One address is one payee.
+
+    Money not tied to a game (a waiver, a credit, an old payment) clears what
+    was owed when it was recorded, and only what is left of it a later charge:
+    a fine charged after a waived game is still all a fine."""
     games: dict = {}
-    penalties = other = credit = 0
-    for e in reversed(db.get_dues_entries(chat_id, user_id=user_id, member_name=member_name, limit=1_000_000)):
-        kind, amount, rc = e["entry_type"], e["amount"], e.get("rollcall_id")
-        if kind == "penalty":
-            penalties += amount
-        elif rc is not None and kind in (*_GAME_CHARGE_TYPES, "payment"):
-            games[rc] = games.get(rc, 0) + amount
-        elif amount > 0:
-            other += amount
-        else:
-            credit -= amount
-    # Money not tied to a game (old payments, waivers, credits) clears old
-    # balances first, then penalties, then the oldest games.
-    credit += sum(-v for v in games.values() if v < 0) + max(0, -penalties)
+    took: dict = {}         # game → what they hold of its players' money
+    penalties = other = credit = total = 0
+
     def left(owed: int) -> int:
         nonlocal credit
         used = min(credit, max(0, owed))
         credit -= used
-        return max(0, owed) - used
-    other, penalties = left(other), left(penalties)
-    games = {rc: n for rc, n in ((rc, left(games[rc])) for rc in sorted(games)) if n}
+        return owed - used
+    for e in reversed(db.get_dues_entries(chat_id, user_id=user_id, member_name=member_name, limit=1_000_000)):
+        kind, amount, rc = e["entry_type"], e["amount"], e.get("rollcall_id")
+        if kind == "penalty":
+            penalties += amount
+        elif rc is not None and kind in (*_GAME_CHARGE_TYPES, "payment", _GAME_REIMBURSEMENT_TYPE, "received"):
+            games[rc] = games.get(rc, 0) + amount       # a collector's ground credit and takings are their game's
+            took[rc] = took.get(rc, 0) + (amount if kind == "received" else 0)
+        elif amount > 0:
+            other += amount
+        else:
+            credit -= amount
+        total += amount
+        if total == 0 and kind == "adjustment" and e.get("memo") == _SEASON_RESET:
+            games, penalties, other, credit = {}, 0, 0, 0       # a clean start
+        elif credit:        # old balances first, then penalties, then the oldest games
+            other, penalties = left(other), left(penalties)
+            games = {rc: left(games[rc]) for rc in sorted(games)}
+    # A game reversed after it was paid (or a fine taken off) is only known to
+    # be over at the end: settling the game again uses its own payment first.
+    credit += sum(-v for v in games.values() if v < 0) + max(0, -penalties)
+    other, penalties = left(other), max(0, left(penalties))
+    games = {rc: n for rc, n in ((rc, left(games[rc])) for rc in sorted(games)) if n > 0}
 
     settings = get_dues_settings(chat_id)
     group_upi = settings.get("upi_vpa")
     fund_upi = pay_addresses(chat_id)["fund"]
     out: list[dict] = []
 
-    def add(amount, upi, uid, name, rc, label):
+    mine: list = []     # payees holding what is left of a game they collected themselves
+
+    def add(amount, upi, uid, name, rc, label, own=False):
+        # That is the fund's: never another collector's, even at one address.
         same = next((p for p in out if (p["upi"] == upi or upi is None)
-                     and (uid is None or p["receiver_uid"] is None or p["receiver_uid"] == uid)), None)
+                     and (uid is None or p["receiver_uid"] is None or p["receiver_uid"] == uid)
+                     and not (own and p["receiver_uid"] is not None)
+                     and not (uid is not None and any(p is x for x in mine))), None)
         if same is None:
             same = {"amount": 0, "upi": upi, "receiver_uid": uid, "receiver_name": name, "parts": []}
             out.append(same)
@@ -1779,13 +1801,15 @@ def payees(chat_id: int, user_id: int | None, member_name: str | None = None) ->
             same.update(receiver_uid=uid, receiver_name=name)
         same["amount"] += amount
         same["parts"].append({"rollcall_id": rc, "label": label, "amount": amount})
+        if own:
+            mine.append(same)
     for rc, amount in games.items():
         c = db.get_game_closure(rc) or {}
         title = c.get("title") or "Game"
         uid = c.get("collector_uid")
-        if uid is not None and uid == user_id:
+        if took.get(rc) or uid is not None and uid == user_id:
             # They collected this one: what they still owe is the group's.
-            add(amount, fund_upi, None, None, rc, f"{title} (you collected)")
+            add(amount, fund_upi, None, None, rc, f"{title} (you collected)", own=True)
         else:
             add(amount, c.get("collector_upi") or group_upi, uid, c.get("collector_name") if uid else None, rc, title)
     if penalties:
@@ -2012,6 +2036,7 @@ def add_adhoc(
     closure = db.get_game_closure(rollcall_id) if rollcall_id else db.get_latest_game_closure(chat_id)
     if closure is None or closure["chat_id"] != chat_id:
         raise duesNothingToClose("No closed game found. Close a game first with /settle_dues.")
+    _refuse_past_season(chat_id, closure)
 
     if known_identity is not None:
         member = _canonicalize_member(chat_id, known_identity if isinstance(known_identity, int) else None,
@@ -2146,6 +2171,16 @@ def _write_entries(entries: list[dict]) -> None:
 
 # ── Cancel game dues ──────────────────────────────────────────────────────────
 
+def _refuse_past_season(chat_id: int, closure: dict) -> None:
+    """A new season cleared every balance, so nothing may change what a game
+    from before it charged or credited."""
+    if db.rollcall_predates_dues_epoch(chat_id, closure["rollcall_id"]):
+        raise incorrectParameter(
+            f"'{closure.get('title') or 'That game'}' was played before the current season started "
+            "(/new_season), and the season reset already cleared its dues. "
+            "Use /adjust_dues for a one-off correction.")
+
+
 def require_cancellable(chat_id: int, rollcall_id: int) -> dict:
     """The game's closure, or raise if /cancel_game_dues must refuse it.
     Shared by the confirm card and the reversal so both say the same thing."""
@@ -2155,13 +2190,7 @@ def require_cancellable(chat_id: int, rollcall_id: int) -> dict:
             "That game has no dues to cancel — it was already cancelled or never "
             "settled. Check /settle_dues."
         )
-    if db.rollcall_predates_dues_epoch(chat_id, rollcall_id):
-        raise incorrectParameter(
-            f"'{closure['title']}' was played before the current season started "
-            "(/new_season), and the season reset already cleared its dues — it "
-            "can't be cancelled or re-settled now. Use /adjust_dues for a one-off "
-            "correction."
-        )
+    _refuse_past_season(chat_id, closure)
     return closure
 
 
@@ -2853,7 +2882,8 @@ def drop_penalty(chat_id: int, rollcall_id: int, tier_name: str, user_id, member
     if tier.get("is_ditch"):
         if not row.get("absent_marked") and not any(t.get("is_ditch") for t in left):
             no_show_removed = any([ghost_svc.unmark(chat_id, rollcall_id, i) for i in played_as])
-    elif not any(t.get("late_minutes_threshold") is not None for t in left):
+    elif (not tier or tier.get("late_minutes_threshold") is not None) and not any(
+            t.get("late_minutes_threshold") is not None for t in left):     # not tier: deleted since
         for i in played_as:
             late_svc.set_late(chat_id, rollcall_id, user_id=i if isinstance(i, int) else None,
                               proxy_name=None if isinstance(i, int) else i, late=False, marked_by=actor_uid)

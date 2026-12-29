@@ -383,7 +383,7 @@ class RollCall:
         _in_section = summary_section(self) or self.inListText()
         if self.event_fee is not None:
             fee_note = ((f"💰 Per head: {_ind_fee}\n" if _ind_fee is not None else "")
-                        + "Additional unknown/penalty fees are not included and need to be handled separately.\n\n")
+                        + "Penalties, if any, are extra.\n\n")
         else:
             fee_note = ""      # no fee set: nothing to say (a generic "if paid…" line sat on every free game)
         # Like the panel: an empty OUT / MAYBE / waiting list isn't shown.

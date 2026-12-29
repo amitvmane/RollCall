@@ -513,8 +513,15 @@ def upsert_template(
         one of event_day/event_time ends up set (both-or-neither)
     """
     name = _validate_name(name)
-    from services.common import cap_text
+    from services.common import cap_text, check_in_limit
     cap_text(title, "title"); cap_text(location, "location"); cap_text(fee, "fee")
+    check_in_limit(limit)
+    # A close time past a year, or before the start, is a typo: the rollcall
+    # would close at once, or fail to open when its schedule comes round.
+    for what, value, most in (("days", offset_days, 366), ("hours", offset_hours, 366 * 24),
+                              ("minutes", offset_minutes, 366 * 24 * 60)):
+        if value is not None and not 0 <= value <= most:
+            raise incorrectParameter(f"The closing {what} must be between 0 and {most}.")
     if event_day and event_day.lower() not in WEEKDAY_MAP:
         raise incorrectParameter(
             f"'{event_day}' is not a valid weekday. "

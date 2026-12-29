@@ -8,10 +8,19 @@ these dicts.
 
 from typing import Optional
 
+from exceptions import incorrectParameter
 from models import RollCall, User
 
 
 MAX_ROLLCALLS_PER_CHAT = 3
+MAX_IN_LIMIT = 1000
+
+
+def check_in_limit(limit) -> None:
+    """The one rule for an IN cap typed or sent from any surface (0 = none).
+    A number past what a database holds used to end in "something went wrong"."""
+    if limit is not None and not 0 <= limit <= MAX_IN_LIMIT:
+        raise incorrectParameter(f"The limit must be between 1 and {MAX_IN_LIMIT}, or 0 for no limit.")
 
 
 # A vote comment is shown on the panel next to the name, for everyone. The

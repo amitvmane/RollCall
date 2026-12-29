@@ -148,6 +148,18 @@ with `lifecycle.record_panel(cid, n, rc, msg_id, drawn=(text, markup))` only —
 it files the message under the number the rollcall has *now*. A rollcall's
 number is looked up again after every await (`find_rollcall_index`).
 
+A close or cancel from any surface: `_close_panel_bookkeeping` under the lock,
+then `_post_end_cleanup` / `_post_cancel_cleanup` (web and REST through
+`telegram_mirror.after_close`). Later games get one renumber notice and their
+panels redrawn, never their lists posted again. A web or REST change to who is
+on a list is announced (`send_roster_change`, `send_promotion_notification`).
+A list's order is `db._POS_COL`, one column per status (MAYBE uses `out_pos`).
+After a change is saved a failed send is never an error reply: `best_effort`,
+or `handlers.dues._post_saved` for money. Two random seasons play all of this
+through the real handlers and routes: `VOTE_SEEDS=300` / `DUES_TAP_SEEDS=100 pytest
+integration_tests/test_voting_random_season_2026_12_29.py` /
+`test_dues_buttons_random_2026_12_29.py` after touching votes or dues.
+
 ## Smoke test (real-import boot check)
 
 `scripts/smoke_test.py` runs the production import chain against the **real** pinned dependencies — no test mocks. It compiles every module under `rollCall/`, constructs `AsyncTeleBot`, verifies the member-tracking middleware installs, imports the full handlers package, and confirms `runner.py` loads. Run it locally before pushing any dep bump or any change to `bot_state.py` / `runner.py`:

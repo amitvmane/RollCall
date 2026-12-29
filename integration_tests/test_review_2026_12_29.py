@@ -1,10 +1,13 @@
 """Faults found in the review of 2026-12-29 — each test fails on the code before."""
 import os
+from datetime import datetime
 from unittest.mock import AsyncMock, patch
 
+import pytz
 from fastapi.testclient import TestClient
 
 import db
+import money
 from helpers import ADMIN_USER, CHAT_ID, USERS, IntegrationBase
 from mock_helpers import get_mock_bot
 from models import RollCall
@@ -133,6 +136,24 @@ class TestSavedMeansSaved(IntegrationBase):
         self.assertEqual((done["deleted"], rc.inList), ("Mohan", []))
 
 
+    async def test_a_number_that_is_too_big_is_explained(self):
+        from exceptions import incorrectParameter
+        from services import ghost, rollcalls, templates
+        rc = await self.start_rc("Sunday")
+        huge = 10 ** 20
+        get_mock_bot().send_message.reset_mock()
+        await self.wait_limit(self.msg(f"/set_limit {huge}"))
+        self.assertIn("between 1 and 1000", self.sent_texts()[-1])
+        self.assertIsNone(rc.inListLimit)
+        for refused in (lambda: ghost.set_absent_limit(CHAT_ID, huge, 1, "Admin"),
+                        lambda: templates.upsert_template(CHAT_ID, "t", 1, "Admin", title="T", limit=huge),
+                        lambda: templates.upsert_template(CHAT_ID, "t", 1, "Admin", title="T", offset_days=huge)):
+            self.assertRaises(incorrectParameter, refused)
+        with self.assertRaises(incorrectParameter):
+            await rollcalls.start_rollcall(CHAT_ID, "Next", 1, "Admin", None, limit=huge)
+        self.assertEqual(len(db.get_active_rollcalls(CHAT_ID)), 1)
+
+
 class TestARefusedPaymentPost(_Hub):
 
     async def test_the_admin_is_not_told_to_enter_it_again(self):
@@ -146,6 +167,24 @@ class TestARefusedPaymentPost(_Hub):
             await self.tap(self.button("pay_full:"))
         self.assertLess(sum(b["balance"] for b in dues.all_dues(CHAT_ID)["balances"]), owed)
         self.assertEqual(self.alert(), "✅ Marked paid")
+
+
+    async def test_an_expense_that_could_not_be_posted_is_not_an_error(self):
+        before = db.get_fund_balance(CHAT_ID)
+        self.quiet()
+        with patch.object(self.h, "send_md_fallback", AsyncMock(side_effect=RuntimeError("timeout"))):
+            await self.h.log_expense(self.msg("/log_expense 120 balls", ADMIN_USER))
+        self.assertEqual(before - db.get_fund_balance(CHAT_ID), 12000 if money.EXACT else 120)
+        self.assertEqual(len(self.sent_texts()), 1)
+        self.assertIn("No need to enter it again", self.sent_texts()[0])
+
+    async def test_the_match_card_carries_the_day_of_the_game(self):
+        rc = await self.start_rc("Cup")
+        await self.vote_in(USERS[0])
+        rc.finalizeDate = pytz.timezone("Asia/Kolkata").localize(datetime(2031, 3, 9, 18, 0))
+        with patch("utils.card_gen.matchday_card") as card:
+            await self.h.matchday_card(self.msg("/card"))
+        self.assertIn("9 Mar 2031", card.call_args[0][1])
 
 
 class TestOneAnswerEverywhere(IntegrationBase):

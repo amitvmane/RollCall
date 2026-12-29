@@ -65,8 +65,8 @@ def set_absent_limit(
     admin_name: str,
 ) -> dict:
     """Set the ghost absence threshold for a chat (must be >= 1)."""
-    if limit < 1:
-        raise incorrectParameter("Absent limit must be at least 1.")
+    if not 1 <= limit <= 1000:
+        raise incorrectParameter("The absence limit must be between 1 and 1000.")
     manager.set_absent_limit(chat_id, limit)
     log_admin_action(chat_id, admin_user_id, admin_name,
                      "set_absent_limit", details=str(limit))

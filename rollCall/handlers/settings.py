@@ -172,7 +172,7 @@ async def event_fee(message):
             settings_svc.set_event_fee(cid, event_price, message.from_user.id, message.from_user.first_name, rc_number)
             rc = manager.get_rollcall(cid, rc_number)
             if not manager.get_shh_mode(cid):
-                await bot.send_message(cid, f"Event Fee set to {event_price}\n\nAdditional unknown/penalty fees are not included and need to be handled separately.")
+                await bot.send_message(cid, f"Event Fee set to {event_price} for '{rc.title}' (ID: {rc_number + 1}). Penalties, if any, are extra.")
             from handlers.lifecycle import _update_panel
             await _update_panel(cid, rc_number + 1, rc)
         else:

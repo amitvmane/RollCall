@@ -814,9 +814,9 @@ async def end_roll_call(message):
                 rc_number = int(pmts[nidx][2:]) - 1
                 del pmts[nidx]
             except Exception:
-                raise incorrectParameter("The RollCallnumber must be a positive integer")
+                raise incorrectParameter("The rollcall number must be a positive integer")
             if rc_number < 0:
-                raise incorrectParameter("The RollCallnumber must be a positive integer")
+                raise incorrectParameter("The rollcall number must be a positive integer")
         # "/erc played" — the admin already says the game happened: no question.
         played = any(p.lower() == "played" for p in pmts)
 
@@ -888,7 +888,7 @@ async def cancel_roll_call(message):
                 rc_number = int(pmts[-1].replace("::", "")) - 1
                 del pmts[-1]
             except Exception:
-                raise incorrectParameter("The RollCallnumber must be a positive integer")
+                raise incorrectParameter("The rollcall number must be a positive integer")
         reason = " ".join(pmts).strip() or None
 
         async with manager.get_chat_write_lock(cid):

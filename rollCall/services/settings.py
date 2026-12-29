@@ -19,7 +19,7 @@ from db import (
     log_admin_action,
     update_chat_settings,
 )
-from .common import (record_promotion_stats, resolve_rollcall_or_raise,
+from .common import (check_in_limit, record_promotion_stats, resolve_rollcall_or_raise,
                      serialize_rollcall, serialize_user)
 
 
@@ -127,8 +127,7 @@ def set_wait_limit(
     """
     rc = resolve_rollcall_or_raise(chat_id, rc_number)
 
-    if limit < 0:
-        raise incorrectParameter("Limit must be 0 (no cap) or a positive integer.")
+    check_in_limit(limit)
     with rc.all_or_nothing():
         return _apply_limit(rc, chat_id, limit, admin_user_id, admin_name, rc_number)
 

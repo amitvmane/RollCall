@@ -2507,8 +2507,10 @@ async def phase_close_races():
                [r.title for r in manager.get_rollcalls(CHAT_ID)] == ["Second"])
         record("End button, ghost prompt refused: renumber notice still posted",
                any("IDs updated" in t for t in texts), f"{[t[:30] for t in texts]}")
-        record("End button, ghost prompt refused: new panel for #1 still posted",
-               any("Title: Second" in t and "ID: 1" in t for t in texts))
+        drawn = [str(a[0]) for n, a, _ in _outbound if n == "edit_message_text"]
+        record("End button, ghost prompt refused: the open panel now says #1",
+               any("Title: Second" in t and "ID: 1" in t for t in drawn), f"{[t[:30] for t in drawn]}")
+        record("End button: the open list is not posted a second time", not any("Title: Second" in t for t in texts))
         record("End button, ghost prompt refused: admin not told it failed", not _no_false_failure(tg))
         record("End button, ghost prompt refused: no errors logged", not _errors, str(error_msgs()[:2]))
         tg.refuse_if = None

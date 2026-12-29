@@ -1229,6 +1229,7 @@ class TestSetCollector(unittest.TestCase):
         update_cl = MagicMock(return_value=True)
         with self._patch(
             update_game_closure_collector=update_cl,
+            rollcall_predates_dues_epoch=MagicMock(return_value=False),
             get_latest_game_closure=MagicMock(return_value=closure),
         ), patch("services.dues.manager", mgr):
             r = set_collector(1, "ravi", paid_ground=True, admin_uid=99, admin_name="Admin")
@@ -1302,7 +1303,8 @@ class TestAddAdhoc(unittest.TestCase):
         closure = {"rollcall_id": 77, "chat_id": 1, "title": "Sunday Game", "per_head": 90}
         add_dues = MagicMock()
         add_fund = MagicMock()
-        with self._patch(closure=closure, add_dues_entry=add_dues, add_fund_transaction=add_fund):
+        with self._patch(closure=closure, add_dues_entry=add_dues, add_fund_transaction=add_fund,
+                         rollcall_predates_dues_epoch=MagicMock(return_value=False)):
             r = add_adhoc(1, "alice", 99, "Admin")
         self.assertEqual(r["per_head"], 90)
         self.assertEqual(add_dues.call_args.args[4], "adhoc")
@@ -1726,6 +1728,7 @@ class TestSetCollectorUPI(unittest.TestCase):
         update_cl = MagicMock(return_value=True)
         with self._patch(
             update_game_closure_collector=update_cl,
+            rollcall_predates_dues_epoch=MagicMock(return_value=False),
             get_latest_game_closure=MagicMock(return_value=closure),
         ), patch("services.dues.manager", mgr):
             r = set_collector(1, "ravi", paid_ground=True, admin_uid=99,

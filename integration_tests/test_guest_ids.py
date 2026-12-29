@@ -529,7 +529,7 @@ class TestRandomGuestLives(LegacyGroup):
 
     async def life(self, seed):
         rnd = random.Random(seed)
-        names = ["Mohn", "mohn", "Mohn ( Boss Friend )", "Zubin", "Zubi", "+1", "Quin", "Émile"]
+        names = ["Mohn", "mohn", "Mohn ( Boss Friend )", "Zubin", "Zubi", "+1", "Quin", "Émile", "émile"]
         games, done = [], set()
 
         async def play():

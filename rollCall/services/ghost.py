@@ -252,6 +252,7 @@ def apply_marking(chat_id: int, rollcall_id: int, selected: set, candidate_rows:
     """
     # Already recorded for this game (the no-show penalty marks them as it
     # charges, on either surface): never counted twice.
+    from services.identity import combined_ghost_count      # all their names, as /stats
     already = recorded(rollcall_id)
     selected = {s for s in selected if s not in already}
     user_map = {u["user_id"]: u for u in candidate_rows if u.get("user_id") is not None}
@@ -269,7 +270,7 @@ def apply_marking(chat_id: int, rollcall_id: int, selected: set, candidate_rows:
             # played and breaks their streak (both computed from history).
             add_ghost_event(rollcall_id, chat_id, item, name)
             _not_late(chat_id, rollcall_id, user_id=item)
-            lines.append(f"👻 {name} — ghosted {get_ghost_count(chat_id, item)} session(s) total")
+            lines.append(f"👻 {name} — ghosted {combined_ghost_count(chat_id, user_id=item)} session(s) total")
         else:
             proxy_name = str(item)
             if proxy_name not in proxy_map:
@@ -278,7 +279,7 @@ def apply_marking(chat_id: int, rollcall_id: int, selected: set, candidate_rows:
             increment_ghost_count(chat_id, -1, proxy_name, proxy_name=proxy_name)
             add_ghost_event(rollcall_id, chat_id, None, user_name=proxy_name, proxy_name=proxy_name)
             _not_late(chat_id, rollcall_id, proxy_name=proxy_name)
-            new_count = get_ghost_count_by_proxy_name(chat_id, proxy_name)
+            new_count = combined_ghost_count(chat_id, proxy_name=proxy_name)
             lines.append(f"👻 {proxy_name} (via /sif) — ghosted {new_count} session(s) total")
     return lines
 

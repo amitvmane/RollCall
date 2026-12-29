@@ -34,7 +34,7 @@ from datetime import datetime
 
 import db as _db
 from bot_state import (
-    bot, reply_error, _log_task_exc, send_md_fallback, _esc_md,
+    best_effort, bot, reply_error, _log_task_exc, send_md_fallback, _esc_md,
     safe_edit_markup, safe_edit_text, _pending_subsidy_input, _prune_pending,
     _pending_live, is_chat_admin, markup_sig,
 )
@@ -205,7 +205,7 @@ async def _finish_settle_dues(cid: int, result: dict, rc_idx_fallback: int = 0, 
     next game."""
     await _clear_settle_nudge(cid, result.get("rollcall_id"))
     if mid is not None:
-        await _hub.show(cid, mid, "done", result.get("rollcall_id"))
+        await best_effort(_hub.show(cid, mid, "done", result.get("rollcall_id")), "settled card", cid)
     posted = False
     if not manager.get_shh_mode(cid):
         try:

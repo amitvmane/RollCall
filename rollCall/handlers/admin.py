@@ -9,7 +9,7 @@ from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 from bot_state import (
     bot, _pending_deletes, _pending_overrides, _esc_md, _prune_pending, reply_error,
-    guarded, is_chat_admin, send_long,
+    guarded, is_chat_admin, safe_edit_text, send_long,
 )
 from db import generate_api_token, insert_api_token, revoke_api_token, _hash_token
 from exceptions import (
@@ -120,6 +120,15 @@ async def _send_audit_page(cid: int, page: int, per_page: int, edit_msg_id: int 
         await bot.send_message(cid, text, parse_mode="HTML", reply_markup=markup)
 
 
+async def _close_question(pending: dict, cid: int, admin_id: int) -> None:
+    """An admin has one open question of a kind. Asking again closes the one
+    before: its button would have answered the NEW question (someone else
+    removed)."""
+    old = pending.pop((cid, admin_id), None)
+    if old and old.get("msg_id"):
+        await safe_edit_text(cid, old["msg_id"], "Replaced by a newer question below.")
+
+
 @bot.message_handler(func=lambda message: (message.text.split(" "))[0].split("@")[0].lower() == "/delete_user")
 async def delete_user(message):
     try:
@@ -149,7 +158,8 @@ async def delete_user(message):
         # resolves by id, so an earlier rollcall closing in the meantime
         # can't redirect the delete onto a different one.
         target_rc = manager.get_rollcall(cid, rc_number)
-        _pending_deletes[(cid, admin_id)] = {
+        await _close_question(_pending_deletes, cid, admin_id)
+        asked = _pending_deletes[(cid, admin_id)] = {
             'name': name,
             'rc_number': rc_number,
             'rc_db_id': rc_db_id(target_rc) if target_rc is not None else None,
@@ -160,12 +170,13 @@ async def delete_user(message):
             InlineKeyboardButton("✅ Yes, delete", callback_data=f"delconf_yes_{rc_number}_{admin_id}"),
             InlineKeyboardButton("❌ Cancel",      callback_data=f"delconf_no_{rc_number}_{admin_id}"),
         )
-        await bot.send_message(
+        sent = await bot.send_message(
             cid,
             f"⚠️ Remove *{_esc_md(name)}* from rollcall #{rc_number + 1}?",
             parse_mode="Markdown",
             reply_markup=markup,
         )
+        asked["msg_id"] = getattr(sent, "message_id", None)
 
     except Exception as e:
         await reply_error(message, e)
@@ -372,7 +383,8 @@ async def set_status_override(message):
             return
 
         admin_id = message.from_user.id
-        _pending_overrides[(cid, admin_id)] = {
+        await _close_question(_pending_overrides, cid, admin_id)
+        asked = _pending_overrides[(cid, admin_id)] = {
             'user': found_user,
             'new_status': new_status,
             'rc_number': rc_number,
@@ -385,12 +397,13 @@ async def set_status_override(message):
             InlineKeyboardButton(f"✅ Move to {new_status.upper()}", callback_data=f"ovrd_yes_{rc_number}_{admin_id}"),
             InlineKeyboardButton("❌ Cancel",                         callback_data=f"ovrd_no_{rc_number}_{admin_id}"),
         )
-        await bot.send_message(
+        sent = await bot.send_message(
             cid,
             f"Move *{_esc_md(found_user.name)}* → *{new_status.upper()}* in rollcall #{rc_number + 1}?",
             parse_mode="Markdown",
             reply_markup=markup,
         )
+        asked["msg_id"] = getattr(sent, "message_id", None)
 
     except (rollCallNotStarted, incorrectParameter, insufficientPermissions, parameterMissing) as e:
         await reply_error(cid, e)

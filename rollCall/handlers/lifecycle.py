@@ -268,18 +268,14 @@ async def _post_end_cleanup(cid: int, ended_number: int, result: dict, rc_title:
             lines.append(f"  #{entry['old']} '{entry['title']}' → #{entry['new']}")
         if not manager.get_shh_mode(cid):
             await best_effort(bot.send_message(cid, "\n".join(lines)), "renumber notice", cid)
-            for idx, rollcall in enumerate(updated_rollcalls):
-                new_id = idx + 1
-                text = f"Rollcall number {new_id}\n\n" + _build_panel_text(rollcall, new_id)
-                await best_effort(bot.send_message(cid, text), "renumbered list", cid)
         await _redraw_renumbered_panels(cid, result)
 
 
 async def _post_cancel_cleanup(cid: int, ended_number: int, result: dict, retired=_NOT_DONE) -> None:
     """Panel-ID cleanup and renumber announcements after a rollcall is cancelled.
 
-    Mirrors _post_end_cleanup's renumber-announcement shape exactly (same
-    plain-text repost, no badges/ghost/settle-nudge step — a cancelled
+    Mirrors _post_end_cleanup's renumber notice (one message; the panels are
+    redrawn where they are, their lists are not posted again; no badges/ghost/settle-nudge step — a cancelled
     session recorded no stats, so there is nothing to settle or ghost-check).
     Shared by /xrc and the panel's Cancel button so the two paths can't drift.
     `retired` as in _post_end_cleanup.
@@ -298,10 +294,6 @@ async def _post_cancel_cleanup(cid: int, ended_number: int, result: dict, retire
             lines.append(f"  #{entry['old']} '{entry['title']}' → #{entry['new']}")
         if not manager.get_shh_mode(cid):
             await best_effort(bot.send_message(cid, "\n".join(lines)), "renumber notice", cid)
-            for idx, rollcall in enumerate(updated_rollcalls):
-                new_id = idx + 1
-                text = f"Rollcall number {new_id}\n\n" + _build_panel_text(rollcall, new_id)
-                await best_effort(bot.send_message(cid, text), "renumbered list", cid)
         await _redraw_renumbered_panels(cid, result)
 
 
@@ -763,22 +755,19 @@ async def repeat_roll_call(message):
                 cid, last.get("title"),
                 message.from_user.id, message.from_user.first_name,
                 message.from_user.username,
+                # with the game itself, so no vote lands before its limit
+                location=last.get("location"), fee=last.get("event_fee"), limit=last.get("in_list_limit") or None,
             )
         rc_number_1based = result["number"]
         rc = manager.get_rollcall(cid, result["rc_index"])
 
-        # Apply cloned settings before building the panel so it shows them
         cloned = []
         if last.get("in_list_limit"):
-            rc.inListLimit = last["in_list_limit"]
             cloned.append(f"limit {last['in_list_limit']}")
         if last.get("location"):
-            rc.location = last["location"]
             cloned.append(f"location {last['location']}")
         if last.get("event_fee"):
-            rc.event_fee = last["event_fee"]
             cloned.append(f"fee {last['event_fee']}")
-        rc.save()
 
         markup = await get_status_keyboard(rc_number_1based, cid)
         text = _build_panel_text(rc, rc_number_1based)

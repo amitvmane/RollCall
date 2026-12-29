@@ -301,17 +301,18 @@ def export_stats_csv(chat_id: int) -> str:
     import csv
     import io
 
+    from services.identity import combined_ghost_count
     lb = leaderboard(chat_id, limit=10_000, players_only=False)
     rows = []
     for entry in lb["entries"]:
         kind = entry["kind"]
         if kind == "real":
             uid = entry["user_id"]
-            ghost = get_ghost_count(chat_id, uid)
+            ghost = combined_ghost_count(chat_id, user_id=uid)
             streaks = get_user_streaks(chat_id, uid) or {}
         else:
             name = entry["display_name"]
-            ghost = get_ghost_count_by_proxy_name(chat_id, name)
+            ghost = combined_ghost_count(chat_id, proxy_name=name)
             streaks = _folded_proxy_streaks(chat_id, name)
         rows.append({
             "rank": entry["rank"],

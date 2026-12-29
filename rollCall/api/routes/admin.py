@@ -25,7 +25,7 @@ from api.schemas.admin import (
     SetStatusResponse,
 )
 from api.rollcall_ref import RcRef, by_id, rollcall_ref
-from api.telegram_mirror import mirror_panel_to_telegram, send_promotion_notification
+from api.telegram_mirror import mirror_panel_to_telegram, send_promotion_notification, send_roster_change
 
 
 router = APIRouter()
@@ -50,7 +50,9 @@ async def delete_user(
             admin_name=body.admin_name,
         )
     number = ref.number_now()
-    await send_promotion_notification(chat_id, result.get("promoted") or [], number)
+    await send_roster_change(chat_id, f"🗑 {result['deleted']} removed from "
+                                      f"'{result['rollcall']['title']}' by {body.admin_name} (via API)")
+    await send_promotion_notification(chat_id, result.get("promoted") or [], number, ref.rollcall_id)
     await mirror_panel_to_telegram(chat_id, number, rollcall_id=ref.rollcall_id)
     return DeleteUserResponse(**result)
 
@@ -75,6 +77,8 @@ async def set_user_status(
             admin_name=body.admin_name,
         )
     number = ref.number_now()
-    await send_promotion_notification(chat_id, result.get("promoted") or [], number)
+    await send_roster_change(chat_id, f"🔄 {result['moved']} → {result['to_status'].upper()} for "
+                                      f"'{result['rollcall']['title']}' by {body.admin_name} (via API)")
+    await send_promotion_notification(chat_id, result.get("promoted") or [], number, ref.rollcall_id)
     await mirror_panel_to_telegram(chat_id, number, rollcall_id=ref.rollcall_id)
     return SetStatusResponse(**result)

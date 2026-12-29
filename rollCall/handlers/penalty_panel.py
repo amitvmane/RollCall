@@ -588,7 +588,11 @@ async def post_penalties(cid: int, rc: int, text: Optional[str]) -> None:
         if len(whole) <= 3500 and await safe_edit_text(cid, book["mid"], whole, parse_mode="Markdown"):
             _posts[(cid, rc)] = {"mid": book["mid"], "text": whole}
             return
-    sent = await send_md_fallback(cid, text, disable_notification=True)
+    try:
+        sent = await send_md_fallback(cid, text, disable_notification=True)
+    except Exception:       # saved: never "Error, try /mark_penalty manually"
+        logging.exception("penalties saved, not posted (chat=%s): %s", cid, text)
+        return
     _posts[(cid, rc)] = {"mid": sent.message_id, "text": text}
     while len(_posts) > _MAX_SESSIONS:
         _posts.pop(next(iter(_posts)))

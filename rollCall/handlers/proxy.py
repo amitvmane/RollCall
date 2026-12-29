@@ -10,6 +10,7 @@ Thin Telegram adapters over services/proxy.py:
 """
 from datetime import datetime
 
+import db
 from bot_state import (
     bot, _pending_proxy_add, _prune_pending,
     _esc_md,
@@ -44,13 +45,14 @@ def _shown(proxy_name: str, result: dict) -> str:
 
 def _typed(message) -> str:
     """The command as typed, a member picked from Telegram's @ list who has no
-    username written as "@<their id>" (services/proxy._member_for_handle)."""
+    username written as "@<their id>" (services/proxy._member_for_handle).
+    Someone the bot doesn't know here keeps the name shown: they are a guest."""
     text = message.text
     for e in getattr(message, "entities", None) or []:
         if e.type == "text_mention" and e.user:
             raw = text.encode("utf-16-le")                       # Telegram counts in UTF-16
             before = raw[:e.offset * 2].decode("utf-16-le")
-            if len(before.split()) == 1:                         # right after the command
+            if len(before.split()) == 1 and db.is_active_chat_member(message.chat.id, e.user.id):
                 return f"{before}@{e.user.id}{raw[(e.offset + e.length) * 2:].decode('utf-16-le')}"
     return text
 

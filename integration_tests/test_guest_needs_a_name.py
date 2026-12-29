@@ -50,6 +50,19 @@ class TestGuestNeedsAName(LegacyGroup):
         self.assertIn("e.g. /smf Raju.", await self._say("/smf ( Raju K)"))
         self.assertEqual(rc.allNames, [])
 
+    async def test_someone_picked_whom_the_bot_has_not_seen_keeps_their_name(self):
+        """No username and never seen here: their id was taken for a guest name."""
+        db.upsert_chat_member(CHAT_ID, 987654322, "Omar", None)
+        db.mark_member_inactive(CHAT_ID, 987654322)                     # was here, left the group
+        rc = await self._open()
+        for uid, name in ((987654321, "Ravi"), (987654322, "Omar")):
+            for cmd in ("/sif", "/sof", "/smf"):
+                pick = SimpleNamespace(type="text_mention", offset=5, length=4,
+                                       user=SimpleNamespace(id=uid, first_name=name))
+                self.assertNotIn(str(uid), await self._say(f"{cmd} {name} late", entities=[pick]))
+                on = {"/sif": rc.inList, "/sof": rc.outList, "/smf": rc.maybeList}[cmd]
+                self.assertIn((name, "late"), [(u.name, u.comment) for u in on])
+
     async def test_a_note_stays_a_note(self):
         rc = await self._open()
         await self._say("/sif Tariq +1 of Mohn")

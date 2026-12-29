@@ -60,6 +60,19 @@ class DuesAddAdhocRequest(BaseModel):
     rollcall_id: Optional[int] = Field(None, description="The settled game to add them to; omit for the latest")
     user_id: Optional[int] = Field(None, description="Exactly this member (from GET dues/game/{id}/addable)")
     proxy_name: Optional[str] = Field(None, max_length=100, description="Exactly this guest (when user_id is null)")
+    new_name: Optional[str] = Field(None, max_length=100, description="Someone the group doesn't know yet")
+
+
+class DuesGamePlayerRequest(BaseModel):
+    id_token: str = Field(..., max_length=4096)
+    user_id: Optional[int] = Field(None, description="A member who played without voting")
+    proxy_name: Optional[str] = Field(None, max_length=100, description="A guest the group knows")
+    new_name: Optional[str] = Field(None, max_length=100, description="Someone the group doesn't know yet, or a member's @username")
+
+
+class DuesGamePlayerRemoveRequest(BaseModel):
+    id_token: str = Field(..., max_length=4096)
+    key: str = Field(..., max_length=200, description="`came` of that player in GET dues/game/{id}")
 
 
 class DuesCancelGameRequest(BaseModel):

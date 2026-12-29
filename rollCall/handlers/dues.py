@@ -320,6 +320,7 @@ async def _begin_settlement(cid: int, rollcall_id: int, title: str, mid: int | N
         logging.warning("settlement refused: rollcall %s is not chat %s's", rollcall_id, cid)
         return
 
+    title = dues_svc.game_name(cid, title, rollcall_id)
     in_users = _db.get_rollcall_in_users(rollcall_id)
     if not in_users:
         await _hub.show(cid, mid, "card", rollcall_id)

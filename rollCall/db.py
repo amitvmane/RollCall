@@ -4779,6 +4779,24 @@ def get_rollcall_in_users(rollcall_id: int) -> List[Dict]:
         return []
 
 
+def get_list_entry(rollcall_id: int, *, user_id: Optional[int] = None, name: Optional[str] = None) -> Optional[Dict]:
+    """One person's row on a rollcall, whatever list they are on: {name,
+    status, comment, proxy_owner_id}. A guest is matched in any capitals."""
+    p = ph()
+    with _cursor() as cursor:
+        if user_id is not None:
+            cursor.execute(f"SELECT first_name AS name, status, comment FROM users "
+                           f"WHERE rollcall_id = {p} AND user_id = {p}", (rollcall_id, user_id))
+            row = cursor.fetchone()
+            return dict(row) if row else None
+        cursor.execute(f"SELECT name, status, comment, proxy_owner_id FROM proxy_users WHERE rollcall_id = {p}",
+                       (rollcall_id,))
+        rows = [dict(r) for r in cursor.fetchall()]
+    want = (name or "").casefold()
+    return next((r for r in rows if r["name"] == name), None) or next(
+        (r for r in rows if r["name"].casefold() == want), None)
+
+
 def get_rollcall_out_users(rollcall_id: int) -> List[Dict]:
     """Return all users (real + proxy) with status='out' for a given rollcall.
 
@@ -7681,7 +7699,14 @@ def _dues_identity_group(chat_id: int, user_id: int = None, member_name: str = N
     from services import identity as identity_svc
     group = identity_svc.get_alias_group(chat_id, user_id=user_id, proxy_name=member_name)
     keys = [(group["user_id"], None)] if group["kind"] == "user" else [(None, group["proxy_name"])]
-    keys.extend((None, alias) for alias in group["aliases"])
+    # Entries are matched in any capitals, so "a" renamed to "A" is one key:
+    # as two, every one of its rows was read twice (2026-12-29, ₹115 shown as
+    # ₹230 split between the collector and the fund).
+    seen = {(name or "").lower() for uid, name in keys if uid is None}
+    for alias in group["aliases"]:
+        if alias.lower() not in seen:
+            seen.add(alias.lower())
+            keys.append((None, alias))
     return keys
 
 

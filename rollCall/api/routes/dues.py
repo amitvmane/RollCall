@@ -34,6 +34,7 @@ from api.schemas.dues import (
     DuesGameCollectorRequest,
     DuesGameFeeRequest,
     DuesGamePenaltiesRequest, DuesGamePenaltyRequest,
+    DuesGamePlayerRemoveRequest, DuesGamePlayerRequest,
     DuesCancelGameRequest,
     DuesCloseGameRequest,
     DuesClosePreviewResponse,
@@ -717,6 +718,43 @@ async def game_fee(
 
 
 @router.post(
+    "/web/group/{group_token}/dues/game/{rollcall_id}/player",
+    summary="Someone played an ended, unsettled game without voting: they share its cost (admin only)",
+)
+async def game_player(
+    rollcall_id: int,
+    body: DuesGamePlayerRequest,
+    group_token: str = Path(...),
+) -> dict:
+    chat = _resolve_chat(group_token)
+    _require_dues(chat)
+    chat_id = int(chat["chat_id"])
+    actor_uid = await _require_admin(chat_id, body.id_token)
+    from services import players
+    async with _mgr.get_chat_write_lock(chat_id):
+        return players.add(chat_id, rollcall_id, actor_uid, _actor_name(chat_id, actor_uid), user_id=body.user_id,
+                           guest=body.proxy_name, new_name=body.new_name)
+
+
+@router.post(
+    "/web/group/{group_token}/dues/game/{rollcall_id}/player/remove",
+    summary="Take an added player off an unsettled game again (admin only)",
+)
+async def game_player_remove(
+    rollcall_id: int,
+    body: DuesGamePlayerRemoveRequest,
+    group_token: str = Path(...),
+) -> dict:
+    chat = _resolve_chat(group_token)
+    _require_dues(chat)
+    chat_id = int(chat["chat_id"])
+    actor_uid = await _require_admin(chat_id, body.id_token)
+    from services import players
+    async with _mgr.get_chat_write_lock(chat_id):
+        return players.remove(chat_id, rollcall_id, body.key, actor_uid, _actor_name(chat_id, actor_uid))
+
+
+@router.post(
     "/web/group/{group_token}/dues/game/{rollcall_id}/penalty",
     summary="Charge a penalty tier to one person for an unsettled game (admin only)",
 )
@@ -897,7 +935,7 @@ async def closures(
         c = _db.get_nth_game_closure(chat_id, n)
         if c is None:
             break
-        out.append({"rollcall_id": c["rollcall_id"], "title": c.get("title") or "<Empty>",
+        out.append({"rollcall_id": c["rollcall_id"], "title": dues_svc.game_name(chat_id, c.get("title"), c["rollcall_id"]),
                     "per_head": c.get("per_head") or 0, "in_count": c.get("in_count") or 0,
                     "collector_name": c.get("collector_name"),
                     "paid_to": dues_svc.pay_addresses(chat_id, c.get("collector_upi") or None)["game"],
@@ -929,7 +967,8 @@ async def add_adhoc(
             who = _penalty_person(chat_id, game, body.user_id, body.proxy_name)
             known = who["_identity"]
         result = dues_svc.add_adhoc(chat_id, body.member_name, actor_uid, actor_name,
-                                    rollcall_id=body.rollcall_id, known_identity=known)
+                                    rollcall_id=body.rollcall_id, known_identity=known,
+                                    new_name=body.new_name if known is None else None)
     await _announce(chat_id, result.get("announcement"))
     return result
 

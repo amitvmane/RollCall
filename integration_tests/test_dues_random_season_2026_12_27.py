@@ -10,6 +10,7 @@ import money
 from exceptions import duesGameAlreadyClosed, duesNothingToClose, duesTooMuch, incorrectParameter, parameterMissing
 from helpers import ADMIN_USER, CHAT_ID, USERS
 from services import dues as dues_svc
+from services import players
 from test_dues_one_message_2026_12_27 import _Hub
 
 SEEDS = range(int(os.environ.get("DUES_SEEDS", "4")))
@@ -35,6 +36,12 @@ class TestRandomSeason(_Hub):
             parts = dues_svc.payees(CHAT_ID, uid, None if uid else name)
             self.assertEqual(sum(p["amount"] for p in parts), max(0, bal), (step, name, parts))
             self.assertTrue(all(p["amount"] > 0 for p in parts), (step, parts))
+            games = dues_svc.by_game(CHAT_ID, uid, None if uid else name)
+            self.assertEqual(sum(g["amount"] for g in games), max(0, bal), (step, name, games))
+            for g in games:         # one game and the rest are the whole
+                both = [sum(p["amount"] for p in dues_svc.payees_for(CHAT_ID, uid, None if uid else name, g["rollcall_id"], past))
+                        for past in (False, True)]
+                self.assertEqual((both[0], sum(both)), (g["amount"], bal), (step, name, g))
             self.assertEqual(bool(dues_svc.credit_reason(CHAT_ID, uid, name)), bal < 0, (step, name))
         self.assertEqual(data_audit.check_money(CHAT_ID), [], step)
 
@@ -104,8 +111,28 @@ class TestRandomSeason(_Hub):
             dues_svc.set_collector(CHAT_ID, "", rnd.random() < .5, 1, "Admin", rollcall_id=rnd.choice(games),
                                    known_identity=person()["id"])
 
+        def pay_game():
+            """From a settled game's post: that game only, or only the rest."""
+            u, rc, past = person(), rnd.choice(games), rnd.random() < .4
+            was = {g["rollcall_id"]: g["amount"] for g in dues_svc.by_game(CHAT_ID, u["id"])}
+            due = sum(n for g, n in was.items() if (g != rc) == past)
+            dues_svc.mark_paid(CHAT_ID, "", 1, "Admin", is_admin=True, known_identity=u["id"], game=rc, past=past,
+                               receiver=rnd.choice((None, None, "fund", person()["id"])))
+            now = {g["rollcall_id"]: g["amount"] for g in dues_svc.by_game(CHAT_ID, u["id"])}
+            self.assertEqual(sum(now.values()), sum(was.values()) - due)
+            self.assertEqual({g: n for g, n in was.items() if (g != rc) != past},
+                             {g: n for g, n in now.items() if (g != rc) != past}, "it paid for another game")
+
+        def someone_played():
+            rc, u = rnd.choice(games), person()
+            on = players.added(rc)
+            if on and rnd.random() < .4:
+                players.remove(CHAT_ID, rc, rnd.choice(list(on)), 1, "Admin")
+            else:
+                players.add(CHAT_ID, rc, 1, "Admin", user_id=u["id"])
+
         await play()
-        acts = [play, settle, settle, penalties, penalties, pay, pay, pay, self_paid, reverse, pay_back, waive, collector]
+        acts = [play, settle, settle, pay_game, pay_game, someone_played, penalties, penalties, pay, pay, pay, self_paid, reverse, pay_back, waive, collector]
         for i in range(70):
             act = rnd.choice(acts)
             if act is play and len(games) >= 6:
@@ -126,4 +153,5 @@ class TestRandomSeason(_Hub):
         for seed in SEEDS:
             with self.subTest(seed=seed):
                 done |= await self.season(seed)
-        self.assertEqual(done, {"play", "settle", "penalties", "pay", "self_paid", "reverse", "pay_back", "waive", "collector"})
+        self.assertEqual(done, {"play", "settle", "penalties", "pay", "self_paid", "reverse", "pay_back", "waive", "collector",
+                                "pay_game", "someone_played"})

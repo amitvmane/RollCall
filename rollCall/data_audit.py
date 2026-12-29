@@ -241,6 +241,7 @@ def check_stats(chat_id: int, names: bool = False) -> list[str]:
 # ── money: balances shown = the ledger, closures add up ────────────────────
 
 def check_money(chat_id: int, names: bool = False) -> list[str]:
+    from services import dues as dues_svc
     from services import identity as identity_svc
     ph = db.ph()
     fails: list[str] = []
@@ -266,13 +267,20 @@ def check_money(chat_id: int, names: bool = False) -> list[str]:
         seen[key] = True
         if one != int(b["balance"] or 0):
             fails.append(f"{w}: own balance {_money.fmt(chat_id, one)} ≠ {_money.fmt(chat_id, b['balance'])} in the group list")
+        elif one > 0:
+            # What it is for must add up to it: ₹115 was once shown as ₹230.
+            who = (b.get("user_id"), None if b.get("user_id") is not None else b["member_name"])
+            parts = sum(p["amount"] for p in dues_svc.payees(chat_id, *who))
+            games = sum(g["amount"] for g in dues_svc.by_game(chat_id, *who))
+            if not parts == games == one:
+                fails.append(f"{w}: owes {_money.fmt(chat_id, one)}, but who to pay adds up to "
+                             f"{_money.fmt(chat_id, parts)} and the games to {_money.fmt(chat_id, games)}")
 
     fund_rows = _one(f"SELECT COALESCE(SUM({db._AMOUNT}), 0) FROM fund_transactions WHERE chat_id = {ph}",
                      chat_id)
     if db.get_fund_balance(chat_id) != fund_rows:
         fails.append(f"fund balance {_money.fmt(chat_id, db.get_fund_balance(chat_id))} ≠ transactions {_money.fmt(chat_id, fund_rows)}")
 
-    from services import dues as dues_svc
     for c in db.get_game_closures(chat_id):
         # What players handed a collector who paid the ground is counted
         # against that collector, once.

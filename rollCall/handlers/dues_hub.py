@@ -10,6 +10,7 @@ a settled game, a penalty, a reminder — is posted by the handler that did it.
   pick      which game to settle
   (penalties: handlers/penalty_panel, drawn in the same message)
   card      the game's cost, split, collector and where the money goes → Settle
+  played    who came along without voting (handlers/players)
   collector / subsidy   choices made from the card
   done      settled
   money, ledger, fund, games, game, undo
@@ -148,11 +149,13 @@ def _card(cid: int, rc_id: int):
     tiers = db.get_penalty_tiers(cid)
     kb = InlineKeyboardMarkup(row_width=2)
     if not n:
+        kb.row(_btn("➕ Someone played", f"played_l:{rc_id}:0:c"))
         kb.row(_btn("🗑 Take it off the list", f"settle_empty:{rc_id}"))
         _home_row(kb)
-        return f"⚠️ *{title}* has no IN players — nothing to split.", kb
+        return f"⚠️ *{title}* has no IN players — nothing to split.\nPlayed without voting? Add them.", kb
     if p["needs_fee"]:
         kb.row(_btn("✏️ Enter ground cost", f"settle_fee:{rc_id}"))
+        kb.row(_btn("➕ Someone else played", f"played_l:{rc_id}:0:c"))
         kb.row(*([_btn("⚠️ Penalties", f"settle_pen:{rc_id}")] if tiers else []), _btn("⬅ Dues", "dueshub:home"))
         return (f"💰 *{title}* has no ground cost yet.\n"
                 f"Tap below, then reply with the ground cost ({_money.symbol(cid).strip()})."), kb
@@ -162,6 +165,9 @@ def _card(cid: int, rc_id: int):
         lines.append(f"🏦 The fund pays: −{m(cid, p['subsidy'])}")
     lines.append(f"👥 {m(cid, p['ground_cost'] - p['subsidy'])} ÷ {n} player{_s(n)} = *{m(cid, p['per_head'])}/head*"
                  + (f" (rounding {m(cid, p['remainder'])} → fund)" if p["remainder"] else ""))
+    came = [_esc_md(x["member_name"]) for x in p["players"] if x["came"]]
+    if came:
+        lines.append(f"➕ Also played: {', '.join(came)}")
     lines.append(f"📦 Collector: {_collector(cid, p)}")
     if p["penalties"]:
         by_tier: dict = {}
@@ -177,6 +183,7 @@ def _card(cid: int, rc_id: int):
     from handlers.dues import _btn_amount
     kb.row(_btn(f"✅ Settle · {m(cid, p['per_head'])} each",
                 f"settle_confirm:{rc_id}:{_btn_amount(cid, p['subsidy'])}:{p['per_head']}"))
+    kb.row(_btn("➕ Someone else played", f"played_l:{rc_id}:0:c"))
     kb.row(_btn("✏️ Ground cost", f"settle_fee:{rc_id}"),
            *([_btn("🏦 Fund pays part", f"settle_fund:{rc_id}")] if p["max_subsidy"] else []))
     kb.row(_btn("📦 Collector", f"setcol_l:{rc_id}"),
@@ -192,6 +199,8 @@ def _collector(cid: int, p: dict) -> str:
     if p["collector_name"]:
         return _esc_md(p["collector_name"]) + (
             f" (paid the ground, gets {_money.fmt(cid, p['ground_cost'])} back)" if p["collector_paid_ground"] else "")
+    if not any((x["user_id"] or 0) > 0 for x in p["players"]):
+        return "none, only guests played"
     return "next in turn" if db.get_or_create_chat(cid).get("collector_rotation") else "nobody picked"
 
 
@@ -205,8 +214,16 @@ def _collector_pick(cid: int, rc_id: int):
     kb = InlineKeyboardMarkup(row_width=3)
     _name_rows(kb, [_btn(("📦 " if u["user_id"] == row.get("collector_uid") else "") + x[:28],
                          f"setcol:{rc_id}:{u['user_id']}") for u, x in zip(people, labels)], labels)
+    title = _esc_md(dues_svc.game_name(cid, row.get("title"), rc_id))
+    if not people:
+        kb.row(_btn("➕ Someone else played", f"played_l:{rc_id}:0:c"))
     kb.row(_btn("◀ Back", f"setcol_b:{rc_id}"))
-    return f"📦 Who collects the money for *{_esc_md(row.get('title') or 'this game')}*?", kb
+    if not people:
+        # It asked "Who collects?" over an empty list (owner, 2026-12-29).
+        return (f"📦 *{title}* has nobody to collect yet.\nOnly a group member who played can collect, and only guests "
+                "played. Leave it: players pay the group's address. If a member played too, add them below."), kb
+    return (f"📦 *Who collects the money for {title}?*\nTap a name. Players then pay their share to them."
+            + ("\nNobody? Tap Back." if row.get("collector_uid") is None else "")), kb
 
 
 def _subsidy(cid: int, rc_id: int):
@@ -225,6 +242,11 @@ def _subsidy(cid: int, rc_id: int):
             f"The fund has {_money.fmt(cid, p['fund_balance'])}."), kb
 
 
+def _name(cid: int, c: dict) -> str:
+    """A settled game's name, ready for a message."""
+    return _esc_md(dues_svc.game_name(cid, c.get("title"), c.get("rollcall_id")))
+
+
 def _done(cid: int, rc_id: int):
     c = db.get_game_closure(rc_id)
     if c is None or c.get("chat_id") != cid:
@@ -235,7 +257,7 @@ def _done(cid: int, rc_id: int):
     if games:
         kb.row(_btn(f"💰 Next: settle {games[0]['title']}"[:48], f"settle_pick:{games[0]['rollcall_id']}"))
     _home_row(kb)
-    return (f"✅ *{_esc_md(c.get('title') or 'Game')}* is settled"
+    return (f"✅ *{_name(cid, c)}* is settled"
             + (f" — {n} player{_s(n)}, {_money.fmt(cid, c.get('per_head') or 0)} each." if n else ".")), kb
 
 
@@ -302,7 +324,7 @@ def _games(cid: int, _arg):
     kb = InlineKeyboardMarkup(row_width=1)
     for c in games:
         when = str(c.get("closed_at") or c.get("created_at") or "")[:10]
-        kb.row(_btn(f"{(c.get('title') or 'Game')[:28]} · {when} · {_money.fmt(cid, c.get('per_head') or 0)} each",
+        kb.row(_btn(f"{dues_svc.game_name(cid, c.get('title'), c['rollcall_id'])[:28]} · {when} · {_money.fmt(cid, c.get('per_head') or 0)} each",
                     f"dueshub:game:{c['rollcall_id']}"))
     _home_row(kb, ("◀ Money", "dueshub:money"))
     return ("🏁 *Settled games* — tap one:" if games else "🏁 No settled games yet."), kb
@@ -313,7 +335,7 @@ def _game(cid: int, rc_id):
     if c is None or c.get("chat_id") != cid:
         return _games(cid, None)
     n, m = c.get("in_count") or 0, _money.fmt
-    lines = [f"🏁 *{_esc_md(c.get('title') or 'Game')}*",
+    lines = [f"🏁 *{_name(cid, c)}*",
              f"🏟 Ground cost: {m(cid, c.get('ground_cost') or 0)}"
              + (f", the fund paid {m(cid, c['subsidy'])}" if c.get("subsidy") else ""),
              f"👥 {n} player{_s(n)}, {m(cid, c.get('per_head') or 0)} each"]
@@ -322,6 +344,8 @@ def _game(cid: int, rc_id):
                      + (" (paid the ground)" if c.get("collector_paid_ground") else ""))
     lines += money_lines(cid, dues_svc.pay_addresses(cid, c.get("collector_upi") or None), c.get("collector_name"))
     kb = InlineKeyboardMarkup(row_width=2)
+    if n:
+        kb.row(_btn("➕ Someone else played", f"played_l:{c['rollcall_id']}:0:g"))
     kb.row(_btn("🖼 Post the balance sheet", f"dueshub:pic:{c['rollcall_id']}"))
     kb.row(_btn("↩️ Reverse this settlement", f"dueshub:undo:{c['rollcall_id']}"))
     _home_row(kb, ("◀ Settled games", "dueshub:games"))
@@ -337,7 +361,7 @@ def _undo(cid: int, rc_id):
         return f"⚠️ {_esc_md(str(exc))}", kb
     n = c.get("in_count") or 0
     kb.row(_btn("↩️ Yes, reverse it", f"cgd_go:{c['rollcall_id']}"), _btn("Keep it", f"dueshub:game:{c['rollcall_id']}"))
-    return (f"↩️ *Reverse {_esc_md(c.get('title') or 'this game')}?*\n"
+    return (f"↩️ *Reverse {_name(cid, c)}?*\n"
             f"The {_money.fmt(cid, c.get('per_head') or 0)} charged to {n} player{_s(n)} comes off. "
             "Payments already made stay as credit, penalties stay, and you can settle it again."), kb
 
@@ -425,10 +449,11 @@ def release(cid: int, mid) -> None:
     and a question asked in it is no longer waiting for an answer."""
     from handlers import payment_panel, penalty_panel
     from handlers.dues import _pending_upi_input
+    from handlers.players import _pending_player_input
     for held in (_views, payment_panel._sessions, penalty_panel._sessions):
         held.pop((cid, mid), None)
     if mid is not None:
-        for pending in (_pending_subsidy_input, _pending_upi_input):
+        for pending in (_pending_subsidy_input, _pending_upi_input, _pending_player_input):
             for k in [k for k, v in pending.items() if k[0] == cid and v.get("mid") == mid]:
                 pending.pop(k, None)
 
@@ -524,7 +549,7 @@ async def dues_hub_callback(call):
             await bot.answer_callback_query(call.id)
             if len(games) == 1:
                 from handlers.dues import _begin_settlement
-                await _begin_settlement(cid, games[0]["id"], games[0].get("title") or "<Empty>", mid=mid)
+                await _begin_settlement(cid, games[0]["id"], games[0]["title"], mid=mid)
             else:
                 await show(cid, mid, "pick")
         elif view == "owe":

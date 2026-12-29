@@ -71,6 +71,7 @@ async def sync_chat(cid: int) -> None:
     from handlers.ghost import close_finished_reviews, _review_msgs
     from handlers.teams import _live, refresh_sheets
     await _sync_panels(cid)
+    await payment_panel.close_past(cid)
     has_other = (any(k[0] == cid for k in list(_live))
                  or any(k[0] == cid for k in list(payment_panel._sessions))
                  or any(k[0] == cid for k in list(dues_hub._views))

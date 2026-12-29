@@ -163,6 +163,29 @@ PACED_METHODS = frozenset({
     "deleteMessage",
 })
 
+# Telegram's "got the tap" (it stops the button's spinner). Every button calls
+# it, most before doing their work.
+TAP_ANSWER = "answerCallbackQuery"
+TAP_ANSWER_WAIT = 5.0       # seconds; the pop-up is worth no more than that
+
+
+async def answer_tap(send) -> bool:
+    """Answer a tap without ever failing the button. On a slow connection the
+    answer timed out, telebot tried again, Telegram said the tap was too old,
+    and the button stopped there: nothing opened, or "Something went wrong"
+    after a payment had been saved (owner, 2026-12-29)."""
+    try:
+        return await asyncio.wait_for(send(), TAP_ANSWER_WAIT)
+    except Exception as e:
+        why = str(e).lower()
+        late = isinstance(e, asyncio.TimeoutError) or type(e).__name__ == "RequestTimeout" \
+            or "query is too old" in why or "query id is invalid" in why
+        # Anything else (a pop-up over 200 letters) is a mistake of ours.
+        logging.log(logging.WARNING if late else logging.ERROR,
+                    "Tap not answered, the button still works: %s: %s", type(e).__name__, e)
+        return False
+
+
 _orig_process_request = None    # telebot's real request function (tests swap in a fake)
 
 
@@ -276,6 +299,8 @@ def install_request_pacing(helper) -> bool:
         refuse_local_ids(helper, url, params)
         if url in ("sendMessage", "editMessageText"):
             params = steady_width(params)
+        elif url == TAP_ANSWER:
+            return await answer_tap(lambda: _orig_process_request(token, url, method, params, files, **kwargs))
         chat = (params or {}).get("chat_id") if url in PACED_METHODS else None
         if chat is None:
             return await _orig_process_request(token, url, method, params, files, **kwargs)

@@ -36,7 +36,7 @@ from types import SimpleNamespace
 from telebot.types import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
 
 import chat_outbox
-from bot_state import bot, best_effort, reply_error, safe_edit_text, send_long
+from bot_state import bot, best_effort, markup_sig, reply_error, safe_edit_text, send_long
 from exceptions import incorrectParameter, insufficientPermissions, rollCallNotStarted
 from functions import admin_rights
 from rollcall_manager import manager
@@ -567,7 +567,7 @@ def _sig(text: str, markup) -> str:
     try:
         return text + "\x00" + markup.to_json()
     except Exception:
-        return text + "\x00" + repr(getattr(markup, "keyboard", markup))
+        return text + "\x00" + markup_sig(markup)
 
 
 def track_sheet(cid: int, rc_id: int, msg_id, kind: str, sig: str) -> None:

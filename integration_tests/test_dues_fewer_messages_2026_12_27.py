@@ -379,7 +379,8 @@ class TestOnePostPerGame(_Dues):
         self.assertIn("game fee to: `bb@okaxis`", text)
         charge(A, 50)
         await post()
-        self.assertIn("User1 — ₹150", self.labels())
+        self.assertIn("User1 — ₹100", self.labels())             # this game; the rest is behind a button
+        self.assertIn("📜 Past dues: 1 person, ₹50", self.labels())
         db.update_chat_settings(CHAT_ID, treasury_upi="new@okaxis")
         self.assertIn("new@okaxis", await post())
         dues_svc.cancel_game_credit(CHAT_ID, rc, 1, "Admin")

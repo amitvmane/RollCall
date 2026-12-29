@@ -308,6 +308,9 @@ def _prune_expired_config() -> None:
     _db.set_system_config("config_prune_last", today)
     cutoff = _utc_str(datetime.now(timezone.utc) - timedelta(days=_EXPIRING_CONFIG_DAYS))
     removed = _db.delete_system_config_before(_EXPIRING_CONFIG_PREFIXES, cutoff)
+    # Who was added to a game after it ended (services/players): a year is
+    # long past any settling or reversing.
+    _db.delete_system_config_before(("played:",), _utc_str(datetime.now(timezone.utc) - timedelta(days=400)))
     try:
         from services import webhooks as _wh
         _wh.prune()

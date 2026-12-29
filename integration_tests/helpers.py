@@ -237,6 +237,10 @@ class IntegrationBase(unittest.IsolatedAsyncioTestCase):
         self.bs._pending_payment_input.clear()
         from handlers import payment_panel as _pay
         _pay._receipts.clear()
+        import db as _db
+        with _db._cursor(commit=True) as cur:       # the payments message, players added after a game
+            cur.execute("DELETE FROM system_config WHERE key LIKE " + _db.ph(), ("dues_receipt:%",))
+            cur.execute("DELETE FROM system_config WHERE key LIKE " + _db.ph(), ("played:%",))
         self.bs._pending_cancel_reason.clear()
         self.bs._rate_limits.clear()
         self.bs._buzz_cooldowns.clear()

@@ -535,6 +535,7 @@ async def memory_prune_loop(interval_seconds: int = 600):
     )
     from handlers.dues import (_settle_nudge_msgs, _pending_colupi,
                                _pending_colupi_input, _pending_upi_input)
+    from handlers.players import _pending_player_input
     from services import presence as presence_svc
 
     RATE_LIMIT_AGE = 300   # individual vote rate-limit window is 2s; 5 min is well past stale
@@ -604,6 +605,7 @@ async def memory_prune_loop(interval_seconds: int = 600):
             _prune_pending(_pending_colupi)
             _prune_pending(_pending_colupi_input)
             _prune_pending(_pending_upi_input)
+            _prune_pending(_pending_player_input)
 
             if len(_sched_selection) > SCHED_SELECTION_MAX:
                 _sched_selection.clear()

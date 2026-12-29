@@ -419,6 +419,25 @@ Payments go through `payment_panel.post_payment` on every surface: one silent
 message per chat, edited for 12 h; if it can't be edited a new one is sent.
 A game's penalties are one silent post too (`penalty_panel.post_penalties`).
 
+## Someone else played
+
+`services/players.py` puts someone who came along without voting on an ended,
+unsettled game's IN list (Telegram `handlers/players.py`, web `POST
+…/dues/game/{id}/player`), so the split, fines, collector and stats follow by
+themselves. Who was added, and the list they were on before, is in
+`system_config played:<rollcall id>`; `remove` undoes only those people, only
+before settling. After settling it is `dues.add_adhoc`: charged like the
+others, whose share doesn't change, and on the list too (`also_played`).
+"Penalty only" stays the other choice (`penalty_addable`). A typed name is
+taken only as a reply to the bot's question.
+
+A settled game's post is about that game: `dues.by_game` (what someone owes per
+game) and `payees_for(game, past)` split `payees`, and `mark_paid(game=…,
+past=…)` pays that part first. A payment of a fine names its game and starts
+with the memo `_FINE`. The parts always add up to the balance (nightly audit).
+Untitled games are shown with `dues.game_name`, never "<Empty>".
+`chat_outbox.answer_tap` answers every button tap: at most 5 s, never raises.
+
 ## Credits and reminders
 
 Recording or waiving more than someone owes is refused (`duesTooMuch`, 409)

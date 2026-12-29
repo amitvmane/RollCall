@@ -1304,8 +1304,10 @@ class TestAddAdhoc(unittest.TestCase):
         add_dues = MagicMock()
         add_fund = MagicMock()
         with self._patch(closure=closure, add_dues_entry=add_dues, add_fund_transaction=add_fund,
-                         rollcall_predates_dues_epoch=MagicMock(return_value=False)):
+                         rollcall_predates_dues_epoch=MagicMock(return_value=False)), \
+                patch("services.players.also_played") as played:
             r = add_adhoc(1, "alice", 99, "Admin")
+        played.assert_called_once_with(1, 77, 101, "Alice")
         self.assertEqual(r["per_head"], 90)
         self.assertEqual(add_dues.call_args.args[4], "adhoc")
         self.assertEqual(add_dues.call_args.args[5], 90)

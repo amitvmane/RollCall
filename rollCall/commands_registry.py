@@ -1026,10 +1026,11 @@ COMMANDS = [
         "name": "add_adhoc", "aliases": [], "scope": "admin", "category": "Dues & Fund",
         "menu": False,  # typed-only; reachable from the /dues hub
         "args": "name", "sample": "/add_adhoc NewPlayer",
-        "summary": "Charge a late-joining player the last game's per-head fee",
+        "summary": "Someone else played the last settled game: charge them the same",
         "details": (
-            "Adds the most recent closure's per-head as an 'adhoc' charge for a player "
-            "who joined after /settle_dues was run. Also credits the group fund."
+            "Charges a player who wasn't on the list the same as everyone else, and counts "
+            "the game in their stats. The others keep their share; the money goes to the group fund. "
+            "Before settling, or for another game: /dues → Settle (or Settled games) → Someone else played."
         ),
     },
     {

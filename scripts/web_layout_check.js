@@ -2110,7 +2110,7 @@ const WIDTHS = [
     await p.setViewport({ width: 320, height: 800, isMobile: true, hasTouch: true });
     await p.setRequestInterception(true);
     const posts = [];
-    let fee = 0, col = null, paid = false, cupi = null, settled = false, penalties = [];
+    let fee = 0, col = null, paid = false, cupi = null, settled = false, penalties = [], came = [];
     const json = (req, body) => req.respond({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
     // Paise, as production counts; a cost that doesn't divide evenly.
     const game = sub => { const net = fee - sub, per = Math.ceil(net / 18); return {
@@ -2120,7 +2120,7 @@ const WIDTHS = [
       collector_upi: cupi, pay_to: { game: cupi || "group@upi", fund: "fund@ybl", own: !!cupi }, review_open: true,
       players: [{ user_id: 1, member_name: "Amit" }, { user_id: 2, member_name: "Priya Ramaswamy-Krishnan" },
                 { user_id: null, member_name: "Ravi K" }, { user_id: 4, member_name: "Sam" },
-                ...["Karan", "Neha", "Rohit", "Vikram", "Anil", "Shiva", "Mohan", "Suresh", "Deepak", "Arjun", "Kunal", "Nikhil", "Farhan", "Zubin"].map((n, i) => ({ user_id: 20 + i, member_name: n }))],
+                ...["Karan", "Neha", "Rohit", "Vikram", "Anil", "Shiva", "Mohan", "Suresh", "Deepak", "Arjun", "Kunal", "Nikhil", "Farhan", "Zubin"].map((n, i) => ({ user_id: 20 + i, member_name: n })), ...came],
       penalties, others: [{ user_id: 9, member_name: "Zed", guest: false }],
       tiers: [{ name: "late15", amount: 5000, is_ditch: false, late: true }, { name: "ditch", amount: 10000, is_ditch: true, late: false }],
     }; };
@@ -2137,6 +2137,8 @@ const WIDTHS = [
           penalties = penalties.filter(y => y.user_id !== x.user_id);
           if (x.tier_name) penalties.push({ user_id: x.user_id, member_name: { 9: "Zed", 2: "Priya Ramaswamy-Krishnan", 4: "Sam" }[x.user_id], tier: x.tier_name, amount: x.tier_name === "ditch" ? 10000 : 5000 });
         }
+        if (/\/game\/41\/player$/.test(u)) { came.push({ user_id: null, member_name: b.new_name, came: `p${b.new_name.toLowerCase()}` }); return json(req, { name: b.new_name, in_count: 19 }); }
+        if (/\/game\/41\/player\/remove$/.test(u)) { came = came.filter(x => x.came !== b.key); return json(req, { name: "Raju", in_count: 18 }); }
         if (/\/import$/.test(u)) return json(req, { count: 1, total: 30000, entries: [{ member_name: "Zara", amount: 30000, reason: "" }] });
         return json(req, { ok: true });
       }
@@ -2259,6 +2261,16 @@ const WIDTHS = [
       await p.evaluate(() => window.reloadDues()); await wait(600);
       if (!/^Priya.*Sam.*Zed/.test(await pressed())) failures.push("dues: a redraw lost the marked players");
       await fits("penalties"); await shot("3-penalties");
+      // Someone who played without voting: added by name, taken off again, ticks kept.
+      await p.evaluate(() => { const s = document.getElementById("played-add"); s.value = "new"; s.dispatchEvent(new Event("change", { bubbles: true })); }); await wait(300);
+      await p.type("#dm-input", "Raju"); await fits("new player", "#dues-confirm-modal"); await shot("3a-new-player");
+      await p.evaluate(() => document.getElementById("dm-confirm-btn").click()); await wait(500);
+      const cameNow = await text();
+      if (!/Raju played too/.test(cameNow) || !/Sam ₹100/.test(await pressed())) failures.push(`dues: after adding a player the page reads "${cameNow}"`);
+      await fits("player added"); await shot("3b-player-added");
+      await click("#dues-close-body .dues-chip", /played too/);
+      const took = posts.filter(x => /\/player/.test(x.path)).map(x => `${x.path}:${x.body.new_name || x.body.key}`).join();
+      if (took !== "/game/41/player:Raju,/game/41/player/remove:praju" || /Raju/.test(await text())) failures.push(`dues: adding and taking off a player sent ${took}`);
       await click("#settle-next", /cost/);
       const sentPen = posts.filter(x => x.path === "/game/41/penalties");
       if (sentPen.length !== 1 || JSON.stringify(sentPen[0].body.people) !== '[{"user_id":2,"tier_name":"late15"},{"user_id":4,"tier_name":"ditch"},{"user_id":9,"tier_name":"ditch"}]')

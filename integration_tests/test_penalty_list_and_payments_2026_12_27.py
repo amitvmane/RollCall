@@ -55,8 +55,9 @@ class TestPenaltyList(_Panel):
         self.assertEqual({m["user_id"] for m in self.s.members}, {A["id"], B["id"]})
         await self.tap(f"pen_t:{rc}:{self.key_for('late_short')}")
         _, kb = self.pp._pick_view(self.s, 0)
-        self.assertEqual(_datas(kb)[0], f"pen_p:{rc}:u{C['id']}")          # who dropped out comes first
-        await self.tap(f"pen_p:{rc}:u{C['id']}")
+        people = [d for d in _datas(kb) if d.startswith("pen_p:")]
+        self.assertEqual(people[0], f"pen_p:{rc}:u{C['id']}:p")          # who dropped out comes first
+        await self.tap(f"pen_p:{rc}:u{C['id']}:o")                       # penalty only
         await self.tap(f"pen_a:{rc}")
         self.assertEqual(self._balance(C["id"]), 50)
         # Never arrived, so charged but not a late arrival.

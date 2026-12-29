@@ -27,7 +27,7 @@ from pydantic import BaseModel
 import db as _db
 from api.identity import identity_from_header, require_identity, verify_identity_token
 from api.web_admin import check_web_admin_live
-from api.telegram_mirror import mirror_panel_to_telegram as _mirror_panel_to_telegram, send_vote_notification as _send_vote_notification, send_event_notification as _send_event_notification, send_promotion_notification as _send_promotion_notification
+from api.telegram_mirror import mirror_panel_to_telegram as _mirror_panel_to_telegram, send_vote_notification as _send_vote_notification, send_event_notification as _send_event_notification, send_promotion_notification as _send_promotion_notification, send_roster_change as _send_roster_change, after_close as _after_close
 from services import web as web_svc
 from services import stats as stats_svc
 from services import presence as presence_svc
@@ -843,6 +843,7 @@ async def web_end_rollcall(
             detail="You are not a web admin for this group.",
         )
 
+    from handlers.lifecycle import _close_panel_bookkeeping
     from services import rollcalls as rc_svc
     from rollcall_manager import manager as _mgr
 
@@ -855,18 +856,14 @@ async def web_end_rollcall(
             ended_by_user_id=actor_user_id,
             ended_by_name=actor_name,
         )
+        retired = _close_panel_bookkeeping(chat_id, result["rc_number_ended_1based"], result, result.get("rc_db_id"))
 
-    rc_num_ended = result["rc_number_ended_1based"]
     title = result["ended"].get("title") or "Rollcall"
     # Mirroring the panel alone doesn't say WHO ended it — the bot-driven
     # paths (/erc, the panel button) always post that as the finish-list
     # header, and a web-triggered end must not be the one silent exception.
     await _send_event_notification(chat_id, f"🏁 '{title}' ended by {actor_name} (via web).")
-    await _mirror_panel_to_telegram(chat_id, rc_num_ended)
-    # Milestones — the Telegram end paths post them; a web end used to drop
-    # them (and a games milestone, once collected, is never offered again).
-    from handlers.lifecycle import announce_milestones
-    await announce_milestones(chat_id, result)
+    await _after_close(chat_id, result, retired)
 
     return WebEndRollcallResponse(ended=result["rc_number_ended_1based"])
 
@@ -898,6 +895,7 @@ async def web_cancel_rollcall(
             detail="You are not a web admin for this group.",
         )
 
+    from handlers.lifecycle import _close_panel_bookkeeping
     from services import rollcalls as rc_svc
     from rollcall_manager import manager as _mgr
 
@@ -911,6 +909,8 @@ async def web_cancel_rollcall(
             cancelled_by_name=actor_name,
             reason=body.reason,
         )
+        retired = _close_panel_bookkeeping(chat_id, result["rc_number_ended_1based"], result,
+                                           (result.get("cancelled") or {}).get("id"))
 
     rc_num_cancelled = result["rc_number_ended_1based"]
     title = result["cancelled"].get("title") or "Rollcall"
@@ -918,7 +918,7 @@ async def web_cancel_rollcall(
     await _send_event_notification(
         chat_id, f"❌ '{title}' cancelled by {actor_name} (via web){reason_part}. No attendance recorded."
     )
-    await _mirror_panel_to_telegram(chat_id, rc_num_cancelled)
+    await _after_close(chat_id, result, retired)
 
     return WebCancelRollcallResponse(cancelled=rc_num_cancelled)
 
@@ -984,10 +984,11 @@ async def web_proxy_vote(
 
     # The recorded name (a member's for "@user", else the group's spelling),
     # never the typed text — "@ravi" in a group message pings Ravi.
-    await _send_vote_notification(chat_id, proxy_result.get("display_name") or body.proxy_name, body.vote)
+    await _send_vote_notification(chat_id, proxy_result.get("display_name") or body.proxy_name, body.vote,
+                                  proxy_result)
     promoted = proxy_result.get("promoted") if isinstance(proxy_result, dict) else None
     await _send_promotion_notification(
-        chat_id, [promoted] if promoted else [], rc_num
+        chat_id, [promoted] if promoted else [], rc_num, body.rollcall_id
     )
     await _mirror_panel_to_telegram(chat_id, rc_num, rollcall_id=body.rollcall_id)
 
@@ -1063,8 +1064,10 @@ async def web_remove_user(
             user_id=_web_target_id(body),
         )
     rc_num = del_result.get("rc_number_1based") or body.rollcall_num
+    await _send_roster_change(chat_id, f"🗑 {del_result['deleted']} removed from "
+                                       f"'{del_result['rollcall']['title']}' by {actor_name} (via web)")
     await _send_promotion_notification(
-        chat_id, del_result.get("promoted") or [], rc_num
+        chat_id, del_result.get("promoted") or [], rc_num, body.rollcall_id
     )
     await _mirror_panel_to_telegram(chat_id, rc_num, rollcall_id=body.rollcall_id)
 
@@ -1116,8 +1119,10 @@ async def web_move_user(
             user_id=_web_target_id(body),
         )
     rc_num = move_result.get("rc_number_1based") or body.rollcall_num
+    await _send_roster_change(chat_id, f"🔄 {move_result['moved']} → {move_result['to_status'].upper()} for "
+                                       f"'{move_result['rollcall']['title']}' by {actor_name} (via web)")
     await _send_promotion_notification(
-        chat_id, move_result.get("promoted") or [], rc_num
+        chat_id, move_result.get("promoted") or [], rc_num, body.rollcall_id
     )
     await _mirror_panel_to_telegram(chat_id, rc_num, rollcall_id=body.rollcall_id)
 
@@ -1922,15 +1927,12 @@ async def vote_web(
                     f"🔁 Guest entry '{replaced['name']}' removed — replaced by "
                     "their verified Telegram vote (via 🌐 web).",
                 )
-        if changed and note_only:
-            label = {"in": "IN", "waitlist": "WAITING", "out": "OUT", "maybe": "MAYBE"}.get(voter_status, "")
-            note = (body.comment or "").strip()
-            await _send_event_notification(
-                loc[0], f"📝 {voter_name} is still {label} — "
-                        + (f"note: {note}" if note else "note cleared") + " (via 🌐 web)")
-        elif changed:
-            await _send_vote_notification(loc[0], voter_name, voter_status)
-        await _send_promotion_notification(loc[0], promoted, loc[1])
+        if changed:
+            await _send_vote_notification(
+                loc[0], voter_name, "in" if voter_status == "waitlist" else voter_status,
+                {"action": "waitlisted" if voter_status == "waitlist" else "added", "note_only": note_only,
+                 "user": {"comment": body.comment}})
+        await _send_promotion_notification(loc[0], promoted, loc[1], data.get("rollcall_id"))
         await _mirror_panel_to_telegram(loc[0], loc[1], rollcall_id=data.get("rollcall_id"))
 
     return WebRollcallResponse(**data)

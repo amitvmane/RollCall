@@ -2387,7 +2387,7 @@ function renderGroupCta(){
   // Someone who came without Telegram sees the web way first.
   const web=`<a href="/web/?create=1">Create your own group →</a>`;
   const tg=u?`<a href="https://t.me/${esc(u)}?startgroup=true" target="_blank" rel="noopener">${webFirst?"or add it to Telegram":"Create your own group →"}</a>`:"";
-  el.innerHTML=`⚡ Made with <strong>RollCall</strong> · `+(webFirst?web+(tg?" · "+tg:""):tg+` · <a href="/web/?create=1">or start one on the web</a>`);
+  el.innerHTML=`⚡ Made with <strong>RollCall</strong><br>`+(webFirst?web+(tg?" "+tg:""):tg+` <a href="/web/?create=1">or start one on the web</a>`);
 }
 
 // ── Auto-refresh ───────────────────────────────────────────────────────────

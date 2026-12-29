@@ -14,7 +14,7 @@ from bot_state import (
     _pending_overrides, _pending_proxy_add, _log_task_exc, _get_display_name,
     format_mention_with_name,
     _esc_md, get_rc_db_id, _build_ghost_select_keyboard, _fmt_ended_at,
-    reply_error, safe_edit_text, safe_edit_markup, is_chat_admin,
+    best_effort, reply_error, safe_edit_text, safe_edit_markup, is_chat_admin,
 )
 from exceptions import insufficientPermissions, rollCallNotStarted, incorrectParameter, alreadyInList
 from functions import admin_rights, roll_call_not_started
@@ -55,6 +55,16 @@ _GHOST_PROMPT = (
     "Someone who dropped to OUT too late to be replaced can be a no-show too — "
     "use the ＋ button to add them."
 )
+
+
+async def _redraw(cid: int, rollcall_id) -> None:
+    """Refresh one rollcall's panel, found by id: its number may have changed
+    while the messages before this one waited their turn."""
+    from handlers.lifecycle import _update_panel
+    from services.common import find_rollcall_index
+    idx = find_rollcall_index(cid, rollcall_id, manager) if rollcall_id else None
+    if idx is not None:
+        await best_effort(_update_panel(cid, idx + 1, manager.get_rollcall(cid, idx)), "panel refresh", cid)
 
 
 def _ghost_candidates(rc_db_id: int) -> list:
@@ -924,10 +934,7 @@ async def ghost_callback_handler(call):
             # decided whether the group saw a fresh full list or a quiet edit
             # to an existing message elsewhere in the chat — reported as
             # "sometimes it shows the whole list, sometimes it doesn't".
-            rc = manager.get_rollcall(cid, rc_number_1 - 1)
-            if rc is not None:
-                from handlers.lifecycle import _update_panel
-                await _update_panel(cid, rc_number_1, rc)
+            await _redraw(cid, (res.get("rollcall") or {}).get("id"))
             return
 
         # ── proxy_cancel ─────────────────────────────────────────────────────
@@ -986,15 +993,18 @@ async def ghost_callback_handler(call):
                 await bot.answer_callback_query(call.id, "User not found")
                 await safe_edit_text(cid, call.message.message_id, f"⚠️ User *{_esc_md(name)}* not found.", parse_mode="Markdown")
                 return
+            # Saved: answer the tap first, then the group. Each send is
+            # best_effort — a refused one must not read as a failed removal.
+            await best_effort(bot.answer_callback_query(call.id, f"✅ Deleted {name}"), "tap answer", cid)
+            await safe_edit_text(cid, call.message.message_id, f"✅ *{_esc_md(name)}* removed from rollcall #{rc_number + 1}.", parse_mode="Markdown")
             # Removing someone from a capped IN list frees a slot, so the
             # waitlist drains just as it does on /out — announce it.
             if del_result.get("promoted") and rc_after is not None:
                 from handlers.promotion import announce_promotions
-                await announce_promotions(
+                await best_effort(announce_promotions(
                     cid, del_result["promoted"], rc_after.title, rc_number + 1, rc_after
-                )
-            await bot.answer_callback_query(call.id, f"✅ Deleted {name}")
-            await safe_edit_text(cid, call.message.message_id, f"✅ *{_esc_md(name)}* removed from rollcall #{rc_number + 1}.", parse_mode="Markdown")
+                ), "promotion notice", cid)
+            await _redraw(cid, get_rc_db_id(rc_after))
             return
 
         # ── ovrd_yes / ovrd_no ───────────────────────────────────────────────
@@ -1008,6 +1018,11 @@ async def ghost_callback_handler(call):
                 return
 
             pending = _pending_overrides.pop((cid, admin_id), None)
+            # Two questions open: the older one's button must not make the newer move.
+            if pending and str(pending["rc_number"]) != parts[2]:
+                _pending_overrides[(cid, admin_id)] = pending
+                await bot.answer_callback_query(call.id, "Rollcall mismatch — please retry.", show_alert=True)
+                return
             if not confirmed or pending is None:
                 await bot.answer_callback_query(call.id, "❌ Cancelled")
                 await safe_edit_text(cid, call.message.message_id, "❌ Override cancelled.")
@@ -1042,16 +1057,17 @@ async def ghost_callback_handler(call):
                 return
             ovrd_promoted = ovrd_result.get("promoted") or []
 
+            await best_effort(bot.answer_callback_query(call.id, f"✅ Moved to {status.upper()}"), "tap answer", cid)
+            await safe_edit_text(cid, call.message.message_id, f"✅ *{_esc_md(user.name)}* → *{status.upper()}* in rollcall #{rc_number + 1}.", parse_mode="Markdown")
             if not manager.get_shh_mode(cid):
-                await bot.send_message(cid, f"✅ Done! {user.name}'s status for '{rc.title}' updated to {status.upper()}.")
+                await best_effort(bot.send_message(
+                    cid, f"✅ Done! {user.name}'s status for '{rc.title}' updated to {status.upper()}."),
+                    "status notice", cid)
             if ovrd_promoted and rc is not None:
                 from handlers.promotion import announce_promotions
-                await announce_promotions(cid, ovrd_promoted, rc.title, rc_number + 1, rc)
-
-            from handlers.lifecycle import _update_panel
-            await _update_panel(cid, rc_number + 1, rc)
-            await bot.answer_callback_query(call.id, f"✅ Moved to {status.upper()}")
-            await safe_edit_text(cid, call.message.message_id, f"✅ *{_esc_md(user.name)}* → *{status.upper()}* in rollcall #{rc_number + 1}.", parse_mode="Markdown")
+                await best_effort(announce_promotions(cid, ovrd_promoted, rc.title, rc_number + 1, rc),
+                                  "promotion notice", cid)
+            await _redraw(cid, get_rc_db_id(rc))
             return
 
         # ── mabs_sel ─────────────────────────────────────────────────────────

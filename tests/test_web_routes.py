@@ -882,7 +882,8 @@ class TestWebRemoveUser(unittest.TestCase):
              patch.object(_web_mod._db, "get_member_display_info", return_value={"first_name": "Amit"}), \
              patch("rollcall_manager.manager.get_admin_rights", return_value=False), \
              patch("api.identity.verify_identity_token", return_value=99), \
-             patch("services.admin.delete_user_from_rollcall", return_value={}) as svc, \
+             patch("services.admin.delete_user_from_rollcall",
+                   return_value={"deleted": "Ravi", "rollcall": {"title": "Sunday"}}) as svc, \
              patch.object(_web_mod, "_mirror_panel_to_telegram", new_callable=AsyncMock) as mirror, \
              patch("services.web._serialize_web_rollcall", return_value=serialized), \
              patch("rollcall_manager.manager.get_rollcall", return_value=MagicMock()):
@@ -932,7 +933,8 @@ class TestWebMoveUser(unittest.TestCase):
              patch.object(_web_mod._db, "get_member_display_info", return_value=None), \
              patch("rollcall_manager.manager.get_admin_rights", return_value=False), \
              patch("api.identity.verify_identity_token", return_value=99), \
-             patch("services.admin.set_user_status", return_value={}) as svc, \
+             patch("services.admin.set_user_status",
+                   return_value={"moved": "Ravi", "to_status": "out", "rollcall": {"title": "Sunday"}}) as svc, \
              patch.object(_web_mod, "_mirror_panel_to_telegram", new_callable=AsyncMock) as mirror, \
              patch("services.web._serialize_web_rollcall", return_value=serialized), \
              patch("rollcall_manager.manager.get_rollcall", return_value=MagicMock()):

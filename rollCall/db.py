@@ -3165,12 +3165,28 @@ def reorder_waitlist(rollcall_id: int, ordered_ids: list) -> None:
                 )
 
 
+# Where each list keeps its order. MAYBE shares out_pos: nobody is on both, and
+# positions are only ever compared within one list. Without one the MAYBE list
+# came back in first-vote order after every restart.
+_POS_COL = {'in': 'in_pos', 'out': 'out_pos', 'maybe': 'out_pos', 'waitlist': 'wait_pos'}
+
+
+def _list_positions(cursor, rollcall_id: int, status: str, existing) -> tuple:
+    """(in_pos, out_pos, wait_pos) to save with a vote. Someone who stays in
+    a list keeps their place (only their note changed); anyone arriving —
+    also back again, e.g. returning to the waitlist — goes to its end."""
+    col = _POS_COL[status]
+    row = dict(existing) if existing else {}
+    pos = row.get(col) if row.get('status') == status else None
+    if pos is None:
+        pos = _next_pos_with_cursor(cursor, rollcall_id, status)
+    return tuple(pos if c == col else None for c in ('in_pos', 'out_pos', 'wait_pos'))
+
+
 def _next_pos_with_cursor(cursor, rollcall_id: int, status: str) -> int:
     """Return next position using the caller's cursor — avoids a second connection and eliminates
     the TOCTOU race between the MAX query and the subsequent INSERT on PostgreSQL."""
-    col = {'in': 'in_pos', 'out': 'out_pos', 'waitlist': 'wait_pos'}.get(status)
-    if col is None:
-        return 0
+    col = _POS_COL[status]
     ph = '%s' if db_type == 'postgresql' else '?'
     cursor.execute(
         f"SELECT COALESCE(MAX({col}), 0) FROM users WHERE rollcall_id = {ph} AND status = {ph}",
@@ -3229,40 +3245,7 @@ def add_or_update_user(rollcall_id: int, user_id: int, first_name: str, username
             existing = cursor.fetchone()
             _prev_vote = dict(existing)['status'] if existing else None
 
-            if existing:
-                existing = dict(existing)
-                prev_status = existing['status']
-                in_pos   = existing['in_pos']
-                out_pos  = existing['out_pos']
-                wait_pos = existing['wait_pos']
-                # Reset the position of any bucket the user is leaving so re-entry
-                # later assigns a fresh position at the END of that bucket. This
-                # ensures fair FIFO ordering — in particular, a user promoted
-                # WAITLIST→IN who later returns to the waitlist goes to the back.
-                if prev_status == 'in' and status != 'in':
-                    in_pos = None
-                if prev_status == 'out' and status != 'out':
-                    out_pos = None
-                if prev_status == 'waitlist' and status != 'waitlist':
-                    wait_pos = None
-                # Assign NEW position when entering a bucket for the first time
-                # (or re-entering after having left). Use the same cursor so the
-                # MAX query and the INSERT share a connection and avoid a TOCTOU race.
-                if status == 'in' and in_pos is None:
-                    in_pos = _next_pos_with_cursor(cursor, rollcall_id, 'in')
-                elif status == 'out' and out_pos is None:
-                    out_pos = _next_pos_with_cursor(cursor, rollcall_id, 'out')
-                elif status == 'waitlist' and wait_pos is None:
-                    wait_pos = _next_pos_with_cursor(cursor, rollcall_id, 'waitlist')
-            else:
-                # Brand new user
-                in_pos = out_pos = wait_pos = None
-                if status == 'in':
-                    in_pos = _next_pos_with_cursor(cursor, rollcall_id, 'in')
-                elif status == 'out':
-                    out_pos = _next_pos_with_cursor(cursor, rollcall_id, 'out')
-                elif status == 'waitlist':
-                    wait_pos = _next_pos_with_cursor(cursor, rollcall_id, 'waitlist')
+            in_pos, out_pos, wait_pos = _list_positions(cursor, rollcall_id, status, existing)
 
             if db_type == 'postgresql':
                 cursor.execute("""
@@ -3324,40 +3307,7 @@ def add_or_update_proxy_user(rollcall_id: int, name: str, status: str, comment: 
             existing = cursor.fetchone()
             _prev_vote = dict(existing)['status'] if existing else None
 
-            if existing:
-                existing = dict(existing)
-                prev_status = existing['status']
-                in_pos   = existing['in_pos']
-                out_pos  = existing['out_pos']
-                wait_pos = existing['wait_pos']
-                # Reset the position of any bucket the proxy is leaving so re-entry
-                # later assigns a fresh position at the END of that bucket. This
-                # ensures fair FIFO ordering — in particular, a proxy promoted
-                # WAITLIST→IN who later returns to the waitlist goes to the back.
-                if prev_status == 'in' and status != 'in':
-                    in_pos = None
-                if prev_status == 'out' and status != 'out':
-                    out_pos = None
-                if prev_status == 'waitlist' and status != 'waitlist':
-                    wait_pos = None
-                # Assign NEW position when entering a bucket for the first time
-                # (or re-entering after having left). Use the same cursor so the
-                # MAX query and the INSERT share a connection and avoid a TOCTOU race.
-                if status == 'in' and in_pos is None:
-                    in_pos = _next_pos_with_cursor(cursor, rollcall_id, 'in')
-                elif status == 'out' and out_pos is None:
-                    out_pos = _next_pos_with_cursor(cursor, rollcall_id, 'out')
-                elif status == 'waitlist' and wait_pos is None:
-                    wait_pos = _next_pos_with_cursor(cursor, rollcall_id, 'waitlist')
-            else:
-                # Brand new proxy
-                in_pos = out_pos = wait_pos = None
-                if status == 'in':
-                    in_pos = _next_pos_with_cursor(cursor, rollcall_id, 'in')
-                elif status == 'out':
-                    out_pos = _next_pos_with_cursor(cursor, rollcall_id, 'out')
-                elif status == 'waitlist':
-                    wait_pos = _next_pos_with_cursor(cursor, rollcall_id, 'waitlist')
+            in_pos, out_pos, wait_pos = _list_positions(cursor, rollcall_id, status, existing)
 
             if db_type == 'postgresql':
                 cursor.execute("""
@@ -3402,8 +3352,7 @@ def get_all_users(rollcall_id: int):
     Get all users (real + proxy) for a rollcall.
     Ordering:
     - Grouped by status (in, out, maybe, waitlist).
-    - Within IN/OUT/WAITLIST, ordered by their per-state position.
-    - For MAYBE (no positions), fall back to created_at.
+    - Within a list, by position (_POS_COL), then created_at.
     """
     try:
         with _cursor() as cursor:
@@ -3425,6 +3374,7 @@ def get_all_users(rollcall_id: int):
                         CASE status
                             WHEN 'in'       THEN COALESCE(in_pos, 0)
                             WHEN 'out'      THEN COALESCE(out_pos, 0)
+                            WHEN 'maybe'    THEN COALESCE(out_pos, 0)
                             WHEN 'waitlist' THEN COALESCE(wait_pos, 0)
                             ELSE 0
                         END,
@@ -3450,6 +3400,7 @@ def get_all_users(rollcall_id: int):
                         CASE status
                             WHEN 'in'       THEN COALESCE(in_pos, 0)
                             WHEN 'out'      THEN COALESCE(out_pos, 0)
+                            WHEN 'maybe'    THEN COALESCE(out_pos, 0)
                             WHEN 'waitlist' THEN COALESCE(wait_pos, 0)
                             ELSE 0
                         END,
@@ -3478,6 +3429,7 @@ def get_proxy_users_by_status(rollcall_id: int, status: str) -> List[Dict]:
                         CASE status
                             WHEN 'in'       THEN COALESCE(in_pos, 0)
                             WHEN 'out'      THEN COALESCE(out_pos, 0)
+                            WHEN 'maybe'    THEN COALESCE(out_pos, 0)
                             WHEN 'waitlist' THEN COALESCE(wait_pos, 0)
                             ELSE 0
                         END ASC,
@@ -3494,6 +3446,7 @@ def get_proxy_users_by_status(rollcall_id: int, status: str) -> List[Dict]:
                         CASE status
                             WHEN 'in'       THEN COALESCE(in_pos, 0)
                             WHEN 'out'      THEN COALESCE(out_pos, 0)
+                            WHEN 'maybe'    THEN COALESCE(out_pos, 0)
                             WHEN 'waitlist' THEN COALESCE(wait_pos, 0)
                             ELSE 0
                         END ASC,
@@ -5943,6 +5896,8 @@ def get_user_voted_chats(tg_user_id: int) -> List[Dict]:
             row.update(get_streaks_for(row["chat_id"], [tg_user_id], aliases))
             if not aliases:
                 continue
+            from services.identity import combined_ghost_count
+            row["ghost_count"] = combined_ghost_count(row["chat_id"], user_id=tg_user_id)
             # Each game once, even when their own vote and a merged guest
             # name were both on it (get_person_game_breakdown).
             g = get_person_game_breakdown(row["chat_id"], [tg_user_id], aliases)

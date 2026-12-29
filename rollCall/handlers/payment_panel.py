@@ -383,7 +383,13 @@ async def post_payment(cid: int, result: dict) -> bool:
                 return True
         # First one, a full or old message, or it can't be edited (deleted).
         _receipts.pop(cid, None)
-        sent = await send_md_fallback(cid, f"💰 *Payments*\n{line}", disable_notification=True)
+        try:
+            sent = await send_md_fallback(cid, f"💰 *Payments*\n{line}", disable_notification=True)
+        except Exception:
+            # The payment is saved. Raising told the admin "Error, try
+            # /mark_paid manually" — and the same money was recorded twice.
+            logging.exception("payment saved, not posted (chat=%s): %s", cid, line)
+            return False
         _receipts[cid] = {"mid": sent.message_id, "lines": [line],
                           "total": result.get("amount") or 0, "at": now}
         return False

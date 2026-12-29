@@ -34,7 +34,7 @@ from datetime import datetime
 
 import db as _db
 from bot_state import (
-    bot, reply_error, _log_task_exc, send_md_fallback, _esc_md,
+    best_effort, bot, reply_error, _log_task_exc, send_md_fallback, _esc_md,
     safe_edit_markup, safe_edit_text, _pending_subsidy_input, _prune_pending,
     _pending_live, is_chat_admin, markup_sig,
 )
@@ -205,7 +205,7 @@ async def _finish_settle_dues(cid: int, result: dict, rc_idx_fallback: int = 0, 
     next game."""
     await _clear_settle_nudge(cid, result.get("rollcall_id"))
     if mid is not None:
-        await _hub.show(cid, mid, "done", result.get("rollcall_id"))
+        await best_effort(_hub.show(cid, mid, "done", result.get("rollcall_id")), "settled card", cid)
     posted = False
     if not manager.get_shh_mode(cid):
         try:
@@ -215,7 +215,7 @@ async def _finish_settle_dues(cid: int, result: dict, rc_idx_fallback: int = 0, 
         except Exception:
             logging.exception("settle post with the list failed for chat %s", cid)
     if not posted:      # shh, or the list failed: the financial record is always posted
-        await send_md_fallback(cid, result["announcement"])
+        await _post_saved(cid, result["announcement"])
 
     # If an active rollcall was ended, run the standard post-end cleanup
     end_res = result.get("end_result")
@@ -284,7 +284,7 @@ async def settle_empty_callback(call):
 
         await _clear_settle_nudge(cid, rollcall_id)
         await _hub.show(cid, call.message.message_id, "done", rollcall_id)
-        await send_md_fallback(cid, result["announcement"])
+        await _post_saved(cid, result["announcement"])
     except Exception as exc:
         logging.exception("settle_empty_callback error")
         await reply_error(call.message, exc)
@@ -365,6 +365,19 @@ async def show_settle_confirm(cid: int, rollcall_id: int, title: str, mid: int |
     """The check card after penalty marking: the cost, the split, who
     collects and where the money goes, then Settle (dues_hub._card)."""
     await _hub.show(cid, mid, "card", rollcall_id)
+
+
+async def _post_saved(cid: int, text: str) -> None:
+    """Post what was just recorded. If Telegram won't take it, the admin hears
+    that it IS saved: "something went wrong" here got the same expense or
+    payment entered a second time."""
+    try:
+        await send_md_fallback(cid, text)
+    except Exception:
+        logging.exception("saved, not posted (chat=%s): %s", cid, text)
+        await best_effort(bot.send_message(
+            cid, "✅ Saved, but the message about it could not be posted. No need to enter it again."),
+            "saved note", cid)
 
 
 def _btn_amount(cid: int, amount: int) -> str:
@@ -758,7 +771,7 @@ async def mark_penalty(message):
                 message.from_user.id,
                 message.from_user.first_name or "Admin",
             )
-        await send_md_fallback(cid, result["announcement"])
+        await _post_saved(cid, result["announcement"])
     except Exception as e:
         await reply_error(message, e)
 
@@ -795,7 +808,7 @@ async def waive(message):
                 message.from_user.id,
                 message.from_user.first_name or "Admin",
             )
-        await send_md_fallback(cid, result["announcement"])
+        await _post_saved(cid, result["announcement"])
     except Exception as e:
         await reply_error(message, e)
 
@@ -840,7 +853,7 @@ async def set_collector(message):
                 rc_number=rc_idx,
                 collector_upi=collector_upi,
             )
-        await send_md_fallback(cid, result["announcement"])
+        await _post_saved(cid, result["announcement"])
     except Exception as e:
         await reply_error(message, e)
 
@@ -1156,7 +1169,7 @@ async def collector_upi_reply(message):
                 rollcall_id=pending["rc_id"], known_identity=pending["uid"],
                 collector_upi=vpa,
             )
-        await send_md_fallback(cid, result["announcement"])
+        await _post_saved(cid, result["announcement"])
     except Exception as e:
         await reply_error(message, e)
 
@@ -1293,7 +1306,7 @@ async def reimburse(message):
                 message.from_user.id,
                 message.from_user.first_name or "Admin",
             )
-        await send_md_fallback(cid, result["announcement"])
+        await _post_saved(cid, result["announcement"])
     except Exception as e:
         await reply_error(message, e)
 
@@ -1318,7 +1331,7 @@ async def add_adhoc(message):
                 message.from_user.id,
                 message.from_user.first_name or "Admin",
             )
-        await send_md_fallback(cid, result["announcement"])
+        await _post_saved(cid, result["announcement"])
     except Exception as e:
         await reply_error(message, e)
 
@@ -1396,7 +1409,7 @@ async def cancel_game_dues_confirm_callback(call):
             )
         await bot.answer_callback_query(call.id, "Cancelled")
         # Money post — always sends, shh or not (ledger durability rule).
-        await send_md_fallback(cid, result["announcement"])
+        await _post_saved(cid, result["announcement"])
         if in_hub:
             await _hub.show(cid, call.message.message_id, "home")
     except Exception as exc:
@@ -1512,7 +1525,7 @@ async def fund_history(message):
         page = 1
         if args:
             try:
-                page = max(1, int(args[0]))
+                page = min(max(1, int(args[0])), 10_000)
             except ValueError:
                 pass
         per_page = 10
@@ -1559,7 +1572,7 @@ async def log_expense(message):
             message.from_user.id,
             message.from_user.first_name or "Admin",
         )
-        await send_md_fallback(cid, result["announcement"])
+        await _post_saved(cid, result["announcement"])
     except Exception as e:
         await reply_error(message, e)
 
@@ -1584,7 +1597,7 @@ async def fund_topup(message):
             message.from_user.id,
             message.from_user.first_name or "Admin",
         )
-        await send_md_fallback(cid, result["announcement"])
+        await _post_saved(cid, result["announcement"])
     except Exception as e:
         await reply_error(message, e)
 
@@ -1623,7 +1636,7 @@ async def set_upi(message):
             message.from_user.id,
             message.from_user.first_name or "Admin",
         )
-        await send_md_fallback(cid, result["announcement"])
+        await _post_saved(cid, result["announcement"])
     except Exception as e:
         await reply_error(message, e)
 
@@ -1647,7 +1660,7 @@ async def set_treasury_upi(message):
             message.from_user.id,
             message.from_user.first_name or "Admin",
         )
-        await send_md_fallback(cid, result["announcement"])
+        await _post_saved(cid, result["announcement"])
     except Exception as e:
         await reply_error(message, e)
 
@@ -1710,7 +1723,7 @@ async def add_penalty(message):
             late_minutes_threshold=mins_threshold,
             is_ditch=is_ditch_flag,
         )
-        await send_md_fallback(cid, result["announcement"])
+        await _post_saved(cid, result["announcement"])
     except Exception as e:
         await reply_error(message, e)
 
@@ -1746,7 +1759,7 @@ async def mark_late(message):
                 message.from_user.id,
                 message.from_user.first_name or "Admin",
             )
-        await send_md_fallback(cid, result["announcement"])
+        await _post_saved(cid, result["announcement"])
     except Exception as e:
         await reply_error(message, e)
 
@@ -1774,7 +1787,7 @@ async def mark_ditch(message):
                 message.from_user.id,
                 message.from_user.first_name or "Admin",
             )
-        await send_md_fallback(cid, result["announcement"])
+        await _post_saved(cid, result["announcement"])
     except Exception as e:
         await reply_error(message, e)
 
@@ -1796,7 +1809,7 @@ async def remove_penalty(message):
             message.from_user.id,
             message.from_user.first_name or "Admin",
         )
-        await send_md_fallback(cid, result["announcement"])
+        await _post_saved(cid, result["announcement"])
     except Exception as e:
         await reply_error(message, e)
 
@@ -1821,7 +1834,7 @@ async def set_round_step(message):
             message.from_user.id,
             message.from_user.first_name or "Admin",
         )
-        await send_md_fallback(cid, result["announcement"])
+        await _post_saved(cid, result["announcement"])
     except Exception as e:
         await reply_error(message, e)
 
@@ -2000,7 +2013,7 @@ async def dues_setup_upi_reply(message):
         if which == "collector":
             await _hub.show(cid, pending["mid"], "card", pending["rollcall_id"])
             return
-        await send_md_fallback(cid, result["announcement"])
+        await _post_saved(cid, result["announcement"])
         if which:
             await _hub.show(cid, pending["mid"], "settings")
             return
@@ -2118,7 +2131,7 @@ async def new_season_confirm_callback(call):
                 call.from_user.first_name or call.from_user.username or "Admin",
             )
         # Money post — always sends, shh or not (ledger durability rule).
-        await send_md_fallback(cid, result["announcement"])
+        await _post_saved(cid, result["announcement"])
     except Exception as exc:
         logging.exception("new_season_confirm_callback error")
         await reply_error(call.message, exc)
@@ -2230,7 +2243,9 @@ async def matchday_card(message):
             return
 
         from utils.card_gen import matchday_card as _gen_card
-        date_str = datetime.now().strftime("%A, %-d %b %Y")
+        # The day of the game; with no time set, today where the group is.
+        from services.templates import _chat_tz
+        date_str = (rc.finalizeDate or datetime.now(_chat_tz(cid))).strftime("%A, %-d %b %Y")
         buf      = _gen_card(rc.title or "Game Day", date_str, in_names)
         caption  = f"📋 *{_esc_md(rc.title or 'Game Day')}* — {len(in_names)} players IN"
         await bot.send_photo(cid, buf, caption=caption, parse_mode="Markdown")
@@ -2511,7 +2526,7 @@ async def adjust_dues(message):
                 f"\n_New name — nobody known matched '{_esc_md(r['member_name'])}'._ "
                 f"_If that's a typo, adjust it back to zero or merge it in the web panel._"
             )
-        await send_md_fallback(cid, "\n".join(lines))
+        await _post_saved(cid, "\n".join(lines))
     except Exception as e:
         await reply_error(message, e)
 
@@ -2564,6 +2579,6 @@ async def import_dues(message):
             r = dues_svc.import_dues(cid, payload, message.from_user.id,
                                       message.from_user.first_name or "Admin")
 
-        await send_md_fallback(cid, r["announcement"])
+        await _post_saved(cid, r["announcement"])
     except Exception as e:
         await reply_error(message, e)

@@ -168,8 +168,9 @@ async def start_rollcall(
     # writes a row and appends to the chat cache, so raising after it would
     # leave a phantom rollcall behind — open-ended, visible in /rollcalls, and
     # never closing: precisely the state these checks exist to prevent.
-    from services.common import cap_text
+    from services.common import cap_text, check_in_limit
     cap_text(title, "title"); cap_text(location, "location"); cap_text(fee, "fee")
+    check_in_limit(limit)
     tzname, finalize_dt = _resolve_close_time(chat_id, event_day, event_time, finalize_at)
 
     clean_title = (title or "").strip() or "<Empty>"
@@ -177,7 +178,7 @@ async def start_rollcall(
     rc = manager.add_rollcall(chat_id, clean_title)
 
     if limit is not None:
-        rc.inListLimit = limit
+        rc.inListLimit = limit or None
     if location:
         rc.location = location
     if fee:

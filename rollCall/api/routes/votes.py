@@ -14,7 +14,7 @@ from services import voting as vote_svc
 from api.auth import AuthedToken, require_scope
 from api.rollcall_ref import RcRef, by_id, rollcall_ref
 from api.schemas.votes import VoteRequest, VoteResponse
-from api.telegram_mirror import mirror_panel_to_telegram, send_vote_notification
+from api.telegram_mirror import mirror_panel_to_telegram, send_promotion_notification, send_vote_notification
 
 
 router = APIRouter()
@@ -90,6 +90,8 @@ async def cast_vote(
             detail=f"Unknown vote choice: {body.vote!r}",
         )
 
-    await send_vote_notification(chat_id, first_name, body.vote)
+    await send_vote_notification(chat_id, result["user"]["name"], body.vote, result)
+    if result.get("promoted"):
+        await send_promotion_notification(chat_id, [result["promoted"]], ref.number_now(), ref.rollcall_id)
     await mirror_panel_to_telegram(chat_id, ref.number_now(), rollcall_id=ref.rollcall_id)
     return VoteResponse(**result)

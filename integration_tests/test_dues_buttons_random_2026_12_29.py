@@ -80,7 +80,10 @@ class TestRandomTaps(books.TestRandomSeason):
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        for mod in (self.h, self.hub, self.pay, self.pen):
+        from handlers import players
+        self.players = players
+        players._pending_player_input.clear()
+        for mod in (self.h, self.hub, self.pay, self.pen, players):
             self.enterContext(patch.object(mod, "is_chat_admin", self._is_admin))
         db.set_web_admin(CHAT_ID, ADMIN_USER["id"], "Admin")
         db.set_web_admin_role(CHAT_ID, ADMIN_USER["id"], "owner")
@@ -114,7 +117,8 @@ class TestRandomTaps(books.TestRandomSeason):
                  ("settle_sub:", h.settle_fund_callback), ("settle_cupi:", h.settle_collector_upi_callback),
                  ("settle_pen:", h.settle_penalties_callback), ("settle_empty:", h.settle_empty_callback),
                  ("settle_skip:", h.settle_skip_callback), ("settle_now:", h.settle_now_callback),
-                 ("cgd_go:", h.cancel_game_dues_confirm_callback), ("ghost_", self.ghost_callback_handler))
+                 ("cgd_go:", h.cancel_game_dues_confirm_callback), ("played_", self.players.played_callback),
+                 ("ghost_", self.ghost_callback_handler))
         fn = next((f for p, f in table if data.startswith(p)), None)
         if fn is None:
             return None                             # rollcall panels etc.: the voting season's
@@ -164,6 +168,9 @@ class TestRandomTaps(books.TestRandomSeason):
                 ("/adjust", dict(who, amount=rnd.choice((-3000, 2500)), reason="fix")),
                 ("/reimburse", dict(who, amount=2000, reason="balls")),
                 ("/add-adhoc", dict(who, rollcall_id=rc)),
+                ("/add-adhoc", dict(member_name="Zoe", new_name="Zoe", rollcall_id=rc)),
+                (f"/game/{rc}/player", ident), (f"/game/{rc}/player", dict(new_name=rnd.choice(("Zoe", "RAJU", "Omar")))),
+                (f"/game/{rc}/player/remove", dict(key=rnd.choice(("pzoe", "praju", f"u{PLAYERS[0]['id']}")))),
                 ("/new-season", dict(zero_fund=rnd.random() < .5)) if rnd.random() < .3 else ("/pay-back", ident)))
             self.step += f" {path} {body}"
             r = self._web(path, **body)
@@ -171,6 +178,13 @@ class TestRandomTaps(books.TestRandomSeason):
 
         async def typed():
             """An amount, answering whatever question is open."""
+            asked = self.players._pending_player_input.get((CHAT_ID, ADMIN_USER["id"]))
+            if asked:
+                m = self.msg(rnd.choice(("Omar", "raju", "Zoe")), ADMIN_USER)
+                m.reply_to_message = type("R", (), {"message_id": asked["mid"]})()
+                self.assertTrue(self.players._is_player_reply(m))
+                await self.players.player_name_reply(m)
+                return "typed name"
             m = self.msg(rnd.choice(("50", "1200", "33.33")), ADMIN_USER)
             if self.pay._is_payment_reply(m):
                 await self.pay.payment_partial_reply(m)
@@ -208,9 +222,12 @@ class TestRandomTaps(books.TestRandomSeason):
         return seen
 
     async def test_random_taps(self):
-        seen = set()
-        for seed in SEEDS:
+        must = {"settle_confirm", "pay_full", "pen_g", "duespay", "season", "webclose-game", "webmark-paid",
+                "played_a", "webplayer"}
+        seen, seed = set(), 0
+        # More seasons until each of these was tapped at least once.
+        while seed < len(SEEDS) or (must - seen and seed < 40):
             with self.subTest(seed=seed):
                 seen |= await self.season(seed)
-        for must in ("settle_confirm", "pay_full", "pen_g", "duespay", "season", "webclose-game", "webmark-paid"):
-            self.assertIn(must, seen)
+            seed += 1
+        self.assertEqual(must - seen, set())

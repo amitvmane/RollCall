@@ -124,7 +124,7 @@ class TestPenaltiesOnOneScreen(_Hub):
         s = _PenaltySession(CHAT_ID, 1, "Turf", members, True)
         tiers = db.get_penalty_tiers(CHAT_ID)
         _, kb = _tier_view(s, tiers)
-        self.assertEqual(len([b for r in _rows(kb) for b in r]), 3, "names only once you mark someone")
+        self.assertEqual(len([b for r in _rows(kb) for b in r]), 4, "names only once you mark someone")
         rows = []
         from telebot.types import InlineKeyboardMarkup
         real = InlineKeyboardMarkup.row

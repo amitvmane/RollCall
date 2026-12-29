@@ -414,8 +414,9 @@ class TestDuesScenario:
             → cancel writes −40 → fund_reversal = −40.
 
         Re-close via /ef + /settle_dues on the SAME rollcall (not a fresh insert):
-          Corrected cost ₹600 (was ₹640), no subsidy, same 16 players.
-          net=600, step=10 → raw=38 → per_head=40, remainder=40.
+          Corrected cost ₹600 (was ₹640), no subsidy, the 16 players and
+          Lakshmi, who was added after settling: she played, so she shares.
+          net=600 ÷ 17, step=10 → raw=36 → per_head=40, remainder=80.
           (Same per_head coincidentally; different ground cost & remainder.)
         """
         amit_before_cancel = _bal("Amit")
@@ -450,8 +451,8 @@ class TestDuesScenario:
 
         assert reclose_result["rollcall_id"] == w3_rc_id   # same game
         assert reclose_result["per_head"] == 40
-        assert reclose_result["in_count"] == 16
-        assert reclose_result["remainder"] == 40
+        assert reclose_result["in_count"] == 17            # Lakshmi, added late, shares it now
+        assert reclose_result["remainder"] == 80
 
         # Amit owes ₹40 again from the re-close → balance back to pre-cancel level
         assert _bal("Amit") == amit_before_cancel

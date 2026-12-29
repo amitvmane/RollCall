@@ -17,6 +17,7 @@ from handlers import dues         # noqa: F401
 from handlers import dues_hub     # noqa: F401
 from handlers import penalty_panel  # noqa: F401
 from handlers import payment_panel  # noqa: F401
+from handlers import players      # noqa: F401
 from handlers import insights     # noqa: F401
 from handlers import teams        # noqa: F401
 from handlers import owner_gifs   # noqa: F401

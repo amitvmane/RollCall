@@ -336,7 +336,7 @@ class TestLiveSyncFirstLook(IntegrationBase):
         from handlers import payment_panel
         live_sync._last_rev.clear()
         with patch.object(payment_panel, "sync_panels", AsyncMock()) as synced, \
-             patch.dict(payment_panel._sessions, {(CHAT_ID, 5): object()}, clear=True):
+             patch.dict(payment_panel._sessions, {(CHAT_ID, 5): payment_panel._PaymentSession(CHAT_ID, [])}, clear=True):
             await live_sync.sync_chat(CHAT_ID)
         synced.assert_awaited()
 

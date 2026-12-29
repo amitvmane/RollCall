@@ -305,13 +305,20 @@ def _ts() -> str:
 
 # ── Graceful edit helpers ─────────────────────────────────────────────────────
 
+def kb_rows(kb) -> list:
+    """A keyboard's rows of buttons. telebot 4.37 renamed `keyboard` and logs
+    a warning at every use of the old name."""
+    have = getattr(kb, "__dict__", {})
+    rows = have.get("inline_keyboard", have.get("keyboard")) or []
+    return [r if isinstance(r, (list, tuple)) else [r] for r in rows]
+
+
 def markup_sig(kb) -> str:
     """What a keyboard shows, comparable: button texts, callbacks and links
     (live_sync redraws a message only when this or its text changed)."""
-    rows = getattr(kb, "keyboard", None) or []
     out = []
-    for row in rows:
-        for b in (row if isinstance(row, (list, tuple)) else [row]):
+    for row in kb_rows(kb):
+        for b in row:
             out.append((getattr(b, "text", ""), getattr(b, "callback_data", None), getattr(b, "url", None)))
     return repr(out)
 

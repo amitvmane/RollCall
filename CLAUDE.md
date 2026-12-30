@@ -409,6 +409,11 @@ The penalty list holds who was IN, plus who was charged or added by hand
 What a game still charges is `dues.standing_penalties` (net per person and
 tier); `dues.drop_penalty` is the only way one comes off — opposite dues and
 fund rows, plus the late mark, and the no-show while its review is open.
+A recorded payment always says who got it, a line for each: the collector, or
+"Treasury Fund Balance" (`dues.FUND`, the one name for the fund; the ledger's
+memos keep "to the fund"). `dues.receivers` splits what is owed by who it is
+for, also when collector and fund share one UPI address: use it for recording,
+`payees` (one address, one payee) for how to pay.
 Payments go through `payment_panel.post_payment` on every surface: one silent
 message per chat, edited for 12 h; if it can't be edited a new one is sent.
 A game's penalties are one silent post too (`penalty_panel.post_penalties`).
@@ -574,11 +579,15 @@ A fee is free text. `models.per_head_fee()` is the one per-head answer (web:
 ## The dues record
 
 `services/dues_record.py` keeps one CSV per group from which its dues can be
-rebuilt without the database: posted silently once a week and edited 5 minutes
-after money moves (`tick`), copied to `BACKUP_DIR/dues`, mailed on Sundays to
-admins who asked. With fewer entries than the last record had, it posts a new
-file and never overwrites: that count is also kept in the folder, outside the
-database. `restore` (only through `scripts/restore_dues_record.py`) appends
+rebuilt without the database. Sunday evening the weekly dues reminder carries it
+(one message: the reminder is the file's caption, `_remind_with_record`); with
+no reminder, or one too long for a caption (1024), `post_weekly` sends it alone
+and silent if money moved. Never posted or edited in between (owner,
+2026-12-31); `tick` keeps the copy in `BACKUP_DIR/dues` 5 minutes behind the
+ledger. Its totals are `remind_dues`' own. Mailed on Sundays to admins who
+asked. With fewer entries than the last record had, a new file is started, the
+old one never overwritten, and the next post says so: that count is also kept
+in the folder, outside the database. `restore` (only through `scripts/restore_dues_record.py`) appends
 what is missing; an entry is tied to a game only if id, title and opening time
 match. A new column on `dues_entries`, `fund_transactions` or `game_closures`
 that changes what someone owes joins `build` and `restore`; the dues random

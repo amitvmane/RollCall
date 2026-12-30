@@ -108,6 +108,7 @@ async def run_periodic_jobs() -> None:
     try:
         from services import dues_record
         await dues_record.tick()
+        await dues_record.post_weekly()         # after the reminders, which carry it
         await dues_record.mail_weekly()
     except Exception:
         logging.exception("[periodic] dues record sweep failed")

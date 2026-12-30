@@ -232,7 +232,7 @@ Four layers; the first three are driven from the Makefile. Full walkthrough in
 | **Off-site copies** | `backup-sync` sidecar — `rclone copy` to any remote | On start, then hourly | **Forever** — `copy` never deletes, so local pruning doesn't propagate |
 | **Staleness alarm** | `make backup-check` | Whenever you run it — put it in cron | Exits 1 if newest is missing, >48h old, or truncated |
 
-| **Dues record** | The bot — each group's whole dues ledger as one CSV: in the group's own chat, in `$DATA_DIR/backups/dues/`, and by email to admins who ask | A few minutes after money moves | A new file each week; Telegram keeps them all, the folder the last 8 |
+| **Dues record** | The bot — each group's whole dues ledger as one CSV: in the group's own chat, in `$DATA_DIR/backups/dues/`, and by email to admins who ask | Chat and email: Sunday evening, with the dues reminder. Folder: a few minutes after money moves | A new file each week; Telegram keeps them all, the folder the last 8 |
 
 **Rebuilding dues from a dues record** (server and backups gone: download the
 file from the group's chat, with the bot stopped):
@@ -410,7 +410,7 @@ entries, never deletes, and every money mutation is announced in the chat.
 | `/dues` | | Everything about dues in one message that changes as you tap: settle, who owes, money, settings |
 | `/dues_snapshot` / `/dues_export` | `/ds` `/de` | Group snapshot / CSV export |
 | `/fund` `/fund_history` `/fund_topup` `/log_expense` | | Group fund (penalties + rounding accumulate here) |
-| `/dues_record [on\|off\|email]` | | The dues record: one file with every balance and entry, kept up to date in the chat, to rebuild the dues from if the bot is ever lost |
+| `/dues_record [on\|off\|email]` | | The dues record: one file with every balance and entry, sent with the Sunday dues reminder, to rebuild the dues from if the bot is ever lost |
 | `/dues_report weekly\|off` | `/dr` | Auto-post a snapshot every Sunday evening |
 | `/new_season` | `/dues_reset` | Season reset — zero all balances via compensating entries, fund carry/zero choice, history preserved |
 | `/dues_setup` | | Re-open the guided setup status card |

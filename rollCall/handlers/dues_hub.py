@@ -90,7 +90,7 @@ def money_lines(cid: int, pay_to: dict, collector: str | None = None) -> list[st
         return [f"💳 Ground share and fines → `{game}`{who}"]
     who = f"{_esc_md(collector)} · " if collector and pay_to["own"] else ""
     return [f"🏟 Ground share → {who}`{game}`" if game else "🏟 Ground share → no address set",
-            f"⚠️ Fines → fund · `{fund}`" if fund else "⚠️ Fines → fund, no address set"]
+            f"⚠️ Fines → {dues_svc.FUND} · `{fund}`" if fund else f"⚠️ Fines → {dues_svc.FUND}, no address set"]
 
 
 # ── To do / settling ─────────────────────────────────────────────────────────
@@ -106,7 +106,7 @@ def _home(cid: int, _arg):
     lines.append(f"🔴 {len(owed)} owe{'s' if len(owed) == 1 else ''} "
                  f"{_money.fmt(cid, sum(b['balance'] for b in owed))}" if owed else "✅ Nobody owes anything")
     lines += _credit_lines(cid, rows)
-    lines.append(f"🏦 Fund: {_money.fmt(cid, dues_svc.fund_summary(cid)['fund_balance'])}")
+    lines.append(f"🏦 {dues_svc.FUND}: {_money.fmt(cid, dues_svc.fund_summary(cid)['fund_balance'])}")
     if not dues_svc.pay_addresses(cid)["game"]:
         lines.append("⚠️ No payment address yet — add one in ⚙️ Settings")
     kb = InlineKeyboardMarkup(row_width=2)
@@ -162,9 +162,9 @@ def _card(cid: int, rc_id: int):
 
     lines = [f"💰 *{title}* — check, then settle", "", f"🏟 Ground cost: {m(cid, p['ground_cost'])}"]
     if p["subsidy"]:
-        lines.append(f"🏦 The fund pays: −{m(cid, p['subsidy'])}")
+        lines.append(f"🏦 {dues_svc.FUND} pays: −{m(cid, p['subsidy'])}")
     lines.append(f"👥 {m(cid, p['ground_cost'] - p['subsidy'])} ÷ {n} player{_s(n)} = *{m(cid, p['per_head'])}/head*"
-                 + (f" (rounding {m(cid, p['remainder'])} → fund)" if p["remainder"] else ""))
+                 + (f" (rounding {m(cid, p['remainder'])} → {dues_svc.FUND})" if p["remainder"] else ""))
     came = [_esc_md(x["label"]) for x in p["players"] if x["came"]]
     if came:
         lines.append(f"➕ Also played: {', '.join(came)}")
@@ -239,7 +239,7 @@ def _subsidy(cid: int, rc_id: int):
              for a in [0] + amounts])
     kb.row(_btn("✏️ Another amount", f"settle_custom:{rc_id}"), _btn("◀ Back", f"setcol_b:{rc_id}"))
     return (f"🏦 How much of *{_esc_md(p['title'])}* should the fund pay?\n"
-            f"The fund has {_money.fmt(cid, p['fund_balance'])}."), kb
+            f"{dues_svc.FUND}: {_money.fmt(cid, p['fund_balance'])}."), kb
 
 
 def _name(cid: int, c: dict) -> str:
@@ -275,7 +275,7 @@ def _fund_line(cid: int, t: dict) -> str:
 
 def _money_view(cid: int, _arg):
     last = dues_svc.fund_history(cid, limit=3)["transactions"]
-    lines = [f"📒 *Money*\n🏦 Fund: *{_money.fmt(cid, dues_svc.fund_summary(cid)['fund_balance'])}*"]
+    lines = [f"📒 *Money*\n🏦 {dues_svc.FUND}: *{_money.fmt(cid, dues_svc.fund_summary(cid)['fund_balance'])}*"]
     lines += [_fund_line(cid, t) for t in last]
     lines += [""] + money_lines(cid, dues_svc.pay_addresses(cid))
     lines += ["", "Spent something? `/log_expense 150 new balls`", "Add money: `/fund_topup 500 donation`"]
@@ -310,7 +310,7 @@ def _fund(cid: int, page):
     pages = max(1, -(-total // _FUND_PAGE))
     page = max(0, min(int(page or 0), pages - 1))
     rows = dues_svc.fund_history(cid, limit=_FUND_PAGE, offset=page * _FUND_PAGE)["transactions"]
-    lines = [f"🏦 *Fund:* {_money.fmt(cid, dues_svc.fund_summary(cid)['fund_balance'])}"
+    lines = [f"🏦 *{dues_svc.FUND}:* {_money.fmt(cid, dues_svc.fund_summary(cid)['fund_balance'])}"
              + (f" ({page + 1}/{pages})" if pages > 1 else "")]
     lines += [_fund_line(cid, t) for t in rows] or ["Nothing in or out yet."]
     kb = InlineKeyboardMarkup(row_width=2)
@@ -337,7 +337,7 @@ def _game(cid: int, rc_id):
     n, m = c.get("in_count") or 0, _money.fmt
     lines = [f"🏁 *{_name(cid, c)}*",
              f"🏟 Ground cost: {m(cid, c.get('ground_cost') or 0)}"
-             + (f", the fund paid {m(cid, c['subsidy'])}" if c.get("subsidy") else ""),
+             + (f", {dues_svc.FUND} paid {m(cid, c['subsidy'])}" if c.get("subsidy") else ""),
              f"👥 {n} player{_s(n)}, {m(cid, c.get('per_head') or 0)} each"]
     if c.get("collector_name"):
         lines.append(f"📦 Collector: {_esc_md(dues_svc.collector_label(cid, c))}"
@@ -387,7 +387,8 @@ def _settings(cid: int, _arg):
     upi = _money.upi_ok(cid)
     lines = ["⚙️ *Dues settings*",
              f"💳 Game money: `{s['upi_vpa']}`" if s["upi_vpa"] else "💳 Game money: *no address yet*",
-             f"🏦 Fines and fund: `{s['treasury_upi']}`" if s["treasury_upi"] else "🏦 Fines and fund: same as game money",
+             f"🏦 {dues_svc.FUND} (fines): `{s['treasury_upi']}`" if s["treasury_upi"]
+             else f"🏦 {dues_svc.FUND} (fines): same as game money",
              f"⚠️ Penalties: {', '.join(_esc_md(t['name']) + ' ' + _money.fmt(cid, t['amount']) for t in tiers) or 'none'}",
              f"🔢 Each share: {dues_svc.round_text(cid, s['dues_round_step'])} (`/set_round_step`)",
              "", "_A game's own collector UPI, if you add one, is used for that game's cost._"]

@@ -39,7 +39,7 @@ class TestCreditOrder(_Dues):
         await settled(self)
         dues_svc.waive(CHAT_ID, "User3", 40, "injured", 1, "Admin", known_identity=C["id"])
         _fine(C)
-        self.assertEqual(_owes(C), [(50, "the treasury (fines)")])
+        self.assertEqual(_owes(C), [(50, "Treasury Fund Balance (fines)")])
         before = self._balance(A["id"])
         pay(C)
         self.assertEqual((self._balance(C["id"]), self._balance(A["id"])), (0, before))
@@ -49,7 +49,7 @@ class TestCreditOrder(_Dues):
         await self._last_season()
         for u in (A, B, C):
             _fine(u)
-            self.assertEqual(_owes(u), [(50, "the treasury (fines)")])
+            self.assertEqual(_owes(u), [(50, "Treasury Fund Balance (fines)")])
 
     async def test_reset_with_a_reversed_paid_game_and_a_debt(self):
         """The reset clears a mix (one game overpaid, one owed) completely."""
@@ -61,7 +61,7 @@ class TestCreditOrder(_Dues):
         await settled(self, title="Two")
         dues_svc.new_season(CHAT_ID, False, 1, "Admin")
         _fine(C)
-        self.assertEqual(_owes(C), [(50, "the treasury (fines)")])
+        self.assertEqual(_owes(C), [(50, "Treasury Fund Balance (fines)")])
 
     async def test_credit_left_over_still_comes_off_the_next_charge(self):
         dues_svc.adjust_dues(CHAT_ID, "User3", -30, "paid ahead", 1, "Admin", known_identity=C["id"])
@@ -75,7 +75,7 @@ class TestCreditOrder(_Dues):
         await settled(self, collector=B, upi="b@upi", title="Two")
         pay(B)
         pay(C)
-        self.assertEqual(sorted(_owes(A)), sorted([(20, "the treasury"), (40, "User2")]))
+        self.assertEqual(sorted(_owes(A)), sorted([(20, "Treasury Fund Balance"), (40, "User2")]))
         self.assertEqual(self._balance(A["id"]), 60)
 
     async def test_own_leftover_is_never_another_collectors(self):
@@ -85,7 +85,7 @@ class TestCreditOrder(_Dues):
         await settled(self, collector=B, upi=None, title="Two")
         pay(B)
         pay(C)
-        self.assertEqual(sorted(p["amount"] for p in dues_svc.payees(CHAT_ID, A["id"])), [40, 60])
+        self.assertEqual(sorted(p["amount"] for p in dues_svc.payees(CHAT_ID, A["id"])), [20, 40])        # 2 × 40 taken, + own 40, − 100 ground: 20
         pay(A)
         self.assertEqual([e["memo"] for e in db.get_dues_entries_for_rollcall(one)
                           if e["entry_type"] == "payment" and e["user_id"] == A["id"]],
@@ -97,7 +97,7 @@ class TestCreditOrder(_Dues):
         await settled(self, collector=B, upi="a@upi", title="Two")      # same address as A's
         pay(C, receiver=A["id"])                                # both games' 40
         dues_svc.cancel_game_credit(CHAT_ID, one, 1, "Admin")
-        self.assertEqual(sorted(_owes(A)), [(40, "User2"), (80, "the treasury")])
+        self.assertEqual(sorted(_owes(A)), [(40, "User2"), (80, "Treasury Fund Balance")])
         pay(A)
         self.assertEqual(self._balance(A["id"]), 0)
 

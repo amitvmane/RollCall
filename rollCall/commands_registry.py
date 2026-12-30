@@ -836,7 +836,7 @@ COMMANDS = [
     {
         "name": "fund", "aliases": [], "scope": "user", "category": "Dues & Fund",
         "args": "", "sample": "/fund",
-        "summary": "Show the group fund balance",
+        "summary": "Show the Treasury Fund Balance",
         "details": (
             "Displays the total group fund balance — the running total of all "
             "rounding remainders, penalties, subsidies, expenses and top-ups.\n\n"
@@ -862,7 +862,7 @@ COMMANDS = [
             "• More than they owe is refused, so a payment isn't recorded twice.\n"
             "  Paid in advance? Add 'extra': it comes off their next game.\n\n"
             "• The game's cost counts as paid to that game's collector, penalties\n"
-            "  as paid to the fund. Add 'fund' if the fund got all of it.\n\n"
+            "  as paid to Treasury Fund Balance. Add 'fund' if that got all of it.\n\n"
             "Example: /paid Alice 90 · /paid Alice 90 fund\n"
             "• Two people with that name? Nothing is recorded: use @username.\n\n"
             "Run /mark_paid with no arguments (admins and anyone who has collected) "
@@ -1283,10 +1283,11 @@ COMMANDS = [
         "details": (
             "One file with every balance, payment, penalty and fund entry. It opens in "
             "Excel or Google Sheets, so you always know who owes what, bot or no bot.\n\n"
-            "It is on for every group with dues: one silent message a week, posted when "
-            "money first moves and updated in place a few minutes after every change.\n\n"
+            "It is on for every group with dues: on Sunday evening the dues reminder "
+            "carries the file. If no reminder goes out and money moved, the file is "
+            "posted alone, silently. In between, the server's copy is kept up to date.\n\n"
             "• /dues_record — post it now\n"
-            "• /dues_record on | off — keep it in this chat or not\n"
+            "• /dues_record on | off — send it to this chat on Sundays or not\n"
             "• /dues_record email — also email it to you on Sundays (needs an email "
             "linked to your account; 'email off' stops it)\n\n"
             "Also on the web page: Dues → Manage dues → Settings → Records. If the data "

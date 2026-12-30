@@ -148,11 +148,11 @@ def _scope(session: "_PaymentSession") -> dict:
 
 
 def _parts(session: "_PaymentSession", row: dict) -> list:
-    """dues.payees for what this list is about."""
+    """Who gets what of it: dues.receivers for what this list is about."""
     name = row["member_name"] if row["user_id"] is None else None
     scope = _scope(session)
-    return (dues_svc.payees_for(session.chat_id, row["user_id"], name, **scope) if scope
-            else dues_svc.payees(session.chat_id, row["user_id"], name))
+    return dues_svc.receivers(dues_svc.payees_for(session.chat_id, row["user_id"], name, **scope) if scope
+                              else dues_svc.payees(session.chat_id, row["user_id"], name))
 
 
 def _game_line(cid: int, g: dict) -> str:
@@ -172,7 +172,7 @@ def _head(session: "_PaymentSession") -> str:
     c = db.get_game_closure(_shown_game(session))
     if c is None or c.get("chat_id") != session.chat_id:
         return "↩️ This game's settlement was reversed.\n\n"
-    return dues_svc.closed_text(session.chat_id, c, dated=session.old is not None) + "\n\n"
+    return dues_svc.closed_text(session.chat_id, c) + "\n\n"
 
 
 def _resolve_row(session: "_PaymentSession", idx: int, key: str):
@@ -256,7 +256,7 @@ def _sums(session: "_PaymentSession") -> str:
     if not g["rollcall_id"]:
         return total
     # The sum behind it, while nobody has paid; after that only what is left.
-    how = (f"{m(cid, g['ground_cost'])} − {m(cid, g['subsidy'])} from the fund = "
+    how = (f"{m(cid, g['ground_cost'])} − {m(cid, g['subsidy'])} from {dues_svc.FUND} = "
            if g["subsidy"] and g["untouched"] else "")
     return f"🏟 Game fees: {how}{m(cid, g['share'])}\n⚠️ Penalties: {m(cid, g['fines'])}\n{total}"
 
@@ -349,7 +349,10 @@ def _player_action_view(session: "_PaymentSession", idx: int) -> Tuple[str, Inli
         if len(games) > 12:
             text += f"\n• {len(games) - 12} older games: {_money.fmt(cid, sum(g['amount'] for g in games[12:]))}"
     # Who got the money: it comes off what the group owes that collector.
-    text += "\nWho received it?" if collectors else "\nMark as paid:"
+    # Only the fund left: nothing to choose, but it is said (owner, 2026-12-31).
+    text += ("\nWho received it?" if collectors
+             else (("\n✅ Ground fee is clear." if all(not g["share"] for g in games) else "")
+                   + f"\nThis goes to *{dues_svc.FUND}*:"))
     if collectors:
         full = _money.fmt(cid, row["balance"])
 
@@ -358,17 +361,16 @@ def _player_action_view(session: "_PaymentSession", idx: int) -> Tuple[str, Inli
         if len(owed) > 1:
             kb.add(InlineKeyboardButton(f"✅ {full}: each their part", callback_data=f"pay_full:{idx}:{key}"))
             for p in owed:
-                kb.add(to(f"✅ {_money.fmt(cid, p['amount'])} → {p['receiver_name'] or 'fund'}",
+                kb.add(to(f"✅ {_money.fmt(cid, p['amount'])} → {p['receiver_name'] or dues_svc.FUND}",
                           p["receiver_uid"] or "f", "p"))
         for p in collectors:
             kb.add(to(f"{'All ' if len(owed) > 1 else '✅ '}{full} → {p['receiver_name']}", p["receiver_uid"], "a"))
-        kb.add(to(f"🏦 {'All ' if len(owed) > 1 else ''}{full} → fund", "f", "a"))
+        kb.add(to(f"🏦 {'All ' if len(owed) > 1 else ''}{full} → {dues_svc.FUND}", "f", "a"))
         kb.add(InlineKeyboardButton("✏️ Another amount", callback_data=f"pay_partial:{idx}:{key}"))
     else:
-        kb.add(
-            InlineKeyboardButton(f"✅ Full {_money.fmt(cid, row['balance'])}", callback_data=f"pay_full:{idx}:{key}"),
-            InlineKeyboardButton("✏️ Partial", callback_data=f"pay_partial:{idx}:{key}"),
-        )
+        kb.row(InlineKeyboardButton(f"🏦 {_money.fmt(cid, row['balance'])} → {dues_svc.FUND}",
+                                    callback_data=f"pay_full:{idx}:{key}"))
+        kb.row(InlineKeyboardButton("✏️ Another amount", callback_data=f"pay_partial:{idx}:{key}"))
     if row["total"] > row["balance"]:
         kb.row(InlineKeyboardButton(f"✅ All dues, {'this game too' if session.past else 'past too'}: "
                                     f"{_money.fmt(cid, row['total'])}", callback_data=f"pay_all:{idx}:{key}"))
@@ -537,7 +539,7 @@ async def _post_receipt(cid: int, result: dict) -> bool:
         now = datetime.now().timestamp()
         book = _receipt_book(cid)
         if book and now - book["at"] < _RECEIPT_WINDOW_S:
-            lines = book["lines"] + [line]
+            lines = book["lines"] + line.split("\n")
             total = book["total"] + (result.get("amount") or 0)
             text = f"💰 *Payments* — {len(lines)}, {_money.fmt(cid, total)} in all\n" + "\n".join(lines)
             if len(text) <= _RECEIPT_MAX_CHARS and await safe_edit_text(
@@ -553,7 +555,7 @@ async def _post_receipt(cid: int, result: dict) -> bool:
             # /mark_paid manually" — and the same money was recorded twice.
             logging.exception("payment saved, not posted (chat=%s): %s", cid, line)
             return False
-        _keep_receipt(cid, {"mid": sent.message_id, "lines": [line],
+        _keep_receipt(cid, {"mid": sent.message_id, "lines": line.split("\n"),
                             "total": result.get("amount") or 0, "at": now})
         return False
 
@@ -808,7 +810,9 @@ async def payment_panel_callback(call):
                 f"✏️ Reply with the amount ({_money.symbol(session.chat_id).strip()}) *{_esc_md(row['member_name'])}* "
                 f"paid. They owe {_money.fmt(cid, row['balance'])}"
                 + (f"{' from before this game' if session.past else _for_it(session)}, {_money.fmt(cid, row['total'])} in all."
-                   if row.get("total", 0) > row["balance"] else "."),
+                   if row.get("total", 0) > row["balance"] else ".")
+                + "\nIt goes to " + ", then ".join(f"{_esc_md(p['receiver_name'] or dues_svc.FUND)} "
+                                                   f"({_money.fmt(cid, p['amount'])})" for p in _parts(session, row)) + ".",
                 reply_markup=kb, parse_mode="Markdown",
             )
 

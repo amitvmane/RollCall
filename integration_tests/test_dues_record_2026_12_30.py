@@ -7,6 +7,7 @@ from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import db
+from bot_state import markup_sig
 from exceptions import incorrectParameter
 from helpers import ADMIN_USER, CHAT_ID, USERS, IntegrationBase, reset_db
 from mock_helpers import get_mock_bot
@@ -167,82 +168,158 @@ class TestPuttingItBack(_Base):
 
 
 class TestKeepingIt(_Base):
-    async def test_posted_once_then_edited_and_quiet_in_between(self):
+    def setUp(self):
+        super().setUp()
+        from handlers import dues as h
+        self.h = h
+        self.enterContext(patch.dict(h._reminders, clear=True))
+        self.capt = self.enterContext(patch.object(get_mock_bot(), "edit_message_caption", AsyncMock()))
+        rec._post_after.clear()
+        db.set_system_config(f"dues_reminded:{CHAT_ID}", "")
+        db.set_system_config(f"dues_nudge:{CHAT_ID}", "")
+
+    async def sunday(self, day=3, hour=18, month=1):
+        """The minute job of that evening: reminders, then what is left of the files."""
+        import periodic_jobs
+        real = datetime
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return real(2027, month, day, hour, 5, tzinfo=tz)
+        rec._post_after.clear()
+        with patch("services.dues_record.datetime", Clock), patch("periodic_jobs.datetime", Clock):
+            await periodic_jobs._weekly_dues_nudges()
+            await rec.post_weekly()
+
+    def files(self):
+        return sorted(f for f in os.listdir(os.path.join(self.dir, "dues")) if f.endswith(".csv"))
+
+    async def test_in_the_week_only_the_backup_copy_changes(self):
         await self.game()
         await self.later(0)
-        self.sent.assert_not_called()                       # still busy
+        self.assertFalse(os.path.isdir(os.path.join(self.dir, "dues")) and self.files())      # still busy
         await self.later(rec.QUIET_SECONDS + 1)
-        self.sent.assert_called_once()
-        self.assertTrue(self.sent.call_args.kwargs["disable_notification"])
-        self.assertLess(len(self.sent.call_args.kwargs["caption"]), 1024)
-        await self.later(2 * rec.QUIET_SECONDS)
-        self.edited.assert_not_called()                     # nothing new
         self.pay(USERS[2])
         await self.later(3 * rec.QUIET_SECONDS)
         await self.later(5 * rec.QUIET_SECONDS)
-        self.sent.assert_called_once()
-        self.edited.assert_called_once()
-        self.assertEqual(self.edited.call_args.kwargs["message_id"], 901)
-        files = os.listdir(os.path.join(self.dir, "dues"))
-        self.assertEqual(len([f for f in files if f.endswith(".csv")]), 1)
-        with open(os.path.join(self.dir, "dues", next(f for f in files if f.endswith(".csv"))), encoding="utf-8",
-                  newline="") as f:
+        await self.sunday(day=2)                            # Saturday
+        await self.sunday(day=3, hour=17)
+        self.sent.assert_not_called()
+        self.edited.assert_not_called()
+        name, = self.files()
+        with open(os.path.join(self.dir, "dues", name), encoding="utf-8", newline="") as f:
             self.assertEqual(rec.parse(f.read())["about"]["dues"], db.money_counts()[CHAT_ID][0])
 
-    async def test_a_restart_doesnt_post_again(self):
+    async def test_sunday_is_one_message_the_reminder_with_the_file(self):
         await self.game()
-        await rec.publish(CHAT_ID)
-        rec._waiting.clear()
-        for minute in range(3):
-            await self.later(minute * rec.QUIET_SECONDS * 2)
+        before = len(self.sent_texts())
+        await self.sunday()
+        await self.sunday(hour=19)
         self.sent.assert_called_once()
-        self.edited.assert_not_called()
+        kw = self.sent.call_args.kwargs
+        plain = dues.remind_dues(CHAT_ID)["announcement"]
+        self.assertTrue(kw["caption"].startswith(plain), kw["caption"])          # same people, same total
+        self.assertIn("every balance and entry as of 3 Jan 2027", kw["caption"])
+        self.assertIn("tg://user", kw["caption"])
+        self.assertFalse(kw.get("disable_notification"))
+        self.assertIn("duespay:me", markup_sig(kw["reply_markup"]))
+        self.assertEqual(len(self.sent_texts()), before, "no second message")
 
-    async def test_a_new_week_is_a_new_file_and_the_old_one_stays(self):
+    async def test_whoever_pays_comes_off_it_also_after_a_restart(self):
         await self.game()
-        await rec.publish(CHAT_ID)
-        real = datetime
-        with patch("services.dues_record.datetime") as clock:
-            clock.now.side_effect = lambda tz=None: real(2031, 5, 5, 9, 0, tzinfo=tz)
-            self.pay(USERS[2])
-            await rec.publish(CHAT_ID)
+        await self.sunday()
+        foot = self.sent.call_args.kwargs["caption"].rsplit("\n\n", 1)[1]
+        self.h._reminders.clear()
+        self.h.restore_reminders()
+        self.pay(USERS[2])
+        await self.h.sync_reminder(CHAT_ID)
+        text, _, mid = self.capt.call_args.args
+        self.assertEqual(mid, 901)
+        self.assertNotIn(USERS[2]["first_name"], text)
+        self.assertTrue(text.endswith(foot), text)
+        self.edited.assert_not_called()                     # the file itself stays as sent
+        self.capt.side_effect = Exception("message to edit not found")
+        self.pay(USERS[1])
+        await self.h.sync_reminder(CHAT_ID)
+        self.assertNotIn(CHAT_ID, self.h._reminders)
+
+    async def test_no_reminder_the_file_goes_alone_and_silent_if_money_moved(self):
+        await self.game()
+        dues.stamp_reminded(CHAT_ID)
+        with patch("services.dues.reminded_hours_ago", return_value=5.0):       # an admin just reminded everyone
+            await self.sunday()
+        kw = self.sent.call_args.kwargs
+        self.assertTrue(kw["disable_notification"])
+        self.assertNotIn("tg://", kw["caption"])            # nobody is tagged
+        said = dues.remind_dues(CHAT_ID)["announcement"].split(" — ", 1)[1].split("\n")[0]
+        self.assertTrue(kw["caption"].startswith(f"📒 *Dues record* — {said}\n"), kw["caption"])
+        dues.set_weekly(CHAT_ID, "nudge", False, 1, "Admin")
+        await self.sunday(day=10)
+        self.sent.assert_called_once()                      # nothing moved
+        self.pay(USERS[2])
+        await self.sunday(day=17)
         self.assertEqual(self.sent.call_count, 2)
-        self.edited.assert_not_called()
+
+    async def test_a_long_list_goes_as_text_and_the_file_after_it(self):
+        await self.game()
+        for i in range(60):
+            dues.adjust_dues(CHAT_ID, f"Somebody Longname {i}", 100, "", 1, "Admin")
+        before = len(self.sent_texts())
+        await self.sunday()
+        self.assertEqual(len(self.sent_texts()), before + 1)
+        self.sent.assert_called_once()
+        self.assertTrue(rec.fits(self.sent.call_args.kwargs["caption"]))
+        self.assertTrue(self.sent.call_args.kwargs["disable_notification"])
+
+    async def test_a_list_that_grows_on_the_file_is_cut_by_whole_lines(self):
+        await self.game()
+        await self.sunday()
+        for i in range(60):
+            dues.adjust_dues(CHAT_ID, f"Somebody Longname {i}", 100, "", 1, "Admin")
+        await self.h.sync_reminder(CHAT_ID)
+        text = self.capt.call_args.args[0]
+        self.assertTrue(rec.fits(text))
+        self.assertIn("…the whole list: /dues", text)
+
+    async def test_the_file_failing_never_costs_the_reminder(self):
+        await self.game()
+        before = len(self.sent_texts())
+        self.sent.side_effect = Exception("Bad Gateway")
+        with self.assertLogs(level="ERROR"):
+            await self.sunday()
+        self.assertIn("Dues reminder", self.sent_texts()[before])
+        self.sent.side_effect = lambda *a, **k: MagicMock(message_id=950)
+        self.sent.reset_mock()
+        await self.sunday(hour=19)
+        self.sent.assert_called_once()                      # an hour later, alone
 
     async def test_a_database_that_lost_entries_never_overwrites_the_record(self):
         await self.game()
-        await rec.publish(CHAT_ID)
+        await rec.post(CHAT_ID)
         folder = os.path.join(self.dir, "dues")
-        good = {f: open(os.path.join(folder, f), encoding="utf-8").read()
-                for f in os.listdir(folder) if f.endswith(".csv")}
+        good = {f: open(os.path.join(folder, f), encoding="utf-8").read() for f in self.files()}
         self.wipe()                                         # its own memory of the post is gone too
         dues.enable(CHAT_ID)
         dues.adjust_dues(CHAT_ID, "Zoya", 100, "", 1, "Admin")
         with self.assertLogs(level="ERROR"):
-            await rec.publish(CHAT_ID)
-        self.edited.assert_not_called()
-        self.assertEqual(self.sent.call_count, 2)
+            rec.save(CHAT_ID)
+        rec.save(CHAT_ID)                                   # still to be said
+        await rec.post(CHAT_ID)
         self.assertIn("fewer entries", self.sent.call_args.kwargs["caption"])
+        await rec.post(CHAT_ID)
+        self.assertNotIn("fewer entries", self.sent.call_args.kwargs["caption"])
         for name, text in good.items():
             self.assertEqual(open(os.path.join(folder, name), encoding="utf-8").read(), text)
-
-    async def test_a_deleted_post_is_posted_again_and_a_failure_is_tried_later(self):
-        await self.game()
-        await rec.publish(CHAT_ID)
-        self.edited.side_effect = Exception("Bad Request: message to edit not found")
-        await rec.publish(CHAT_ID)
-        self.assertEqual(self.sent.call_count, 2)
-        self.edited.side_effect = Exception("Bad Gateway")
-        with self.assertRaises(Exception):
-            await rec.publish(CHAT_ID)
-        self.assertEqual(self.sent.call_count, 2)
 
     async def test_off_still_goes_to_the_backup_folder(self):
         await self.game()
         rec.set_on(CHAT_ID, False, 1, "Admin")
-        await rec.publish(CHAT_ID)
+        await self.later(0)
+        await self.later(rec.QUIET_SECONDS + 1)
+        await self.sunday()
         self.sent.assert_not_called()
-        self.assertTrue([f for f in os.listdir(os.path.join(self.dir, "dues")) if f.endswith(".csv")])
+        self.assertTrue(self.files())
 
     async def test_the_command(self):
         from handlers.dues import dues_record

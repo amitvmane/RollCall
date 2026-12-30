@@ -2189,9 +2189,9 @@ const WIDTHS = [
       if (/\/dues\/my$/.test(u)) return json(req, { balance: 22143, entries: [{ entry_type: "share", amount: 17143, member_name: "Amit" }, { entry_type: "penalty", amount: 5000, member_name: "Amit" }],
         upi_vpa: "coll@okaxis", collector_name: "Priya", game_title: "Last Sunday", treasury_upi: "fund@ybl",
         payees: [{ amount: 17143, upi: "coll@okaxis", receiver_uid: 2, receiver_name: "Priya", parts: [{ rollcall_id: 37, label: "Last Sunday", amount: 17143 }] },
-                 { amount: 5000, upi: "fund@ybl", receiver_uid: null, receiver_name: null, to: "the treasury (fines)", parts: [{ rollcall_id: null, label: "Penalties", amount: 5000 }] }],
+                 { amount: 5000, upi: "fund@ybl", receiver_uid: null, receiver_name: null, to: "Treasury Fund Balance (fines)", parts: [{ rollcall_id: null, label: "Penalties", amount: 5000 }] }],
         games: [{ rollcall_id: 37, on: "Last Sunday on 30 Aug", share: 10000, fines: 5000, amount: 15000,
-                  payees: [{ amount: 10000, upi: "coll@okaxis", receiver_uid: 2, receiver_name: "Priya" }, { amount: 5000, upi: "fund@ybl", receiver_uid: null, receiver_name: null, to: "the treasury (fines)" }] },
+                  payees: [{ amount: 10000, upi: "coll@okaxis", receiver_uid: 2, receiver_name: "Priya" }, { amount: 5000, upi: "fund@ybl", receiver_uid: null, receiver_name: null, to: "Treasury Fund Balance (fines)" }] },
                 { rollcall_id: 21, on: "Wednesday Evening Badminton Doubles on 12 Aug", share: 7143, fines: 0, amount: 7143,
                   payees: [{ amount: 7143, upi: "old@okaxis", receiver_uid: null, receiver_name: null, to: "the group" }] }],
         dues_self_paid_mode: "auto" });
@@ -2259,7 +2259,7 @@ const WIDTHS = [
         todo: document.getElementById("dues-todo-body").innerText.replace(/\s+/g, " "),
         panes: [...document.querySelectorAll(".dues-pane")].filter(x => x.offsetParent).length }));
       if (!/Game fees ₹171.43 Penalties ₹50/.test(s1.why)) failures.push(`dues: why I owe reads "${s1.why}"`);
-      if (s1.pay !== "💳 Pay ₹171.43 to Priyacoll%40okaxis,171.43|💳 Pay ₹50 to the treasury (fines)fund%40ybl,50") failures.push(`dues: pay buttons — ${s1.pay}`);
+      if (s1.pay !== "💳 Pay ₹171.43 to Priyacoll%40okaxis,171.43|💳 Pay ₹50 to Treasury Fund Balance (fines)fund%40ybl,50") failures.push(`dues: pay buttons — ${s1.pay}`);
       // One game: its own amount, address, QR and "I've paid"; then all again.
       const pick = id => p.evaluate(id => {
         document.querySelector(`.dues-game-tab[data-game="${id}"]`).click();
@@ -2376,9 +2376,9 @@ const WIDTHS = [
       await fits("cost"); await shot("4-cost");
       await click("#settle-next", /check/);
       const sums = await text();
-      if (!/₹1200.10 From the fund −₹200 Left to share ₹1000.10 ₹1000.10 ÷ 18 players ₹55.5611… Each player pays ₹55.57 18 × ₹55.57 = ₹1000.26 ₹0.16 to the fund/.test(sums)
-          || !/credited ₹1200.10/.test(sums) || !/Zed · late15 ₹50/.test(sums) || !/Fund after this ₹300.16/.test(sums)
-          || !/Collector Priya Ramaswamy-Krishnan Pay ground share to priya.ramaswamy.krishnan@okaxis Pay fines to Fund · fund@ybl/.test(sums)) failures.push(`dues: the check reads "${sums}"`);
+      if (!/₹1200.10 From Treasury Fund Balance −₹200 Left to share ₹1000.10 ₹1000.10 ÷ 18 players ₹55.5611… Each player pays ₹55.57 18 × ₹55.57 = ₹1000.26 ₹0.16 to Treasury Fund Balance/.test(sums)
+          || !/credited ₹1200.10/.test(sums) || !/Zed · late15 ₹50/.test(sums) || !/Treasury Fund Balance after this ₹300.16/.test(sums)
+          || !/Collector Priya Ramaswamy-Krishnan Pay ground share to priya.ramaswamy.krishnan@okaxis Pay fines to Treasury Fund Balance · fund@ybl/.test(sums)) failures.push(`dues: the check reads "${sums}"`);
       await fits("check"); await shot("5-check");
       // Back and Next again with nothing changed: nothing is sent twice.
       await click(".dues-nav button", /Back/); await click("#settle-next", /check/);

@@ -110,7 +110,7 @@ class TestWhoOwes(_Base):
         session = self.pay._sessions[(CHAT_ID, self.post(rc))]
         text, _ = self.pay._list_now(session)
         self.assertIn("Who still owes* — 3 people, for this game\n"
-                      "🏟 Game fees: ₹100 − ₹10 from the fund = ₹90\n⚠️ Penalties: ₹50\n🧾 Total: *₹140*", text)
+                      "🏟 Game fees: ₹100 − ₹10 from Treasury Fund Balance = ₹90\n⚠️ Penalties: ₹50\n🧾 Total: *₹140*", text)
         dues_svc.mark_paid(CHAT_ID, "", 1, "Admin", is_admin=True, known_identity=B["id"])
         text, _ = self.pay._list_now(session)
         self.assertIn("— 2 people, for this game\n🏟 Game fees: ₹60\n", text)      # what is left, no stale sum
@@ -149,7 +149,7 @@ class TestPastGames(_Base):
         await self.tap(f"pay_game:{three}:{one}", user=C, mid=mid)
         self.assertIn("amit@okaxis", self.screen()[0])
         await self.tap(self.button("pay_now:"), user=C, mid=mid)
-        self.assertIn("Game closed: *Three*", self.screen()[0])
+        self.assertIn("Game closed: *Three on ", self.screen()[0])
         self.assertIn("new@okaxis", self.screen()[0])
 
     async def test_each_game_has_its_own_qr(self):
@@ -218,7 +218,7 @@ class TestPastGames(_Base):
         self.assertIsNone(self.pay._sessions[(CHAT_ID, mid)].old)
         await self.tap(f"pay_game:{three}:{two}", mid=mid)
         await self.settle("Four", "200", [A, B])
-        self.assertIn("Game closed: *Three*", self.screen()[0])     # its own sums stay on the old post
+        self.assertIn("Game closed: *Three on ", self.screen()[0])     # its own sums stay on the old post
 
 
 class TestPrivateChat(_Base):

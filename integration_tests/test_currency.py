@@ -63,7 +63,7 @@ class TestDollarLifecycle(_Dollars):
         self.assertEqual(db.get_fund_balance(CHAT_ID), 350)
         said = self._said()
         self.assertIn("Per head: $31.00", said)
-        self.assertIn("Rounding → fund: +$3.50", said)
+        self.assertIn("Rounding → Treasury Fund Balance: +$3.50", said)
         self.assertNotIn("₹", said)
 
     async def test_payments_adjustments_import_and_fund_take_cents(self):
@@ -81,7 +81,7 @@ class TestDollarLifecycle(_Dollars):
         # The second payment joined the first one's message (an edit).
         self.assertIn(f"{B['first_name']} — $10.25", get_mock_bot().edit_message_text.call_args.args[0])
         said = self._said()
-        for shown in ( "$12.50", "Fund top-up: +$20.25", "Fund: −$5.10", "Balance: $18.65"):
+        for shown in ( "$12.50", "Treasury Fund Balance: +$20.25 added", "Treasury Fund Balance: −$5.10", "Now: $18.65"):
             self.assertIn(shown, said)
 
     async def test_too_many_decimals_are_refused_and_nothing_is_written(self):

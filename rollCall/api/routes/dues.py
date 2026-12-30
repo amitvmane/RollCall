@@ -557,8 +557,8 @@ async def member_payees(
     if _ledger_identity(chat_id, user_id, proxy_name) is None:
         raise HTTPException(status_code=422, detail="Say whose dues.")
     guest = proxy_name if user_id is None else None
-    return {"payees": dues_svc.payees(chat_id, user_id, guest) if game is None
-            else dues_svc.payees_for(chat_id, user_id, guest, game)}
+    return {"payees": dues_svc.receivers(dues_svc.payees(chat_id, user_id, guest) if game is None
+                                         else dues_svc.payees_for(chat_id, user_id, guest, game))}
 
 
 @router.post(

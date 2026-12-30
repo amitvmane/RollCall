@@ -5380,6 +5380,7 @@ window.shareGroupLink=function(){
 
 // ── Dues ───────────────────────────────────────────────────────────────────
 const DUES_API=`/api/v1/web/group/${URL_TOKEN}/dues`;
+const _FUND="Treasury Fund Balance";   // the same name as in Telegram (services/dues.FUND)
 let _duesTiers=[],_fundTx=null;   // penalty tiers; fund history (loaded on tap)
 let _duesSettings=null;    // cached settings (upi_vpa, mode)
 let _dueGame=null;         // the game picked on my dues (rollcall id as text); null = everything
@@ -5525,7 +5526,7 @@ async function _loadDues(){
 
 function _showFund(){
   const el=document.getElementById("dues-fund-row");
-  if(el)el.innerHTML=`🏦 Group fund: <span class="dues-fund-balance">${esc(_money(_duesSummaryData.fund_balance||0))}</span>`;
+  if(el)el.innerHTML=`🏦 Treasury Fund Balance: <span class="dues-fund-balance">${esc(_money(_duesSummaryData.fund_balance||0))}</span>`;
 }
 function renderMemberDues(){
   if(!_duesMemberData)return;
@@ -5618,7 +5619,7 @@ function renderMemberDues(){
   if(fundEl){
     const bal=(_duesSummaryData&&_duesSummaryData.fund_balance)
               ??(_duesMemberData&&_duesMemberData._fund_balance);
-    if(bal!=null)fundEl.innerHTML=`🏦 Group fund: <span class="dues-fund-balance">${esc(_money(bal))}</span>`;
+    if(bal!=null)fundEl.innerHTML=`🏦 Treasury Fund Balance: <span class="dues-fund-balance">${esc(_money(bal))}</span>`;
   }
 }
 
@@ -5963,9 +5964,9 @@ function _stepCost(p){
   if(p.collector_uid!=null&&!can.some(x=>x.user_id===p.collector_uid))can.push({user_id:p.collector_uid,member_name:p.collector_name});
   return `<label class="dues-lbl" for="settle-fee">What did the ground cost? (${sym})</label>
     <input id="settle-fee" class="dues-field" type="text" inputmode="decimal" placeholder="e.g. 1200" value="${esc(d.fee!=null?d.fee:p.ground_cost?_moneyNum(p.ground_cost):"")}" data-on-input="settleTyped"/>
-    ${p.fund_balance>0?`<label class="dues-lbl" for="close-subsidy">Paid from the group fund (${sym}, optional)</label>
+    ${p.fund_balance>0?`<label class="dues-lbl" for="close-subsidy">Paid from ${_FUND} (${sym}, optional)</label>
     <input id="close-subsidy" class="dues-field" type="text" inputmode="decimal" placeholder="0" value="${esc(d.subsidy||"")}" data-on-input="settleTyped"/>
-    <p class="dues-settings-sub">The fund has ${esc(_money(p.fund_balance))}.</p>`:""}
+    <p class="dues-settings-sub">${_FUND}: ${esc(_money(p.fund_balance))}.</p>`:""}
     ${can.length?`<label class="dues-lbl" for="settle-collector">Who collects the money?</label>
     <select id="settle-collector" class="dues-select dues-full" data-on-change="pickCollector">${p.collector_uid!=null?"":`<option value="">${_duesSettings&&_duesSettings.collector_rotation?"Next in turn":"Nobody: pay the group"}</option>`}${can.map(x=>`<option value="${x.user_id}"${x.user_id===col?" selected":""}>${esc(x.label||x.member_name)}</option>`).join("")}</select>
     <label class="dues-check" for="settle-col-paid"><input id="settle-col-paid" type="checkbox"${paid?" checked":""} data-on-change="settleTyped"/> The collector also paid the ground</label>
@@ -5976,10 +5977,10 @@ function _stepCost(p){
 // Where each part is paid: one line when it is all one address.
 function _moneyGoes(to,finesOnly){
   if(!to)return"";
-  if(finesOnly)return to.fund?`<p class="dues-settings-sub">Fines are separate: they go to the fund, ${esc(to.fund)}.</p>`:"";
+  if(finesOnly)return to.fund?`<p class="dues-settings-sub">Fines are separate: they go to ${_FUND}, ${esc(to.fund)}.</p>`:"";
   const row=(a,b)=>`<div class="dues-close-preview-row"><span>${a}</span><span>${esc(b)}</span></div>`;
   if(to.game===to.fund&&!to.own)return row("Pay ground share and fines to",to.game||"no address yet: add one in Settings");
-  return row("Pay ground share to",to.game||"no address yet")+row("Pay fines to",to.fund?"Fund · "+to.fund:"no address yet");
+  return row("Pay ground share to",to.game||"no address yet")+row("Pay fines to",to.fund?_FUND+" · "+to.fund:"no address yet");
 }
 // ₹1200 ÷ 7, before rounding: "171.4285…"
 function _rawShare(net,n){
@@ -5991,17 +5992,17 @@ function _stepCheck(p){
   const row=(a,b,c="")=>`<div class="dues-close-preview-row ${c}"><span>${a}</span><span>${b}</span></div>`;
   return `<div class="dues-close-preview">
       ${row("Ground cost",esc(_money(p.ground_cost)))}
-      ${p.subsidy?row("From the fund","−"+esc(_money(p.subsidy)))+row("Left to share",esc(_money(net))):""}
+      ${p.subsidy?row("From "+_FUND,"−"+esc(_money(p.subsidy)))+row("Left to share",esc(_money(net))):""}
       ${row(`${esc(_money(net))} ÷ ${p.in_count} players`,esc(_rawShare(net,p.in_count)))}
       ${row("Each player pays",`<span id="preview-per-head">${esc(_money(p.per_head))}</span>`,"total")}
-      ${p.remainder?row(`${p.in_count} × ${esc(_money(p.per_head))} = ${esc(_money(total))}`,`${esc(_money(p.remainder))} to the fund`,"note"):""}
+      ${p.remainder?row(`${p.in_count} × ${esc(_money(p.per_head))} = ${esc(_money(total))}`,`${esc(_money(p.remainder))} to ${_FUND}`,"note"):""}
     </div>
     <div class="dues-close-preview">
       ${row("Collector",p.collector_name?esc(p.collector_name):_noCollector(p))}
       ${_moneyGoes(p.pay_to)}
       ${p.collector_name&&p.collector_paid_ground?row(`${esc(p.collector_name)} paid the ground`,`credited ${esc(_money(p.ground_cost))}`):""}
       ${pen.length?row("Penalties, already charged",esc(_money(pen.reduce((t,x)=>t+x.amount,0))))+pen.map(x=>row(`${esc(x.label||x.member_name)} · ${esc(x.tier)}`,esc(_money(x.amount)),"note")).join(""):row("Penalties","none")}
-      ${row("Fund after this",esc(_money(p.fund_balance-p.subsidy+p.remainder)))}
+      ${row(_FUND+" after this",esc(_money(p.fund_balance-p.subsidy+p.remainder)))}
     </div>
     <p class="dues-settings-sub">The result is posted in the group. You can reverse it later under Money.</p>`;
 }
@@ -6027,7 +6028,7 @@ async function _saveCost(p){
   const d=_settleDraft,fee=_moneyIn(d.fee||"");
   if(isNaN(fee)||fee<=0)throw new Error("Enter what the ground cost.");
   const sub=d.subsidy?_moneyIn(d.subsidy):0,most=Math.max(0,Math.min(fee,p.fund_balance));
-  if(isNaN(sub)||sub<0||sub>most)throw new Error(`From the fund: enter 0 to ${_money(most)}.`);
+  if(isNaN(sub)||sub<0||sub>most)throw new Error(`From ${_FUND}: enter 0 to ${_money(most)}.`);
   const col=d.collector?+d.collector:null,paid=d.paid==="1";
   if(paid&&col==null)throw new Error("Pick who collects, or untick “also paid the ground”.");
   if(fee!==p.ground_cost)await _duesPost(`/game/${p.rollcall_id}/fee`,{fee:String(_moneyNum(fee))});
@@ -6074,7 +6075,7 @@ window.doCloseGame=async function(){
   const p=_settleGame;if(!p||p.needs_fee)return;
   _showDuesModal(
     `Settle ${p.title}?`,
-    `${p.in_count} players are charged ${_money(p.per_head)} each.${p.subsidy?` ${_money(p.subsidy)} comes from the fund.`:""}`,
+    `${p.in_count} players are charged ${_money(p.per_head)} each.${p.subsidy?` ${_money(p.subsidy)} comes from ${_FUND}.`:""}`,
     "",
     async()=>{
       await _duesPost("/close-game",{rollcall_id:p.rollcall_id,subsidy:p.subsidy,per_head:p.per_head})
@@ -6118,8 +6119,10 @@ window.openMarkPaid=async function(b,g){
     const payees=g?b.to:(await _duesGet("/payees",b.user_id!=null?{user_id:b.user_id}:{proxy_name:b.member_name})).payees;
     mine=mine||payees.some(p=>p.receiver_uid===_verifiedUserId);   // it changes what the admin owes too
     const col=payees.filter(p=>p.receiver_uid!=null);
-    if(col.length)who=[["",payees.map(p=>`${_money(p.amount)} to ${p.receiver_name||"the fund"}`).join(" + ")],
-      ...(payees.length>1?col.map(p=>[String(p.receiver_uid),`All to ${p.receiver_name}`]):[]),["fund",payees.length>1?"All to the fund":"To the fund"]];
+    // Only the fund left: one line, nothing to choose, but it says where it goes.
+    who=[["",payees.map(p=>`${_money(p.amount)} to ${p.receiver_name||_FUND}`).join(" + ")||`To ${_FUND}`]];
+    if(col.length)who=[...who,
+      ...(payees.length>1?col.map(p=>[String(p.receiver_uid),`All to ${p.receiver_name}`]):[]),["fund",payees.length>1?`All to ${_FUND}`:`To ${_FUND}`]];
   }catch(e){toast(e.message,4000);return;}
   _showDuesModal(
     `Mark paid — ${name}`,
@@ -6152,7 +6155,7 @@ function renderFundAdmin(){
   const bal=(_duesSummaryData&&_duesSummaryData.fund_balance)||0;
   const sym=esc(_cur.symbol.trim());
   el.innerHTML=`
-    <div class="dues-fund-stat"><div class="dues-fund-stat-val">${esc(_money(bal))}</div><div class="dues-fund-stat-lbl">Group fund</div></div>
+    <div class="dues-fund-stat"><div class="dues-fund-stat-val">${esc(_money(bal))}</div><div class="dues-fund-stat-lbl">Treasury Fund Balance</div></div>
     <details class="dues-step"><summary>➖ Record an expense</summary><div class="dues-fund-form">
       <input id="fund-exp-amount" type="text" inputmode="decimal" aria-label="Expense amount" placeholder="Amount (${sym})"/>
       <input id="fund-exp-desc" type="text" aria-label="What it was for" placeholder="What for? e.g. shuttlecocks"/>
@@ -6205,7 +6208,7 @@ window.doFundTopup=async function(){
   if(!amt||amt<=0){toast("Enter a valid amount.",2500);return;}
   try{
     await _duesPost("/fund/topup",{amount:amt,description:desc});
-    toast(`✅ Fund +${_money(amt)}`,2800);
+    toast(`✅ ${_FUND} +${_money(amt)}`,2800);
     document.getElementById("fund-top-amount").value="";
     document.getElementById("fund-top-desc").value="";
     await refreshDues();
@@ -6229,7 +6232,7 @@ function renderSettingsAdmin(){
     <div class="dues-lbl">Where money goes</div>
     ${row(`Game cost (${upi})`,"used when the collector has none",`<input class="dues-settings-input" id="settings-vpa" type="text" aria-label="Where game cost goes" value="${esc(vpa)}" placeholder="${ph}"/>`)}
     ${vpa?`<label class="dues-check"><input id="settings-vpa-all" type="checkbox"/> Use it for games already settled too</label>`:""}
-    ${row(`Penalties &amp; fund (${upi})`,"empty: same as game cost",`<input class="dues-settings-input" id="settings-treasury" type="text" aria-label="Where penalties go" value="${esc(_duesSettings.treasury_upi||"")}" placeholder="${ph}"/>`)}
+    ${row(`${_FUND}: penalties (${upi})`,"empty: same as game cost",`<input class="dues-settings-input" id="settings-treasury" type="text" aria-label="Where penalties go" value="${esc(_duesSettings.treasury_upi||"")}" placeholder="${ph}"/>`)}
     ${row("Round up to",`each player's share, in ${esc(_cur.symbol.trim())}${_upiOk()?"; 0.01 = exact":_cur.decimals?"":"; 1 = no rounding"}`,`<input class="dues-settings-input" id="settings-step" type="text" inputmode="decimal" aria-label="Round up to" value="${esc(_moneyNum(step))}"/>`)}
     ${row("Currency","only before any money is recorded",`<select class="dues-settings-input" id="settings-currency" aria-label="Currency">${codes.map(c=>`<option value="${esc(c)}"${c===_cur.code?" selected":""}>${esc(c)}</option>`).join("")}</select>`)}
     <button class="btn btn-primary dues-wide" data-on-click="saveSettings">Save</button>
@@ -6256,7 +6259,7 @@ function renderSettingsAdmin(){
     ${row("Members can mark themselves paid","off: only admins and collectors can",tog("self-paid",mode==="auto","Members can mark themselves paid"))}
 
     <div class="dues-lbl dues-set-h">Records</div>
-    ${row("Dues record file","every balance and entry in one file, kept up to date in the Telegram group, so dues survive even if the bot is lost",tog("dues_record",_duesSettings.dues_record!==false,"Dues record file"))}
+    ${row("Dues record file","every balance and entry in one file, sent with the Sunday dues reminder, so dues survive even if the bot is lost",tog("dues_record",_duesSettings.dues_record!==false,"Dues record file"))}
     ${_duesSettings.dues_record_email==null?"":row("Email me the record","every Sunday, to your linked email",tog("dues_record_email",_duesSettings.dues_record_email,"Email me the record"))}
     <button class="btn btn-secondary dues-wide" data-on-click="exportDues" data-args='["record"]'>⬇️ Download the dues record</button>
     <button class="btn btn-secondary dues-wide" data-on-click="exportDues" data-args='["export"]'>⬇️ Download balances (CSV)</button>
@@ -6370,7 +6373,7 @@ window.newSeason=async function(){
       toast("🏁 New season started",3000);
       await refreshDues();
     },{hideInput:true,confirmLabel:"Start new season",
-       choice:{label:`Group fund (${_money(p.fund_balance)})`,options:[["carry","Keep it"],["zero","Empty it"]]}});
+       choice:{label:`${_FUND} (${_money(p.fund_balance)})`,options:[["carry","Keep it"],["zero","Empty it"]]}});
 };
 window.turnOffDues=async function(){
   if(!await _confirmAction("Turn off dues for this group?\n\nBalances and history are kept, but nothing can be paid or settled until it's on again. Games that end while it's off are never charged."))return;

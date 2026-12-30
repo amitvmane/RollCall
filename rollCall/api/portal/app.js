@@ -730,13 +730,13 @@ async function _loadDuesSection(g){
     html+=`<div class="dues-admin-card">
   <div class="dues-admin-eyebrow">👁 Admin view — whole group</div>
   <div class="dues-entries-box dues-entries-box--flush">${memberRows}</div>
-  <div class="dues-fund-row">🏦 Fund balance: <strong>${esc(m(fundBal))}</strong></div>
+  <div class="dues-fund-row">🏦 Treasury Fund Balance: <strong>${esc(m(fundBal))}</strong></div>
 </div>`;
   }catch(e){
     // Non-admin or dues not configured — fund balance still visible standalone
     try{
       const fund=await apiFetch(`/web/group/${encodeURIComponent(g.group_web_token)}/dues/fund`,{headers:{"X-Identity-Token":_idToken}});
-      html+=`<div class="dues-fund-row" style="margin-top:12px">🏦 Fund balance: <strong>${esc(m(fund.fund_balance||0))}</strong></div>`;
+      html+=`<div class="dues-fund-row" style="margin-top:12px">🏦 Treasury Fund Balance: <strong>${esc(m(fund.fund_balance||0))}</strong></div>`;
     }catch(e2){
       // Fund endpoint failed — silently skip
     }

@@ -1514,7 +1514,7 @@ async def fund(message):
         bal = result["fund_balance"]
         await bot.send_message(
             cid,
-            f"🏦 *Group fund balance:* {_money.fmt(cid, bal)}\n"
+            f"🏦 *{dues_svc.FUND}:* {_money.fmt(cid, bal)}\n"
             "_(Balance = booked amounts; not necessarily cash in hand.)_",
             parse_mode="Markdown",
         )
@@ -2104,7 +2104,7 @@ async def new_season_cmd(message):
         if preview["credit_total"]:
             lines.append(f"• {_money.fmt(cid, preview['credit_total'])} in member credits — will be cleared")
         lines += [
-            f"• Group fund: {_money.fmt(cid, preview['fund_balance'])}",
+            f"• {dues_svc.FUND}: {_money.fmt(cid, preview['fund_balance'])}",
             "",
             "History is kept (nothing is deleted) and every clearing posts to "
             "this chat. Choose what happens to the fund:",
@@ -2255,7 +2255,7 @@ async def dues_record(message):
         elif not any(_db.money_counts().get(cid, (0, 0))):
             await bot.send_message(cid, "📒 No dues recorded yet. The record file starts with the first one.")
         else:
-            await record.publish(cid, again=True)
+            await record.post(cid, disable_notification=True)
     except Exception as e:
         await reply_error(message, e)
 
@@ -2356,7 +2356,7 @@ async def _send_close_qr(cid: int, upi: str, per_head: int | None, game: str = "
         from utils.card_gen import qr_png
         buf     = qr_png(upi, _money.number(cid, per_head) if per_head else None)
         caption = (f"💳 Pay *{_money.fmt(cid, per_head)}* to: `{upi}`\n_Scan QR or copy the VPA above._" if per_head else
-                   f"🏦 Fines and the fund: `{upi}`\n_Scan and type your amount. “What I owe” shows it._")
+                   f"🏦 {dues_svc.FUND} (fines): `{upi}`\n_Scan and type your amount. “What I owe” shows it._")
         if game:        # several games' QR codes can be in the chat, each for its own address
             caption = f"🏟 {_esc_md(game)}\n{caption}"
         await bot.send_photo(cid, buf, caption=caption, parse_mode="Markdown", disable_notification=True)
@@ -2390,7 +2390,8 @@ async def send_dues_reminder(cid: int, weekly: bool = False) -> dict:
     one post that tags everyone who owes, and a push or email only to people a
     tag can't reach. A second one within REMIND_GAP_HOURS is refused, so
     nobody is pinged twice in a day; the weekly one also sits out when an
-    admin reminded everyone in the last two days.
+    admin reminded everyone in the last two days. The weekly one carries the
+    dues record file: one message (owner, 2026-12-31).
 
     Returns {sent, owed, hours_ago (of the last one, when that's why not)}."""
     result = dues_svc.remind_dues(cid)
@@ -2404,10 +2405,12 @@ async def send_dues_reminder(cid: int, weekly: bool = False) -> dict:
     from identity_space import is_local_chat
     if not is_local_chat(cid):
         text, kb = _reminder_view(cid, result)
-        sent = await send_md_fallback(cid, text, reply_markup=kb)
+        sent, foot = await _remind_with_record(cid, text, kb) if weekly else (None, "")
+        if sent is None:
+            sent = await send_md_fallback(cid, text, reply_markup=kb)
         # Too long for one message: it went out in parts, and stays as posted.
         whole = sent is not None and len(split_for_telegram(text)) == 1
-        _follow_reminder(cid, sent.message_id if whole else None, (text, markup_sig(kb)))
+        _follow_reminder(cid, sent.message_id if whole else None, (text, markup_sig(kb)), foot)
     from services import push as push_svc
 
     async def others():
@@ -2417,8 +2420,25 @@ async def send_dues_reminder(cid: int, weekly: bool = False) -> dict:
     return {"sent": True, "owed": owed, "hours_ago": None}
 
 
-_REMINDER_KEY = "dues_reminder_post:"    # + chat id → message id of the last reminder
-_reminders: dict = {}                    # chat id → [message id, what it shows]
+async def _remind_with_record(cid: int, text: str, kb) -> tuple:
+    """The Sunday reminder on the dues record file: (message, the line about
+    the file under it), or (None, "") to send the reminder as plain text."""
+    from services import dues_record as record
+    try:
+        if not record.is_on(cid):
+            return None, ""
+        record.save(cid)
+        foot = record.footnote(cid)
+        if not record.fits(text + foot):
+            return None, ""             # a long list: the file follows alone (post_weekly)
+        return await record.post(cid, text + foot, sunday=True, reply_markup=kb), foot
+    except Exception:
+        logging.exception("dues reminder: the record file didn't go with it (chat=%s)", cid)
+        return None, ""
+
+
+_REMINDER_KEY = "dues_reminder_post:"    # + chat id → message id of the last reminder[|line about its file]
+_reminders: dict = {}                    # chat id → [message id, what it shows, line about its file ("": no file)]
 
 
 def _reminder_view(cid: int, result: dict):
@@ -2429,20 +2449,32 @@ def _reminder_view(cid: int, result: dict):
     return result["announcement"], kb
 
 
-def _follow_reminder(cid: int, mid, drawn=None) -> None:
+def _follow_reminder(cid: int, mid, drawn=None, foot: str = "") -> None:
     """The one reminder kept up to date in this chat (None: none)."""
     if mid is None:
         _reminders.pop(cid, None)
     else:
-        _reminders[cid] = [mid, drawn]
-    _db.set_system_config(f"{_REMINDER_KEY}{cid}", str(mid or ""))
+        _reminders[cid] = [mid, drawn, foot]
+    _db.set_system_config(f"{_REMINDER_KEY}{cid}", f"{mid}|{foot}" if mid and foot else str(mid or ""))
 
 
 def restore_reminders() -> None:
     """After a restart: each group's last reminder is followed again."""
     for key, value in _db.get_system_configs(_REMINDER_KEY).items():
-        if value.isdigit():
-            _reminders.setdefault(int(key[len(_REMINDER_KEY):]), [int(value), None])
+        mid, _, foot = value.partition("|")
+        if mid.isdigit():
+            _reminders.setdefault(int(key[len(_REMINDER_KEY):]), [int(mid), None, foot])
+
+
+def _on_file(text: str, foot: str) -> str:
+    """The reminder's text on its file, where there is less room: more people
+    owe than when it was sent → whole lines off the end."""
+    from services.dues_record import fits
+    lines, more = text.split("\n"), ""
+    while len(lines) > 1 and not fits("\n".join(lines) + more + foot):
+        lines.pop()
+        more = "\n…the whole list: /dues"
+    return "\n".join(lines) + more + foot
 
 
 async def sync_reminder(cid: int) -> None:
@@ -2458,7 +2490,11 @@ async def sync_reminder(cid: int) -> None:
     if entry[1] == now or len(split_for_telegram(text)) > 1:
         return
     try:
-        await bot.edit_message_text(text, cid, entry[0], reply_markup=kb, parse_mode="Markdown")
+        if entry[2]:
+            await bot.edit_message_caption(_on_file(text, entry[2]), cid, entry[0], reply_markup=kb,
+                                           parse_mode="Markdown")
+        else:
+            await bot.edit_message_text(text, cid, entry[0], reply_markup=kb, parse_mode="Markdown")
     except Exception as e:
         why = str(e).lower()
         if "message to edit not found" in why or "message_id_invalid" in why:

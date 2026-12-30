@@ -42,7 +42,7 @@ class TestCollectorCountedOnce(_Base):
         rc = await settled(self)
         self.assertEqual(self._balance(A["id"]), 40 - 100)
         r = pay(B)
-        self.assertIn("₹40 to User1 + ₹50 to the fund", r["announcement"])
+        self.assertIn("₹40 to User1 + ₹50 to Treasury Fund Balance", r["announcement"])
         pay(C)
         self.assertEqual((self._balance(B["id"]), self._balance(C["id"])), (0, 0))
         # 100 out for the ground, 80 in from players, 40 own share.
@@ -68,7 +68,7 @@ class TestCollectorCountedOnce(_Base):
 
     async def test_one_part_then_the_rest(self):
         await settled(self)
-        self.assertEqual(pay(B, amount=50)["went_to"], "to the fund")        # exactly the penalty
+        self.assertEqual(pay(B, amount=50)["went_to"], "to Treasury Fund Balance")        # exactly the penalty
         self.assertEqual(self._balance(A["id"]), -60)
         self.assertEqual([p["amount"] for p in dues_svc.payees(CHAT_ID, B["id"])], [40])
         dues_svc.self_paid(CHAT_ID, B["id"], "User2", 40, "web")

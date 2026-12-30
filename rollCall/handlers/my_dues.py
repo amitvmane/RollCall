@@ -222,7 +222,7 @@ def _ask(uid: int, g: dict, game: str):
     kb.row(_btn(f"✅ Yes, I paid {_money.fmt(cid, amount)}", f"y:{cid}:{game}:{_btn_amount(cid, amount)}"))
     kb.row(_btn("⬅ Not yet", back))
     lines = [f"Did you pay {_money.fmt(cid, amount)}?", ""]
-    lines += [f"• {_money.fmt(cid, p['amount'])} to {_esc_md(p['to'])}" for p in mine.owed(cid, uid, _id(game))]
+    lines += [f"• {_money.fmt(cid, p['amount'])} to {_esc_md(p['to'])}" for p in dues_svc.receivers(mine.owed(cid, uid, _id(game)))]
     lines.append(f"\nIt will be posted in {_esc_md(g['name'])}.")
     return "\n".join(lines), kb
 
@@ -260,7 +260,8 @@ async def tell_payer(cid: int, result: dict) -> None:
                 else f"💸 {_money.fmt(cid, -amount)} was paid back to you")
         kb = InlineKeyboardMarkup(row_width=1)
         kb.row(_btn("💰 My dues", f"g:{cid}"))
-        await bot.send_message(uid, f"{what} — {group}" + (f", noted by {_esc_md(by)}" if by else "")
+        await bot.send_message(uid, f"{what} — {group}" + (f", {_esc_md(result['went_to'])}" if result.get("went_to") else "")
+                               + (f", noted by {_esc_md(by)}" if by else "")
                                + f".\nNow: {_state(cid, balance)}", parse_mode="Markdown",
                                reply_markup=kb, disable_notification=True)
     except Exception as e:

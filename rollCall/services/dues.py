@@ -289,7 +289,7 @@ def clear_treasury_upi(chat_id: int, admin_uid: int, admin_name: str) -> dict:
     """Penalties and fund money go to the group's address again."""
     db.update_chat_settings(chat_id, treasury_upi=None)
     db.log_admin_action(chat_id, admin_uid, admin_name, "set_treasury_upi", details="cleared")
-    return {"treasury_upi": None, "announcement": "🏦 Penalties and fund money now go to the group's payment address."}
+    return {"treasury_upi": None, "announcement": f"🏦 Penalties and {FUND} money now go to the group's payment address."}
 
 
 def set_weekly(chat_id: int, what: str, on: bool, admin_uid: int, admin_name: str) -> None:
@@ -416,7 +416,8 @@ def game_on(chat_id: int, title: str | None, rollcall_id: int | None) -> str:
     day = review.game_day(row, tz)
     if day is None:
         return name
-    if title and title != "<Empty>":                # untitled: already "Game of 12 Dec"
+    # Untitled is already "Game of 12 Dec", and some titles carry the day.
+    if title and title != "<Empty>" and not re.search(rf"\b0?{day.day}(st|nd|rd|th)?[ -]{day:%b}", title, re.I):
         name = f"{name} on {day.day} {day:%b}"
     same = [r for r in db.get_games_titled(chat_id, title) if review.game_day(r, tz) == day]
     if len(same) < 2 or all(r["id"] != rollcall_id for r in same):
@@ -792,25 +793,25 @@ async def close_game(
     }
 
 
-def closed_text(chat_id: int, c: dict, rotation_note: str = "", dated: bool = False) -> str:
+def closed_text(chat_id: int, c: dict, rotation_note: str = "") -> str:
     """The post for a settled game, from its closure: the sums and where each
-    part is paid. dated: a past game, named with its day (game_on). Built from the row, so the post can be redrawn after a
-    restart (payment_panel) and still say the same."""
+    part is paid. Named with its title and day (game_on). Built from the row, so
+    the post can be redrawn after a restart (payment_panel) and still say the same."""
     m = _money.fmt
     if not c.get("in_count"):
-        return (f"🗑 *{_esc_md(game_name(chat_id, c.get('title'), c.get('rollcall_id')))}* closed with no players"
+        return (f"🗑 *{_esc_md(game_on(chat_id, c.get('title'), c.get('rollcall_id')))}* closed with no players"
                 " — no dues recorded.")
-    lines = [f"📊 Game closed: *{_esc_md((game_on if dated else game_name)(chat_id, c.get('title'), c.get('rollcall_id')))}*",
+    lines = [f"📊 Game closed: *{_esc_md(game_on(chat_id, c.get('title'), c.get('rollcall_id')))}*",
              f"🏟 Ground: {m(chat_id, c['ground_cost'])}"]
     if c.get("subsidy"):
-        lines.append(f"💰 Fund subsidy: {m(chat_id, c['subsidy'])}")
+        lines.append(f"💰 From {FUND}: {m(chat_id, c['subsidy'])}")
     lines.append(f"👥 Players: {c['in_count']}  |  Per head: {m(chat_id, c['per_head'])}")
     from services import players
     came = list(players.added(c["rollcall_id"]).values()) if c.get("rollcall_id") else []
     if came:
         lines.append(f"➕ Also played: {', '.join(_esc_md(n) for n in came)}")
     if c.get("remainder"):
-        lines.append(f"🏦 Rounding → fund: +{m(chat_id, c['remainder'])}")
+        lines.append(f"🏦 Rounding → {FUND}: +{m(chat_id, c['remainder'])}")
     if c.get("collector_name"):
         lines.append(f"📦 Collector: {_esc_md(collector_label(chat_id, c))}{rotation_note}")
     to = game_addresses(chat_id, c)
@@ -818,7 +819,7 @@ def closed_text(chat_id: int, c: dict, rotation_note: str = "", dated: bool = Fa
         lines.append(f"💳 Pay {m(chat_id, c['per_head'])} game fee to: `{to['game']}`")
     treasury = get_dues_settings(chat_id).get("treasury_upi")
     if treasury and treasury != to["game"]:
-        lines.append(f"🏦 Penalties/fund → `{treasury}`")
+        lines.append(f"🏦 Penalties → {FUND}: `{treasury}`")
     lines.append(f"👤 Closed by {_esc_md(c.get('closed_by_name') or 'an admin')}")
     return "\n".join(lines)
 
@@ -867,7 +868,7 @@ def close_empty_game(
     return {
         "rollcall_id": rollcall_id,
         "title": title,
-        "announcement": f"🗑 *{_esc_md(title)}* closed with no players — no dues recorded.",
+        "announcement": f"🗑 *{_esc_md(game_on(chat_id, row.get('title'), rollcall_id))}* closed with no players — no dues recorded.",
     }
 
 
@@ -937,7 +938,7 @@ def dues_snapshot(chat_id: int) -> dict:
         extra = f" (+{len(settled) - 8} more)" if len(settled) > 8 else ""
         lines.append(f"\n✔ Settled: {names}{extra}")
 
-    lines.append(f"\n🏦 *Fund balance: {_money.fmt(chat_id, fund_balance)}*")
+    lines.append(f"\n🏦 *{FUND}: {_money.fmt(chat_id, fund_balance)}*")
 
     return {
         "text": "\n".join(lines),
@@ -1643,25 +1644,23 @@ def mark_paid(
         _refuse_too_much(chat_id, member, owed, amount)
     extra = amount - max(0, owed)
 
-    rows, went_to = _allocate(chat_id, member["user_id"], member["member_name"], amount, receiver, game, past)
+    rows, went = _allocate(chat_id, member["user_id"], member["member_name"], amount, receiver, game, past)
     _write_payment(chat_id, member["user_id"], member["member_name"], rows,
-                   f"noted by {actor_name}", f"received by {actor_name}", actor_uid, actor_name)
+                   f"noted by {actor_name}", actor_uid, actor_name)
     db.log_admin_action(chat_id, actor_uid, actor_name, "mark_paid",
                         target_name=member["member_name"], details=f"{_money.fmt(chat_id, amount)}")
 
-    to = _esc_md(went_to or f"noted by {actor_name}")
-    # Who marked it is said once, also when it says who got the money.
-    said = f"{to}, noted by {_esc_md(actor_name)}" if went_to else to
+    went_to = _went(chat_id, went)
     return {
         "member_name": member["member_name"],
         "user_id": member["user_id"],
         "amount": amount,
         "went_to": went_to,
         "by": actor_name,
-        "receipt": f"✅ {_esc_md(name_of(chat_id, member))} — {_money.fmt(chat_id, amount)} ({said})"
+        "receipt": _receipt(chat_id, name_of(chat_id, member), went, f"noted by {actor_name}")
                    + (f", {_money.fmt(chat_id, extra)} kept for their next game" if extra > 0 else ""),
         "announcement": f"✅ Payment: {_esc_md(name_of(chat_id, member))} paid {_money.fmt(chat_id, amount)} "
-                        f"({said})",
+                        f"({_esc_md(went_to)}, noted by {_esc_md(actor_name)})",
     }
 
 
@@ -1807,17 +1806,18 @@ def self_paid(
     if amount <= 0:
         raise incorrectParameter("Payment amount must be positive.")
 
-    rows, went_to = _allocate(chat_id, user_id, member_name, amount, None, game)
+    rows, went = _allocate(chat_id, user_id, member_name, amount, None, game)
     note = f"self-reported ({source})"
-    _write_payment(chat_id, user_id, member_name, rows, note, note, user_id, member_name)
-    to = f"{_esc_md(went_to)}, self-reported" if went_to else "self-reported"
+    _write_payment(chat_id, user_id, member_name, rows, note, user_id, member_name)
+    went_to = _went(chat_id, went)
     return {
         "member_name": member_name,
         "user_id": user_id,
         "amount": amount,
         "went_to": went_to,
-        "receipt": f"✅ {_esc_md(member_name)} — {_money.fmt(chat_id, amount)} ({to})",
-        "announcement": f"✅ {_esc_md(member_name)} marked {_money.fmt(chat_id, amount)} as paid ({to})",
+        "receipt": _receipt(chat_id, member_name, went, "self-reported"),
+        "announcement": f"✅ {_esc_md(member_name)} marked {_money.fmt(chat_id, amount)} as paid "
+                        f"({_esc_md(went_to)}, self-reported)",
     }
 
 
@@ -1828,8 +1828,10 @@ def self_paid(
 # credit. Every payment for a game carries that game's rollcall_id; the memo
 # prefix below says the collector (not the fund) got it.
 _COLLECTED = "collected by "
+# Stored in the ledger, whose rows never change; people read FUND instead.
 _TO_FUND = "to the fund"
 _FINE = "to the fund for a fine"      # a payment of that game's fine, not of its share
+FUND = "Treasury Fund Balance"        # the owner's name for it, 2026-12-31
 _SEASON_RESET = "Season reset — balance cleared"
 
 
@@ -1957,7 +1959,7 @@ def by_game(chat_id: int, user_id: int | None, member_name: str | None = None) -
 
     def slot(rc):
         return out.setdefault(rc, {"rollcall_id": rc, "share": 0, "fines": 0, "amount": 0, "to": []})
-    for p, x in ((p, x) for p in payees(chat_id, user_id, member_name) for x in p["parts"]):
+    for p, x in ((p, x) for p in receivers(payees(chat_id, user_id, member_name)) for x in p["parts"]):
         for rc, kind, n in ([(f["rollcall_id"], "fines", f["amount"]) for f in x["fines"]] if "fines" in x
                             else [(x["rollcall_id"], "share", x["amount"])]):
             s = slot(rc)
@@ -1973,6 +1975,33 @@ def by_game(chat_id: int, user_id: int | None, member_name: str | None = None) -
         s["label"] = game_name(chat_id, row.get("title"), rc) if rc is not None else "Other"
         s["on"] = game_on(chat_id, row.get("title"), rc) if rc is not None else "Other dues"
     return sorted(out.values(), key=lambda s: -(s["rollcall_id"] or 0))
+
+
+def receivers(owed: list[dict]) -> list[dict]:
+    """payees(), split by who the money is for, not by address: a collector
+    whose UPI is also the fund's gets the ground share, the fund the fines.
+    One transfer may pay both; what is recorded says how much each got."""
+    out: list = []
+
+    def fund_part(p, parts):
+        same = next((x for x in out if x["receiver_uid"] is None and x["upi"] == p["upi"]), None)
+        n = sum(x["amount"] for x in parts)
+        if same is None:
+            out.append({**p, "receiver_uid": None, "receiver_name": None, "to": FUND, "parts": parts, "amount": n})
+        else:
+            same.update(parts=same["parts"] + parts, amount=same["amount"] + n)
+    for p in owed:
+        fund = [x for x in p["parts"] if "fines" in x or x["rollcall_id"] is None]
+        games = [x for x in p["parts"] if x not in fund]
+        if p["receiver_uid"] is None or not fund or not games:
+            if p["receiver_uid"] is not None and not games:
+                fund_part(p, fund)
+            else:
+                out.append(p)
+            continue
+        out.append({**p, "to": p["receiver_name"], "parts": games, "amount": sum(x["amount"] for x in games)})
+        fund_part(p, fund)
+    return out
 
 
 def payees_for(chat_id: int, user_id: int | None, member_name: str | None, game: int, past: bool = False) -> list[dict]:
@@ -1996,14 +2025,14 @@ def payees_for(chat_id: int, user_id: int | None, member_name: str | None, game:
 
 
 def payee_name(chat_id: int, upi: str | None, receiver_name: str | None, labels: list) -> str:
-    """Who to pay, in words: the collector; "the treasury (fines)" when it is
-    only penalties; else the treasury or the group, whose address it is."""
+    """Who to pay, in words: the collector; "Treasury Fund Balance (fines)" when it
+    is only penalties; else the fund or the group, whose address it is."""
     if receiver_name:
         return receiver_name
     if labels and all(x == "Penalties" for x in labels):
-        return "the treasury (fines)"
+        return f"{FUND} (fines)"
     treasury = get_dues_settings(chat_id).get("treasury_upi")
-    return "the treasury" if treasury and upi == treasury else "the group"
+    return FUND if treasury and upi == treasury else "the group"
 
 
 def pay_addresses(chat_id: int, collector_upi: str | None = None) -> dict:
@@ -2029,15 +2058,15 @@ def _allocate(chat_id: int, user_id, member_name: str, amount: int, receiver,
     part is that part), "fund", or a collector's user id.
     game — it is for that game first (past: for the ones before it first);
     only what is left over goes to the rest.
-    Returns ([{rollcall_id, amount, collector}], "to Ravi" / None when there
-    is nobody to tell apart)."""
+    Returns ([{rollcall_id, amount, collector}], [(amount, "Ravi" or FUND)]):
+    always said, also when there was only one place it could go."""
     name_ = member_name if user_id is None else None
     owed = payees(chat_id, user_id, name_)
     if game is not None:
         owed = payees_for(chat_id, user_id, name_, game, past)
         if amount > sum(p["amount"] for p in owed):
-            owed += payees_for(chat_id, user_id, name_, game, not past)
-    known = any(p["receiver_uid"] is not None for p in owed) or len(owed) > 1
+            owed = receivers(owed) + payees_for(chat_id, user_id, name_, game, not past)
+    owed = receivers(owed)
 
     def pieces(p, collected):
         name = p["receiver_name"] if collected else None
@@ -2056,7 +2085,7 @@ def _allocate(chat_id: int, user_id, member_name: str, amount: int, receiver,
     elif receiver is not None:
         mine = [p for p in owed if p["receiver_uid"] == receiver]
         if not mine:
-            raise incorrectParameter("They don't owe that collector anything — pick someone else, or the fund.")
+            raise incorrectParameter(f"They don't owe that collector anything — pick someone else, or {FUND}.")
         order = [x for p in mine for x in pieces(p, True)]
     else:
         exact = [p for p in owed if p["amount"] == amount]
@@ -2078,24 +2107,31 @@ def _allocate(chat_id: int, user_id, member_name: str, amount: int, receiver,
         k = (r["rollcall_id"], r["collector"], r.get("fine"))
         merged.setdefault(k, {**r, "amount": 0})["amount"] += r["amount"]
     rows = list(merged.values())
-    if not known and receiver is None:
-        return rows, None
     sums: dict = {}
     for r in rows:
-        who = f"to {r['collector']}" if r["collector"] else _TO_FUND
+        who = r["collector"] or FUND
         sums[who] = sums.get(who, 0) + r["amount"]
-    if len(sums) == 1:
-        return rows, next(iter(sums))
-    return rows, " + ".join(f"{_money.fmt(chat_id, n)} {who}" for who, n in sums.items())
+    return rows, [(n, who) for who, n in sums.items()]
+
+
+def _went(chat_id: int, went: list) -> str:
+    """"to Ravi", or "₹40 to Ravi + ₹50 to Treasury Fund Balance"."""
+    if len(went) == 1:
+        return f"to {went[0][1]}"
+    return " + ".join(f"{_money.fmt(chat_id, n)} to {who}" for n, who in went)
+
+
+def _receipt(chat_id: int, name: str, went: list, by: str) -> str:
+    """A line for each place the money went (owner, 2026-12-31)."""
+    return "\n".join(f"✅ {_esc_md(name)} — {_money.fmt(chat_id, n)} to {_esc_md(who)}, {_esc_md(by)}" for n, who in went)
 
 
 def _write_payment(chat_id: int, user_id, member_name: str, rows: list[dict], note: str,
-                   plain_memo: str, actor_uid: int, actor_name: str) -> None:
-    several = len(rows) > 1 or any(r["collector"] for r in rows)
+                   actor_uid: int, actor_name: str) -> None:
     for r in rows:
         memo = (f"{_COLLECTED}{r['collector']}, {note}" if r["collector"]
                 else f"{_FINE}, {note}" if r.get("fine")
-                else f"{_TO_FUND}, {note}" if several else plain_memo)
+                else f"{_TO_FUND}, {note}")
         db.add_dues_entry(chat_id, r["rollcall_id"], user_id, member_name, "payment",
                           -r["amount"], memo, actor_uid, actor_name)
     for rc in {r["rollcall_id"] for r in rows if r["collector"]}:
@@ -2509,7 +2545,7 @@ def log_expense(
         "amount": amount,
         "description": description,
         "fund_balance": balance,
-        "announcement": f"🏦 Fund: −{_money.fmt(chat_id, amount)} — {_esc_md(description)}. Balance: {_money.fmt(chat_id, balance)}",
+        "announcement": f"🏦 {FUND}: −{_money.fmt(chat_id, amount)} — {_esc_md(description)}. Now: {_money.fmt(chat_id, balance)}",
     }
 
 
@@ -2534,7 +2570,7 @@ def fund_topup(
         "amount": amount,
         "description": description,
         "fund_balance": balance,
-        "announcement": f"🏦 Fund top-up: +{_money.fmt(chat_id, amount)}. Balance: {_money.fmt(chat_id, balance)}",
+        "announcement": f"🏦 {FUND}: +{_money.fmt(chat_id, amount)} added. Now: {_money.fmt(chat_id, balance)}",
     }
 
 
@@ -2871,6 +2907,9 @@ def entry_text(e: dict, chat_id: int | None = None) -> str:
         label = "Penalty removed"
     if e.get("entry_type") == "payment" and (e.get("amount") or 0) > 0:
         label = "Paid back"
+    if e.get("entry_type") == "payment":
+        memo = re.sub(f"^{_FINE}(?=,|$)", f"to {FUND} for a fine", memo)
+        memo = re.sub(f"^{_TO_FUND}(?=,|$)", f"to {FUND}", memo)
     if memo and not memo.startswith("owner:") and e.get("entry_type") != "share":
         label += f" — {memo}"
     game = entry_game(chat_id, e) if chat_id is not None else None
@@ -3180,7 +3219,7 @@ def save_penalties(chat_id: int, rollcall_id: int, wanted: list, actor_uid: int,
                   for n, bal in ((n, _owed(chat_id, who)) for n, who in kept.items()) if bal < 0]
         fund = pay_addresses(chat_id)["fund"]
         if added and fund:
-            lines.append(f"🏦 Fines go to the fund: `{fund}`")
+            lines.append(f"🏦 Fines go to {FUND}: `{fund}`")
     return {"added": added, "removed": removed, "errors": errors, "no_shows": no_shows,
             "announcement": "\n".join(lines) or None}
 

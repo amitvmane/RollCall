@@ -299,7 +299,7 @@ class TestOnePostPerGame(_Dues):
         rc = await self.settle()
         self.assertEqual((self.sent_count(), get_mock_bot().send_photo.call_count), (1, 0), self.sent_texts())
         text = self.sent_texts()[0]
-        for part in ("Game closed: *Turf*", "Per head: ₹100", "group@okaxis", "Who still owes"):
+        for part in ("Game closed: *Turf on ", "Per head: ₹100", "group@okaxis", "Who still owes"):
             self.assertIn(part, text)
         (_c, mid), = self.pay._sessions
         await self.tap(f"duespay:me:{rc}", user=A, mid=mid)
@@ -527,11 +527,11 @@ class TestReminder(_Dues):
             self.assertEqual(text.count(f"tg://user?id={u['id']})"), 1, text)
         self.assertIn("cc@okaxis", text)
         self.assertIn("Pay User3 · `cc@okaxis`", text)
-        fines = text.split("Pay the treasury (fines) · `fund@okaxis`")[1]     # its own amount, its own address
+        fines = text.split("Pay Treasury Fund Balance (fines) · `fund@okaxis`")[1]     # its own amount, its own address
         self.assertIn("User1 ₹200", fines)
         self.assertNotIn("₹100", fines.split("💳")[0])         # the collector's own share isn't a fine
         await self.tap(f"duespay:me:{rc}", user=A)
-        self.assertIn("₹200 → the treasury (fines): fund@okaxis", self.alert())
+        self.assertIn("₹200 → Treasury Fund Balance (fines): fund@okaxis", self.alert())
         self.assertLessEqual(len(self.alert()), 200)
 
     async def test_an_old_balance_is_not_called_a_fine(self):

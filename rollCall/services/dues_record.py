@@ -7,14 +7,15 @@ every game. It reads in any spreadsheet without the bot, and
 scripts/restore_dues_record.py puts it back into an empty or older database.
 Where it is kept, each independent of the others:
 
-  * the group's own chat: one silent file a week, posted with that week's first
-    money movement and then EDITED a few minutes after every later one, so
-    nobody is pinged and last week's file stays as it was. Telegram keeps it.
-  * the backup folder (BACKUP_DIR/dues), which the off-site copy ships too.
+  * the group's own chat, Sunday evening: on the weekly dues reminder, one
+    message (owner, 2026-12-31), or alone and silent when no reminder goes out.
+    Not touched between Sundays; payments are in the chat as they happen.
+  * the backup folder (BACKUP_DIR/dues), a few minutes after money moves; the
+    off-site copy ships it too.
   * by email, Sunday evening, to the admins who asked for it.
 
 A database that lost entries never overwrites a good record: with fewer
-entries than the last record had, a NEW file is posted, and says so. What the
+entries than the last record had, a NEW file is started, and the next post says so. What the
 last record held is therefore also kept outside the database (<chat>.json).
 """
 import csv
@@ -22,6 +23,7 @@ import io
 import json
 import logging
 import os
+import re
 import time
 from collections import Counter
 from datetime import datetime, timezone
@@ -41,6 +43,7 @@ MAIL_TAG = "dues_record"
 VERSION = 1
 COLUMNS = ("section", "date", "name", "user_id", "game", "what", "amount", "currency", "note", "by", "by_id", "data")
 _waiting: dict = {}             # chat -> [entries, first seen, last changed]
+_post_after: dict = {}          # chat -> no Sunday post before this (one try an hour)
 
 
 # ── The file ─────────────────────────────────────────────────────────────────
@@ -343,28 +346,47 @@ def _prune(chat_id: int) -> None:
 
 # ── Posting it ───────────────────────────────────────────────────────────────
 
-def caption(chat_id: int, now: datetime, shrunk: bool) -> str:
-    rows = [b["balance"] for b in db.get_all_dues_balances(chat_id)]
-    owed, credit = [n for n in rows if n > 0], [n for n in rows if n < 0]
-
-    def fmt(n):
-        return _money.fmt(chat_id, n)
-    parts = [f"{len(owed)} {'person owes' if len(owed) == 1 else 'people owe'} {fmt(sum(owed))}" if owed
-             else "nobody owes anything"]
-    if credit:
-        parts.append(f"{fmt(-sum(credit))} in credit")
-    parts.append(f"fund {fmt(db.get_fund_balance(chat_id))}")
-    return (f"📒 Dues record · {now.day} {now:%b %Y, %H:%M}\n{' · '.join(parts)}\n\n"
-            + ("⚠️ This one has fewer entries than the record before it. Keep the older file too.\n" if shrunk else "")
-            + "Every balance and entry is in this file. If the bot or its data is ever lost, the dues can be "
-              "rebuilt from it. It updates here when money moves.")
+CAPTION_MAX = 1024              # Telegram's limit for the text on a file, in letters as shown
+_TAG = re.compile(r"\[((?:\\.|[^\]])*)\]\(tg://user\?id=-?\d+\)")
 
 
-async def publish(chat_id: int, again: bool = False) -> bool:
-    """Bring the record up to date: the backup folder, and this week's file in
-    the chat (edited, or posted if there is none; again: posted anew, for
-    someone who asked). True when it's in the chat."""
-    from identity_space import is_local_chat
+def fits(text: str) -> bool:
+    """Short enough to stand on a file (Telegram counts UTF-16 units, without
+    the formatting; the formatting is counted here too, bar the tags)."""
+    return len(_TAG.sub(r"\1", text).encode("utf-16-le")) // 2 <= CAPTION_MAX
+
+
+def summary(chat_id: int) -> str:
+    """"4 people owe ₹500": the reminder's own words, so the two always agree."""
+    from services import dues as dues_svc
+    return dues_svc.remind_dues(chat_id)["announcement"].split("\n", 1)[0].split(" — ", 1)[-1]
+
+
+def footnote(chat_id: int) -> str:
+    """Under any message carrying the file: what it is and of when. The text
+    above it may follow later payments, the file doesn't."""
+    from services.templates import _chat_tz
+    now = datetime.now(_chat_tz(chat_id))
+    return ("\n\n" + ("⚠️ This file has fewer entries than the one before it. Keep the older file too.\n"
+                      if _state(chat_id).get("warn") else "")
+            + f"📎 The file has every balance and entry as of {now.day} {now:%b %Y, %H:%M}.")
+
+
+def caption(chat_id: int) -> str:
+    """The text of a record posted without a reminder: the same list, nobody tagged."""
+    from services import dues as dues_svc
+    text = _TAG.sub(r"\1", dues_svc.remind_dues(chat_id)["announcement"]).replace(
+        "🔔 *Dues reminder*", "📒 *Dues record*", 1)
+    if not text.startswith("📒"):
+        text = f"📒 *Dues record* — {text}"
+    foot = footnote(chat_id)
+    return (text if fits(text + foot) else text.split("\n", 1)[0]) + foot
+
+
+def save(chat_id: int) -> str:
+    """Bring the copy in the backup folder up to date; returns the file's text.
+    Fewer entries than the last record had: a new file, never over the old
+    one, and the next one posted says so."""
     from services.templates import _chat_tz
     text, now = build(chat_id), datetime.now(_chat_tz(chat_id))
     entries = list(db.money_counts().get(chat_id, (0, 0)))
@@ -374,45 +396,70 @@ async def publish(chat_id: int, again: bool = False) -> bool:
     if shrunk:
         logging.error("[dues_record] chat %s has fewer money entries than its last record (%s, was %s): "
                       "a new file is started, the old one is left", chat_id, entries, before)
-    same_week = state.get("week") == week and not shrunk
-    part = state.get("part", 0) if same_week else state.get("part", 0) + 1 if state.get("week") == week else 0
-    name = f"dues-record{chat_id}-{week}{f'-{part}' if part else ''}.csv"
-    _write(name, text)
+    part = 0 if state.get("week") != week else state.get("part", 0) + (1 if shrunk else 0)
+    _write(f"dues-record{chat_id}-{week}{f'-{part}' if part else ''}.csv", text)
     _prune(chat_id)
-    mid = state.get("mid") if same_week and not again else None
-    if not is_local_chat(chat_id) and is_on(chat_id):
-        try:
-            mid = await _to_chat(chat_id, mid, text, f"dues-record-{now:%Y-%m-%d}.csv", caption(chat_id, now, shrunk))
-        except Exception as e:
-            if not any(s in str(e).lower() for s in ("chat not found", "kicked", "not a member", "deactivated")):
-                raise
-            logging.info("[dues_record] chat %s: the bot isn't there any more", chat_id)
-            mid = None
-    _keep(chat_id, {"week": week, "part": part, "mid": mid, "entries": entries})
-    return mid is not None
+    _keep(chat_id, {**{k: v for k, v in state.items() if k != "mid"}, "week": week, "part": part,
+                    "entries": entries, "warn": bool(shrunk or state.get("warn"))})
+    return text
 
 
-async def _to_chat(chat_id: int, mid, text: str, filename: str, words: str) -> int:
-    from telebot.types import InputFile, InputMediaDocument
+async def post(chat_id: int, words: Optional[str] = None, sunday: bool = False, **kwargs):
+    """Send the file to the chat, with words (Markdown; None: its own list)
+    on it. Returns the message sent. sunday: this was the week's file."""
+    from telebot.types import InputFile
     from bot_state import bot
+    from services.templates import _chat_tz
+    text, now = save(chat_id), datetime.now(_chat_tz(chat_id))
+    words = caption(chat_id) if words is None else words
+    name = f"dues-record-{now:%Y-%m-%d}.csv"
 
-    def file():
-        return InputFile(io.BytesIO(text.encode("utf-8-sig")), file_name=filename)     # the mark: Excel reads names right
-    if mid is not None:
+    def send(**how):
+        # The mark in front: Excel reads names right.
+        return bot.send_document(chat_id, InputFile(io.BytesIO(text.encode("utf-8-sig")), file_name=name),
+                                 caption=words, visible_file_name=name, **how, **kwargs)
+    try:
+        sent = await send(parse_mode="Markdown")
+    except Exception as e:
+        if "can't parse entities" not in str(e).lower():
+            raise
+        words = _TAG.sub(r"\1", words)
+        sent = await send()
+    state = _state(chat_id)
+    _keep(chat_id, {**state, "warn": False, "posted": state["entries"],
+                    **({"sunday": now.strftime("%G-W%V")} if sunday else {})})
+    return sent
+
+
+async def post_weekly() -> None:
+    """Sunday from 18:00, after the reminders: groups whose reminder didn't
+    carry the file (nobody owes, reminders off, or one went out just before)
+    get it alone and silently, if money moved since the last one."""
+    from identity_space import is_local_chat
+    from services.templates import _chat_tz
+    counts = None
+    for chat_id in db.get_dues_chat_ids():
+        now = datetime.now(_chat_tz(chat_id))
+        if (now.weekday() != 6 or now.hour < 18 or is_local_chat(chat_id) or not is_on(chat_id)
+                or time.monotonic() < _post_after.get(chat_id, 0)):
+            continue
+        counts = db.money_counts() if counts is None else counts
+        entries, state = list(counts.get(chat_id, (0, 0))), _state(chat_id)
+        if not any(entries) or state.get("sunday") == now.strftime("%G-W%V") or state.get("posted") == entries:
+            continue
+        _post_after[chat_id] = time.monotonic() + RETRY_SECONDS
         try:
-            await bot.edit_message_media(InputMediaDocument(file(), caption=words), chat_id=chat_id, message_id=mid)
-            return mid
+            await post(chat_id, sunday=True, disable_notification=True)
         except Exception as e:
-            if not any(s in str(e).lower() for s in ("to edit not found", "can't be edited", "message_id_invalid")):
-                raise
-    sent = await bot.send_document(chat_id, file(), caption=words, visible_file_name=filename,
-                                   disable_notification=True)
-    return sent.message_id
+            if any(s in str(e).lower() for s in ("chat not found", "kicked", "not a member", "deactivated")):
+                logging.info("[dues_record] chat %s: the bot isn't there any more", chat_id)
+            else:
+                logging.exception("[dues_record] chat %s: not posted, trying again in an hour", chat_id)
 
 
 async def tick() -> None:
-    """Every minute: update the records of groups whose money moved and has
-    been quiet for a few minutes."""
+    """Every minute: update the backup folder's copy for groups whose money
+    moved and has been quiet for a few minutes. Nothing is posted."""
     on, clock = set(db.get_dues_chat_ids()), time.monotonic()
     for chat_id, entries in db.money_counts().items():
         if chat_id not in on:
@@ -431,7 +478,7 @@ async def tick() -> None:
         if held[1] is None or (clock - held[2] < QUIET_SECONDS and clock - held[1] < MAX_WAIT_SECONDS):
             continue
         try:
-            await publish(chat_id)
+            save(chat_id)
             _waiting[chat_id] = [entries, None, None]
         except Exception:
             logging.exception("[dues_record] chat %s: not updated, trying again in an hour", chat_id)
@@ -466,8 +513,8 @@ async def mail_weekly() -> None:
                 email_notify.queue_raw(
                     to[0], to[1], f"Dues record: {group}, {now.day} {now:%b %Y}",
                     email_notify._compose(to[0], f"The dues record of {group} is attached.",
-                                          caption(chat_id, now, False).split("\n", 1)[1]
-                                          .replace("It updates here when money moves.", "Keep this email."),
+                                          f"{summary(chat_id)}\n\nEvery balance and entry is in this file. If the bot "
+                                          "or its data is ever lost, the dues can be rebuilt from it. Keep this email.",
                                           None, False), MAIL_TAG, chat_id)
 
 

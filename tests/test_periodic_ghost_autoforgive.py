@@ -103,7 +103,8 @@ class TestGhostAutoForgive:
     def test_runs_once_per_day(self):
         """Stamped already today → no work, so a restart loop can't sweep
         the same sessions repeatedly."""
-        today = datetime.now().strftime("%Y-%m-%d")
+        import pytz
+        today = datetime.now(pytz.timezone("Asia/Kolkata")).strftime("%Y-%m-%d")     # the job's own day
         h = _Harness([_rc(41, days_ago=30)], stamp=today).run()
         assert h.marked_done == []
 

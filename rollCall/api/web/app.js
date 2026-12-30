@@ -5349,6 +5349,7 @@ window.shareGroupLink=function(){
 const DUES_API=`/api/v1/web/group/${URL_TOKEN}/dues`;
 let _duesTiers=[],_fundTx=null;   // penalty tiers; fund history (loaded on tap)
 let _duesSettings=null;    // cached settings (upi_vpa, mode)
+let _dueGame=null;         // the game picked on my dues (rollcall id as text); null = everything
 let _duesMemberData=null;  // my_dues response
 let _duesSummaryData=null; // summary response (admin)
 
@@ -5370,7 +5371,7 @@ async function _loadQrImages(){
     // Re-check the element is still in the DOM — a fast re-render (e.g.
     // switching tabs) could have replaced it while this fetch was in flight.
     document.querySelectorAll(".dues-qr-img").forEach(img=>{
-      img.src=`${DUES_API}/qr?id_token=${encodeURIComponent(token)}&amount=${img.dataset.amount}&payee=${img.dataset.i}&_t=${Date.now()}`;});
+      img.src=`${DUES_API}/qr?id_token=${encodeURIComponent(token)}&amount=${img.dataset.amount}&payee=${img.dataset.i}${img.dataset.game?`&game=${img.dataset.game}`:""}&_t=${Date.now()}`;});
   }catch(e){
     console.warn("QR token fetch failed:",e.message);
   }
@@ -5495,12 +5496,20 @@ function renderMemberDues(){
   const{balance,entries,upi_vpa,dues_self_paid_mode}=_duesMemberData;
   const vpa=upi_vpa||(_duesSettings&&_duesSettings.upi_vpa)||null;
   const mode=dues_self_paid_mode||"auto";
+  // One game or everything: the amounts, whom to pay and "I've paid" follow.
+  const games=_duesMemberData.games||[];
+  const g=balance>0?games.find(x=>String(x.rollcall_id)===_dueGame):null;
+  if(!g)_dueGame=null;
+  const due=g?g.amount:balance;
 
   // Balance row — don't show 0 when settled, just the tick
   const balEl=document.getElementById("dues-balance-row");
   if(balEl){
     if(balance>0){
-      balEl.innerHTML=`<div class="dues-balance-amount owed">${esc(_money(balance))}</div><div class="dues-balance-label">you owe</div>${_whyIOwe()}`;
+      balEl.innerHTML=`<div class="dues-balance-amount owed">${esc(_money(balance))}</div><div class="dues-balance-label">you owe</div>${_whyIOwe()}${_gameTabs(games)}${g?_oneGame(g):""}`;
+      balEl.querySelectorAll(".dues-game-tab").forEach(b=>b.addEventListener("click",()=>{
+        _dueGame=b.dataset.game||null;renderMemberDues();
+        document.querySelector(`.dues-game-tab[data-game="${_dueGame||""}"]`)?.focus();}));
     }else if(balance<0){
       balEl.innerHTML=`<div class="dues-balance-amount credit">${esc(_money(Math.abs(balance)))}</div><div class="dues-balance-label">in credit</div><p class="dues-settings-sub">${_duesMemberData.why?`Why: ${esc(_duesMemberData.why)}. `:""}It comes off your next game by itself.</p>`;
     }else{
@@ -5513,7 +5522,7 @@ function renderMemberDues(){
   if(payEl){
     // One block per person to pay (services.dues.payees): the game's cost to
     // its collector, penalties to the fund. The amounts add up to the balance.
-    const all=_duesMemberData.payees||[];
+    const all=(g?g.payees:_duesMemberData.payees)||[];
     if(balance>0&&all.length){
       // UPI (and its QR) is India's rail: INR groups only. Others get the
       // group's payment details to copy. The QR is for paying from another
@@ -5533,17 +5542,17 @@ function renderMemberDues(){
         // src is set below once a short-lived QR token is minted — an <img>
         // can't send the X-Identity-Token header, so the long-lived id_token
         // never goes in this URL (see dues_qr_token route).
-        (_upiOk()?`<details class="dues-qr-wrap"${wide?" open":""}><summary>Show QR code</summary><img class="dues-qr-img" data-i="${i}" data-amount="${p.amount}" alt="QR code to pay ${esc(_money(p.amount))} to ${esc(who)}" loading="lazy"/></details>`:"")+`</div>`;
+        (_upiOk()?`<details class="dues-qr-wrap"${wide?" open":""}><summary>Show QR code</summary><img class="dues-qr-img" data-i="${i}" data-amount="${p.amount}"${g?` data-game="${g.rollcall_id}"`:""} alt="QR code to pay ${esc(_money(p.amount))} to ${esc(who)}" loading="lazy"/></details>`:"")+`</div>`;
       }).join("");
       if(mode==="auto"){
-        html+=`<button class="dues-self-paid-btn" id="self-paid-btn" data-amount="${balance}">✅ I've paid ${esc(_money(balance))}</button>`;
+        html+=`<button class="dues-self-paid-btn" id="self-paid-btn" data-amount="${due}">✅ I've paid ${esc(_money(due))}${g?" for this game":""}</button>`;
       }
       payEl.innerHTML=html;
       payEl.classList.remove("hidden");
       if(_upiOk())_loadQrImages();
       // Attach self-paid listener safely (avoids onclick-in-attribute XSS surface)
       const spBtn=payEl.querySelector("#self-paid-btn");
-      if(spBtn)spBtn.addEventListener("click",()=>doSelfPaid(balance));
+      if(spBtn)spBtn.addEventListener("click",()=>doSelfPaid(due,g));
       payEl.querySelectorAll(".dues-vpa-copy").forEach(c=>c.addEventListener("click",()=>copyVpa(all[+c.dataset.i].upi)));
     }else{
       payEl.classList.add("hidden");
@@ -5579,8 +5588,20 @@ function renderMemberDues(){
 
 // "Sunday Turf ₹171.43 · Penalties ₹50": what the balance is made of.
 function _whyIOwe(){
-  const parts=(_duesMemberData.payees||[]).flatMap(p=>p.parts||[]);
-  return parts.length?`<ul class="dues-why">${parts.map(x=>`<li><span>${esc(x.label)}</span><b>${esc(_money(x.amount))}</b></li>`).join("")}</ul>`:"";
+  const games=_duesMemberData.games||[],sum=k=>games.reduce((t,x)=>t+x[k],0);
+  const li=(a,n)=>`<li><span>${esc(a)}</span><b>${esc(_money(n))}</b></li>`;
+  return games.length?`<ul class="dues-why">${li("Game fees",sum("share"))}${li("Penalties",sum("fines"))}</ul>`:"";
+}
+// Game by game: "All", then each game with its day; one game needs no choice.
+function _gameTabs(games){
+  if(!games.length)return "";
+  if(games.length===1)return `<p class="dues-settings-sub">${esc(games[0].on)}</p>`;
+  const tab=(id,label,n)=>`<button type="button" class="dues-game-tab" data-game="${id}" aria-pressed="${String((_dueGame||"")===String(id))}">${esc(label)}<b>${esc(_money(n))}</b></button>`;
+  return `<div class="dues-game-tabs" role="group" aria-label="Your dues game by game">${tab("","All games",_duesMemberData.balance)}${games.map(x=>tab(x.rollcall_id,x.on,x.amount)).join("")}</div>`;
+}
+function _oneGame(g){
+  const li=(a,n)=>n?`<li><span>${esc(a)}</span><b>${esc(_money(n))}</b></li>`:"";
+  return `<div class="dues-one"><b>${esc(g.on)}</b><ul class="dues-why">${li("Game fee",g.share)}${li("Penalty",g.fines)}</ul></div>`;
 }
 
 function _entryTypeLabel(t){
@@ -5597,18 +5618,18 @@ function copyVpa(vpa){
   else toast(text,4000);
 }
 
-function doSelfPaid(amount){
+function doSelfPaid(amount,game=null){
   if(!_idToken){toast("Sign in first (top right) — with Telegram or email.",3000);return;}
   _showDuesModal(
     "Record payment",
-    `Confirm the amount you paid (${_cur.symbol.trim()}):`,
+    `Confirm the amount you paid${game?` for ${game.on}`:""} (${_cur.symbol.trim()}):`,
     _moneyNum(amount),
     async(val)=>{
       const typed=_moneyIn(val);
       if(isNaN(typed))throw new Error(_cur.decimals?`Enter an amount like ${_cur.symbol}12.50.`:"Enter a whole amount.");
       const amt=Math.min(typed,amount); // cap at outstanding
       if(amt<=0)throw new Error("Enter a positive amount.");
-      await _duesPost("/self-paid",{amount:amt});
+      await _duesPost("/self-paid",{amount:amt,...(game?{game:game.rollcall_id}:{})});
       toast("✅ Recorded!",2500);
       _duesMemberData=await _duesGet("/my");
       const fundData=await _duesGet("/fund").catch(()=>null);

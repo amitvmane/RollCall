@@ -56,7 +56,7 @@ class TestPenaltyList(_Panel):
         await self.tap(f"pen_t:{rc}:{self.key_for('late_short')}")
         _, kb = self.pp._pick_view(self.s, 0)
         people = [d for d in _datas(kb) if d.startswith("pen_p:")]
-        self.assertEqual(people[0], f"pen_p:{rc}:u{C['id']}:p")          # who dropped out comes first
+        self.assertEqual(people[0], f"pen_p:{rc}:u{C['id']}:f")          # who dropped out comes first
         await self.tap(f"pen_p:{rc}:u{C['id']}:o")                       # penalty only
         await self.tap(f"pen_a:{rc}")
         self.assertEqual(self._balance(C["id"]), 50)

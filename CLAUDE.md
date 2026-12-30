@@ -385,7 +385,7 @@ marking never counts them twice, forgiving never forgives them (every
 `forgive_attendees` call passes the game id), the review shows them ticked
 and locked, and a no-show is never also late.
 The penalty list holds who was IN, plus who was charged or added by hand
-(`dues.penalty_addable`; penalty only, no game share, never a late arrival).
+(`dues.penalty_addable`).
 What a game still charges is `dues.standing_penalties` (net per person and
 tier); `dues.drop_penalty` is the only way one comes off — opposite dues and
 fund rows, plus the late mark, and the no-show while its review is open.
@@ -402,8 +402,10 @@ themselves. Who was added, and the list they were on before, is in
 `system_config played:<rollcall id>`; `remove` undoes only those people, only
 before settling. After settling it is `dues.add_adhoc`: charged like the
 others, whose share doesn't change, and on the list too (`also_played`).
-"Penalty only" stays the other choice (`penalty_addable`). A typed name is
-taken only as a reply to the bot's question.
+On the penalty screen "➕ Someone else" offers Played (the default: shares the
+cost, no penalty), Played + fine (not for a no-show penalty) and Fine only
+(`penalty_addable`: no game share, never a late arrival). A typed name is taken
+only as a reply to the bot's question.
 
 A settled game's post is about that game: `dues.by_game` (what someone owes per
 game) and `payees_for(game, past)` split `payees`, and `mark_paid(game=…,
@@ -411,6 +413,33 @@ past=…)` pays that part first. A payment of a fine names its game and starts
 with the memo `_FINE`. The parts always add up to the balance (nightly audit).
 Untitled games are shown with `dues.game_name`, never "<Empty>".
 `chat_outbox.answer_tap` answers every button tap: at most 5 s, never raises.
+
+## Dues game by game: one service, every surface
+
+`services/my_dues.py` is what the group's post, the private chat
+(`handlers/my_dues.py`) and the web/API (`/dues/my`, `/dues/self-paid`,
+`/dues/qr`, `/dues/by-game`) all call: `groups`, `games`, `owed`, `record`
+(the only "I've paid" for one game, with every refusal), `who_owes`, `by_game`
+(who still owes per game, fees and penalties apart). A handler or route parses,
+calls it and draws; it never works out an amount or decides who may pay. A new
+surface calls the same functions. A stale amount is `staleAmount` (409).
+
+Every settled game pays its OWN address, never the latest one:
+`dues.game_addresses(chat, closure)` = its collector's, else `group_upi` (the
+group's address it was settled with, written by `set_upi` when the group moves
+on), else the group's. `/set_upi x@bank all` moves settled games too. Never call
+`pay_addresses(chat)` for a settled game. The fines address is the group's
+current one for all games.
+
+Past dues (`duespay`/`pay_game:{live game}:{past game}`) opens a past game in
+the same message, goes back by itself after 5 minutes, and a restart finds it
+from the buttons. In a private chat `/my_dues` or `/start dues` shows every
+group; `my_dues.tell_payer` writes privately about a payment only to people who
+opened that once (`system_config dues_dm:<uid>`; a bot can't write first).
+
+Markdown escapes inside *bold*, _italic_ or `code` are shown by Telegram, so
+`chat_outbox` takes them out of every message (`text.shown_markdown`). Go on
+using `esc_md` for every name, also inside bold.
 
 ## Credits and reminders
 

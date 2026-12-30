@@ -22,6 +22,49 @@ def esc_md(text: str) -> str:
     return text
 
 
+def shown_markdown(text: str) -> str:
+    """Markdown v1 text as Telegram must get it. esc_md's backslashes only
+    work OUTSIDE bold, italic, code and link text: inside, Telegram shows them
+    ("late\\_short", owner 2026-12-30), and a UPI id in `code` was copied with
+    one. Applied to every outgoing Markdown message (chat_outbox), so callers
+    keep escaping names without knowing where they end up."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == "\\" and i + 1 < n and text[i + 1] in "_*`[]":
+            # A lone "]" needs no escape and Telegram would show the backslash.
+            out.append("]" if text[i + 1] == "]" else text[i:i + 2])
+            i += 2
+            continue
+        if c not in "_*`[":
+            out.append(c)
+            i += 1
+            continue
+        mark = "```" if text.startswith("```", i) else c
+        end = "]" if c == "[" else mark
+        j, inner = i + len(mark), []
+        while j < n and not text.startswith(end, j):
+            if text[j] == "\\" and j + 1 < n and text[j + 1] in "_*`[]":
+                x = text[j + 1]
+                # Its own mark can't be inside: bold and italic close and open
+                # again around it; code and link text get a look-alike.
+                inner.append(x if x != end[0] else f"{c}\\{x}{c}" if c in "_*" else "'" if x == "`" else ")")
+                j += 2
+            else:
+                inner.append(text[j])
+                j += 1
+        if j >= n:                  # never closed: for Telegram to refuse, as before
+            out.append(text[i:])
+            break
+        out += [mark, *inner, end]
+        i = j + len(end)
+        if c == "[" and text.startswith("(", i) and ")" in text[i:]:
+            stop = text.index(")", i) + 1       # the address: as it is
+            out.append(text[i:stop])
+            i = stop
+    return "".join(out)
+
+
 # ── Text typed by someone we cannot identify ─────────────────────────────────
 #
 # The web voting link needs no sign-in, and what a guest types is then posted

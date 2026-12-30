@@ -823,7 +823,9 @@ COMMANDS = [
         "summary": "Your outstanding dues and payment history",
         "details": (
             "Shows your current balance and the 5 most recent ledger entries.\n\n"
-            "If a UPI address is configured, a pay link is shown when you owe money."
+            "If a UPI address is configured, a pay link is shown when you owe money.\n\n"
+            "Send it to me in a private chat for all your groups, game by game: whom to pay, a QR code "
+            "for the exact amount, and “I've paid”. The payment is posted in the group."
         ),
     },
     {
@@ -1086,12 +1088,14 @@ COMMANDS = [
     {
         "name": "set_upi", "aliases": [], "scope": "admin", "category": "Dues & Fund",
         "menu": False,  # typed-only; reachable from the /dues hub
-        "args": "vpa@bank", "sample": "/set_upi amit@upi",
+        "args": "vpa@bank [all]", "sample": "/set_upi amit@upi",
         "summary": "Set the fallback group UPI for game fee payments",
         "details": (
             "Sets the group-level UPI shown when no per-game collector UPI is set. "
             "Used as a fallback in /settle_dues summaries, /my_dues, and /remind_dues.\n\n"
             "For per-game routing set the collector's UPI via /set_collector.\n"
+            "Games already settled keep the address they were settled with; add all to move them too: "
+            "/set_upi amit@upi all\n"
             "For penalties and treasury payments use /set_treasury_upi.\n\n"
             "Format: name@bankname  e.g. amit@upi, 9876543210@paytm, squad@hdfc"
         ),

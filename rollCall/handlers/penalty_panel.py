@@ -20,9 +20,10 @@ Callback data prefixes (all ≤ 64 bytes):
   pen_e:{rc_id}          — mark players
   pen_t:{rc_id}:{key}    — the penalty next taps give (utils.text.callback_key)
   pen_g:{rc_id}:{idx}    — toggle player at list index
-  pen_m:{rc_id}:{page}:{p|o} — "Someone else": people who weren't IN; p: they
-                           played (IN, share the cost), o: penalty only
-  pen_p:{rc_id}:{key}:{p|o} — add that person to the list (key = _pick_key)
+  pen_m:{rc_id}:{page}:{f|p|o} — "Someone else": people who weren't IN; f:
+                           they played, no penalty (IN, share the cost), p:
+                           played and get the penalty, o: penalty only
+  pen_p:{rc_id}:{key}:{f|p|o} — add that person to the list (key = _pick_key)
   pen_a:{rc_id}          — save
   pen_b:{rc_id}          — back, nothing saved
   pen_d:{rc_id}          — done: on to the settle card
@@ -205,20 +206,20 @@ def _tier_view(session: "_PenaltySession", tiers: list) -> Tuple[str, InlineKeyb
     return "\n".join(lines), kb
 
 
-def _pick_view(session: "_PenaltySession", page: int, how: str = "p",
+def _pick_view(session: "_PenaltySession", page: int, how: str = "f",
                no_show: bool = False) -> Tuple[str, InlineKeyboardMarkup]:
-    """Someone who wasn't IN, for the penalty being given. Mostly they played
-    without voting: then they share the cost too (owner, 2026-12-29). no_show:
-    the penalty says they didn't come, so there is nothing to choose."""
-    how = "o" if no_show else how
+    """Someone who wasn't IN. Mostly they came along without voting: they
+    share the cost and get no penalty unless that is chosen (owner,
+    2026-12-30: everyone added here was fined). no_show: that penalty says
+    they didn't come, so "played and penalty" isn't offered."""
+    how = "o" if no_show and how == "p" else how
     people = _pickable(session)
     pages = max(1, -(-len(people) // _PICK_PAGE))
     page = max(0, min(page, pages - 1))
     rc = session.rollcall_id
     kb = InlineKeyboardMarkup(row_width=2)
-    if not no_show:
-        kb.row(InlineKeyboardButton(f"{'🔘' if how == 'p' else '⚪'} They played", callback_data=f"pen_m:{rc}:{page}:p"),
-               InlineKeyboardButton(f"{'🔘' if how == 'o' else '⚪'} Penalty only", callback_data=f"pen_m:{rc}:{page}:o"))
+    kb.row(*[InlineKeyboardButton(f"{'🔘' if how == k else '⚪'} {label}", callback_data=f"pen_m:{rc}:{page}:{k}")
+             for k, label in (("f", "Played"), ("p", "Played + fine"), ("o", "Fine only")) if not (no_show and k == "p")])
     kb.add(*[InlineKeyboardButton(m["label"][:32], callback_data=f"pen_p:{rc}:{_pick_key(m)}:{how}")
              for m in people[page * _PICK_PAGE:(page + 1) * _PICK_PAGE]])
     nav = []
@@ -232,8 +233,8 @@ def _pick_view(session: "_PenaltySession", page: int, how: str = "p",
         return "➕ Everyone in the group is already on the list.", kb
     # One line either way, so the names stay where they are.
     return ("➕ *Someone who wasn't IN* — tap a name.\n"
-            + ("They get the penalty and share the ground cost." if how == "p" else
-               "They get the penalty only, no ground cost.")), kb
+            + {"f": "They share the ground cost. No penalty.",
+               "p": "They share the ground cost and get the penalty."}.get(how, "They get the penalty only, no ground cost.")), kb
 
 
 def name_columns(labels: List[str]) -> int:
@@ -463,11 +464,14 @@ async def penalty_panel_callback(call):
                 await bot.answer_callback_query(call.id)
                 return
             arg, _, how = data.split(":", 2)[2].partition(":")
-            how, note = how or "p", None
+            note = None
             no_show = bool(tier_map[session.active_tier].get("is_ditch"))
+            how = how or ("p" if data.startswith("pen_p:") else "f")     # "": a button from before a deploy
+            if no_show and how == "p":
+                how = "o"
             if data.startswith("pen_p:"):
                 found = next((m for m in _pickable(session) if _pick_key(m) == arg), None)
-                if found is not None and how == "p" and not no_show:
+                if found is not None and how in ("f", "p"):
                     from services import players
                     try:
                         async with manager.get_chat_write_lock(cid):
@@ -479,11 +483,13 @@ async def penalty_panel_callback(call):
                         return
                     found["was_out"] = False
                 if found is not None:
-                    # Ticked at once: adding them was the point.
                     session.members.append(found)
-                    _set_tier(session, len(session.members) - 1, session.active_tier)
-                    note = (f"✅ {found['member_name']} {'played' if not found['was_out'] else 'added'}"
-                            " — tap Save for the penalty")
+                    if how == "f":
+                        note = f"✅ {found['member_name']} played: shares the cost, no penalty"
+                    else:
+                        _set_tier(session, len(session.members) - 1, session.active_tier)
+                        note = (f"✅ {found['member_name']} {'added' if how == 'o' else 'played'}"
+                                " — tap Save for the penalty")
                 else:
                     note = "Already on the list."
                 text, kb = grid()

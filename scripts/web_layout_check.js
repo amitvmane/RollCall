@@ -2146,7 +2146,12 @@ const WIDTHS = [
       if (/\/dues\/my$/.test(u)) return json(req, { balance: 22143, entries: [{ entry_type: "share", amount: 17143, member_name: "Amit" }, { entry_type: "penalty", amount: 5000, member_name: "Amit" }],
         upi_vpa: "coll@okaxis", collector_name: "Priya", game_title: "Last Sunday", treasury_upi: "fund@ybl",
         payees: [{ amount: 17143, upi: "coll@okaxis", receiver_uid: 2, receiver_name: "Priya", parts: [{ rollcall_id: 37, label: "Last Sunday", amount: 17143 }] },
-                 { amount: 5000, upi: "fund@ybl", receiver_uid: null, receiver_name: null, to: "the treasury (fines)", parts: [{ rollcall_id: null, label: "Penalties", amount: 5000 }] }], dues_self_paid_mode: "auto" });
+                 { amount: 5000, upi: "fund@ybl", receiver_uid: null, receiver_name: null, to: "the treasury (fines)", parts: [{ rollcall_id: null, label: "Penalties", amount: 5000 }] }],
+        games: [{ rollcall_id: 37, on: "Last Sunday on 30 Aug", share: 10000, fines: 5000, amount: 15000,
+                  payees: [{ amount: 10000, upi: "coll@okaxis", receiver_uid: 2, receiver_name: "Priya" }, { amount: 5000, upi: "fund@ybl", receiver_uid: null, receiver_name: null, to: "the treasury (fines)" }] },
+                { rollcall_id: 21, on: "Wednesday Evening Badminton Doubles on 12 Aug", share: 7143, fines: 0, amount: 7143,
+                  payees: [{ amount: 7143, upi: "old@okaxis", receiver_uid: null, receiver_name: null, to: "the group" }] }],
+        dues_self_paid_mode: "auto" });
       if (/\/dues\/fund$/.test(u)) return json(req, { fund_balance: 50000 });
       if (/\/dues\/settings$/.test(u)) return json(req, { upi_vpa: "group@upi", treasury_upi: "fund@ybl", weekly_nudge: true, dues_round_step: 1, dues_self_paid_mode: "auto", currency: { code: "INR", symbol: "₹", decimals: 2 } });
       if (/\/dues\/summary$/.test(u)) return json(req, { fund_balance: 50000, balances: [
@@ -2206,8 +2211,20 @@ const WIDTHS = [
         ledgerShut: document.getElementById("dues-ledger-body").classList.contains("hidden"),
         todo: document.getElementById("dues-todo-body").innerText.replace(/\s+/g, " "),
         panes: [...document.querySelectorAll(".dues-pane")].filter(x => x.offsetParent).length }));
-      if (!/Last Sunday ₹171.43 Penalties ₹50/.test(s1.why)) failures.push(`dues: why I owe reads "${s1.why}"`);
+      if (!/Game fees ₹171.43 Penalties ₹50/.test(s1.why)) failures.push(`dues: why I owe reads "${s1.why}"`);
       if (s1.pay !== "💳 Pay ₹171.43 to Priyacoll%40okaxis,171.43|💳 Pay ₹50 to the treasury (fines)fund%40ybl,50") failures.push(`dues: pay buttons — ${s1.pay}`);
+      // One game: its own amount, address, QR and "I've paid"; then all again.
+      const pick = id => p.evaluate(id => {
+        document.querySelector(`.dues-game-tab[data-game="${id}"]`).click();
+        return { pay: [...document.querySelectorAll("#dues-pay-row .dues-upi-btn")].map(a => /pa=([^&]+)&am=([\d.]+)/.exec(a.href)?.slice(1).join()).join("|"),
+                 qr: [...document.querySelectorAll(".dues-qr-img")].map(i => i.dataset.game || "").join(),
+                 paid: document.getElementById("self-paid-btn").innerText, focus: document.activeElement.dataset.game };
+      }, id);
+      const old = await pick("21");
+      if (old.pay !== "old%40okaxis,71.43" || old.qr !== "21" || !/₹71.43 for this game/.test(old.paid) || old.focus !== "21") failures.push(`dues: an older game reads ${JSON.stringify(old)}`);
+      await fits("one game");
+      const all = await pick("");
+      if (all.pay !== "coll%40okaxis,171.43|fund%40ybl,50" || all.qr !== "," || /this game/.test(all.paid)) failures.push(`dues: back to all games reads ${JSON.stringify(all)}`);
       if (!s1.ledgerShut) failures.push("dues: the ledger is open before it's asked for");
       if (!/Sunday Turf.*Wednesday.*2 people, ₹371.43.*Amit.*Ravi K/.test(s1.todo) || !/In credit: Sam ₹50/.test(s1.todo)) failures.push(`dues: To do reads "${s1.todo}"`);
       if (s1.panes !== 1) failures.push(`dues: ${s1.panes} admin parts on screen, expected 1`);

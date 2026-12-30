@@ -85,8 +85,26 @@ _pages: dict[Path, str] = {}
 def page(file: Path) -> str:
     """A page's HTML with its asset links stamped, read once per process."""
     if file not in _pages:
-        _pages[file] = stamp_html(file.read_text())
+        html = stamp_html(file.read_text())
+        # The page's own version, in the page: it asks app_build() later and
+        # offers "Update now" when the two differ (app.js, _checkForUpdate).
+        _pages[file] = html.replace(_BUILD_SLOT, _BUILD_SLOT.replace('""', f'"{_digest(html)}"'))
     return _pages[file]
+
+
+_BUILD_SLOT = '<meta name="app-build" content=""/>'
+
+
+def _digest(html: str) -> str:
+    return hashlib.sha256(html.encode()).hexdigest()[:10]
+
+
+def app_build() -> str:
+    """The version of the web app's page: its HTML and, through their stamps,
+    every script and stylesheet it names. A deploy that changes only the
+    server leaves it as it was, so nobody is asked to update for nothing."""
+    m = re.search(r'<meta name="app-build" content="([0-9a-f]+)"/>', page(_ROOTS["/web/"] / "index.html"))
+    return m.group(1) if m else ""
 
 
 def is_current_stamp(path: str, query: str) -> bool:

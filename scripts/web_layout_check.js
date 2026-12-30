@@ -339,6 +339,49 @@ const WIDTHS = [
     await page.close();
   }
 
+  // ── "New version ready": only when the page's own files changed ──────────
+  {
+    const page = await browser.newPage();
+    await page.setViewport({ width: 320, height: 700 });
+    const html = fs.readFileSync(path.join(WEB, "index.html"), "utf8").replace('name="app-build" content=""', 'name="app-build" content="aaaaaaaaaa"');
+    let live = "aaaaaaaaaa";
+    await page.setBypassServiceWorker(true);     // or it fetches the page past this script
+    await page.setRequestInterception(true);
+    page.on("request", req => {
+      const url = req.url();
+      if (/\/web\/app-build$/.test(url)) return req.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ build: live }) });
+      if (/\/web\/group\/testtoken123$/.test(url) && req.isNavigationRequest()) return req.respond({ status: 200, contentType: "text/html", body: html });
+      if (url.startsWith(BASE)) return req.continue();
+      return req.respond({ status: 200, contentType: "text/plain", body: "" });
+    });
+    await page.goto(`${BASE}/web/group/testtoken123`, { waitUntil: "load" });
+    // Coming back to the app, `min` minutes after the last time.
+    let clock = 0;
+    const back = async min => {
+      clock += min * 60000;
+      await page.evaluate(ms => { window.__now = window.__now || Date.now; Date.now = () => window.__now.call(Date) + ms; document.dispatchEvent(new Event("visibilitychange")); }, clock);
+      await new Promise(r => setTimeout(r, 250));
+      return page.evaluate(() => {
+        const b = document.getElementById("update-bar"), r = b.getBoundingClientRect();
+        return { on: r.width > 0, fits: r.left >= 0 && r.right <= 320 && r.bottom <= 700,
+          small: [...b.querySelectorAll("button")].some(x => x.getBoundingClientRect().height < 44) };
+      });
+    };
+    const said = [(await back(1)).on];
+    live = "bbbbbbbbbb";
+    const bar = await back(1);
+    said.push(bar.on);
+    await page.evaluate(() => document.querySelector(".update-later").click());
+    said.push((await back(5)).on, (await back(70)).on);
+    const reloaded = page.waitForNavigation({ timeout: 5000 }).then(() => true, () => false);
+    await page.evaluate(() => document.querySelector(".update-now").click());
+    said.push(await reloaded);
+    if (said.join() !== "false,true,false,true,true" || !bar.fits || bar.small)
+      failures.push(`update note: ${said.join()} ${JSON.stringify(bar)}`);
+    else console.log("  update note: only for a new page, later, update now, 320px");
+    await page.close();
+  }
+
   // ── Identity behaviour ──────────────────────────────────────────────────
   // Layout alone can't tell you the account menu opens, offers the right
   // items for each identity state, or that Sign out actually clears the

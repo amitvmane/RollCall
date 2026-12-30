@@ -218,6 +218,16 @@ In app.js a reply carrying one rollcall goes through `_rollcallChanged(updated)`
 and fresh group data through `_adoptGroupData(d)` — both match by
 `rollcall_id`; never write to `rollcalls[activeTabIdx]`.
 
+## "New version ready" in the open app
+
+A phone keeps an installed app in memory for days. The page carries its own
+version (`<meta name="app-build">`, a hash of its HTML and asset stamps,
+`api/asset_version.app_build`) and compares it with `GET /web/app-build` when it
+comes back to the screen and every 10 minutes; if they differ it offers
+"Update now" (a reload in place; the shortcut stays). A server-only deploy
+doesn't change it. Never reload by itself: somebody may be typing. `sw.js`
+keeps the offline page in step with the code.
+
 ## Release notes (version.json → every surface)
 
 `services/release_notes.py` is the one reader of `version.json`'s live

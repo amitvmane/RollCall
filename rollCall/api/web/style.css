@@ -534,6 +534,13 @@ body.tg-mode .comment-input{background:var(--card);color:var(--text);border-colo
 .refresh-label.show{opacity:1}
 .toast-local{position:fixed;bottom:20px;right:14px;left:14px;max-width:360px;margin:0 auto;padding:11px 16px;border-radius:8px;font-size:.87rem;font-weight:600;background:var(--text);color:var(--bg);box-shadow:var(--shadow-md);opacity:0;transform:translateY(8px);transition:opacity .2s,transform .2s;pointer-events:none;z-index:999}
 .toast-local.show{opacity:1;transform:none}
+/* Under the pop-ups (300+), over the page: it can wait, it must be seen. */
+.update-bar{position:fixed;z-index:250;left:14px;right:14px;bottom:calc(14px + env(safe-area-inset-bottom,0px));max-width:420px;margin:0 auto;padding:8px 8px 8px 14px;display:flex;align-items:center;gap:6px;border-radius:12px;background:var(--card);color:var(--text);border:1.5px solid var(--border);box-shadow:var(--shadow-md);font-size:.87rem;font-weight:600}
+.update-bar.hidden{display:none}
+.update-bar span{flex:1;min-width:0}
+.update-bar button{min-height:44px;padding:0 12px;border:0;border-radius:8px;font:inherit;cursor:pointer;white-space:nowrap}
+.update-now{background:#2563eb;color:#fff}
+.update-later{background:none;color:var(--sub)}
 .hidden{display:none!important}
 
 /* ── Upcoming: demoted to a small "next up" ticker (moved below the vote

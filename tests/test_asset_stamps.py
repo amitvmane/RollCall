@@ -78,6 +78,38 @@ class TestStampedPages(unittest.TestCase):
         self.assertIsNone(asset_version.stamp_for("/web/nope.js"))
 
 
+class TestUpdateNote(unittest.TestCase):
+    """An installed app left open is told when its own files changed."""
+
+    def _build(self, html):
+        return re.search(r'<meta name="app-build" content="([0-9a-f]{10})"/>', html).group(1)
+
+    def test_every_web_page_carries_the_live_version(self):
+        c = _client()
+        r = c.get("/api/v1/web/app-build")
+        self.assertEqual(r.headers.get("Cache-Control"), "no-store")
+        for path in ("/web/", "/web/index.html", "/web/group/tok", "/web/join/tok"):
+            self.assertEqual(self._build(c.get(path).text), r.json()["build"], path)
+
+    def test_it_moves_with_the_pages_files_and_only_then(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from api import asset_version as av
+        with tempfile.TemporaryDirectory() as d:
+            web = Path(d)
+            (web / "index.html").write_text('<meta name="app-build" content=""/><script src="/web/app.js"></script>')
+
+            def build(js):
+                (web / "app.js").write_text(js)
+                with patch.dict(av._ROOTS, {"/web/": web}), patch.object(av, "_pages", {}), patch.object(av, "_hashes", {}):
+                    return av.app_build()
+            one = build("a=1")
+            self.assertEqual(one, build("a=1"))          # a server-only deploy
+            self.assertNotEqual(one, build("a=2"))
+            self.assertRegex(one, r"^[0-9a-f]{10}$")
+
+
 if __name__ == "__main__":
     unittest.main()
 

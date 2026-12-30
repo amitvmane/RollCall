@@ -65,6 +65,7 @@ from api.schemas.dues import (
 )
 from rollcall_manager import manager as _mgr
 from services import dues as dues_svc
+from services import my_dues as mine
 
 def _page_reads_paise(request: Request) -> None:
     """A page opened before ₹ had paise sends 300 for ₹300, which is now ₹3.
@@ -248,6 +249,7 @@ async def get_my_dues(
         game_title=dest["game_title"],
         treasury_upi=dest["treasury"],
         payees=dues_svc.payees(chat_id, user_id),
+        games=mine.games(chat_id, user_id),
         dues_self_paid_mode=settings.get("dues_self_paid_mode") or "auto",
         currency=__import__("money").meta(chat_id),
     )
@@ -369,6 +371,21 @@ async def get_settings(
 
 
 # ── Enable / Disable ──────────────────────────────────────────────────────────
+
+@router.get(
+    "/web/group/{group_token}/dues/by-game",
+    summary="Who still owes, game by game: fees, penalties and people (admin only)",
+)
+async def get_dues_by_game(
+    group_token: str = Path(...),
+    id_token: Optional[str] = Depends(identity_from_header),
+) -> dict:
+    chat = _resolve_chat(group_token)
+    _require_dues(chat)
+    chat_id = int(chat["chat_id"])
+    await _require_admin(chat_id, id_token)
+    return {"games": mine.by_game(chat_id)}
+
 
 @router.post(
     "/web/group/{group_token}/dues/enable",
@@ -938,7 +955,7 @@ async def closures(
         out.append({"rollcall_id": c["rollcall_id"], "title": dues_svc.game_name(chat_id, c.get("title"), c["rollcall_id"]),
                     "per_head": c.get("per_head") or 0, "in_count": c.get("in_count") or 0,
                     "collector_name": c.get("collector_name"),
-                    "paid_to": dues_svc.pay_addresses(chat_id, c.get("collector_upi") or None)["game"],
+                    "paid_to": dues_svc.game_addresses(chat_id, c)["game"],
                     "closed_at": str(c.get("closed_at") or c.get("created_at") or "")[:16] or None})
     return {"closures": out}
 
@@ -1274,9 +1291,7 @@ async def self_paid(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="You have no outstanding dues.",
             )
-        result = dues_svc.self_paid(
-            chat_id, actor_uid, actor_name, amount=body.amount,
-        )
+        result = mine.record(chat_id, actor_uid, actor_name, "web", body.game, amount=body.amount)
     await _post_payment(chat_id, result)
     return result
 
@@ -1373,6 +1388,7 @@ async def dues_qr(
     id_token: str = Query(...),
     amount: int = Query(0, ge=0),
     payee: int = Query(0, ge=0, description="Which of the member's payees (their order in /dues/my)"),
+    game: Optional[int] = Query(None, ge=0, description="Only this game's payees (games[].payees in /dues/my)"),
 ) -> "Response":
     from fastapi.responses import Response as _Resp
     chat = _resolve_chat(group_token)
@@ -1386,7 +1402,7 @@ async def dues_qr(
     # The same payee the card's text and Pay link name (the collector of
     # their last game, else the group) — a QR paying someone else is worse
     # than no QR.
-    owed = dues_svc.payees(chat_id, user_id)
+    owed = mine.owed(chat_id, user_id, game)
     vpa = (owed[payee]["upi"] if payee < len(owed) else None) or dues_svc.pay_to(chat_id, user_id)["handle"]
     if not vpa:
         raise HTTPException(status_code=404, detail="UPI VPA not configured. Ask an admin to run /set_upi.")

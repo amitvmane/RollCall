@@ -1442,6 +1442,10 @@ async def cancel_game_dues_keep_callback(call):
 async def my_dues(message):
     try:
         cid = message.chat.id
+        if message.chat.type == "private":        # with the bot alone: every group, game by game
+            from handlers.my_dues import open_private
+            await open_private(message)
+            return
         _require_dues_enabled(cid)
         uid = message.from_user.id
         result = dues_svc.my_dues(cid, uid)
@@ -1486,6 +1490,10 @@ async def my_dues(message):
 async def dues(message):
     """/dues — everything about dues in one message (handlers/dues_hub)."""
     try:
+        if message.chat.type == "private":
+            from handlers.my_dues import open_private
+            await open_private(message)
+            return
         if await admin_rights(message, manager) is False:
             raise insufficientPermissions("Admin only: /dues — use /my_dues for your own balance.")
         cid = message.chat.id
@@ -1636,6 +1644,7 @@ async def set_upi(message):
             cid, vpa,
             message.from_user.id,
             message.from_user.first_name or "Admin",
+            settled_too=len(args) > 1 and args[1].lower() == "all",
         )
         await _post_saved(cid, result["announcement"])
     except Exception as e:
@@ -2303,7 +2312,7 @@ async def dues_report(message):
 
 # ── Background helpers ────────────────────────────────────────────────────────
 
-async def _send_close_qr(cid: int, upi: str, per_head: int | None) -> None:
+async def _send_close_qr(cid: int, upi: str, per_head: int | None, game: str = "") -> None:
     """Send QR code + VPA text for the per-head amount after /settle_dues;
     per_head None is the fines' address, the payer types the amount.
     UPI groups (INR) only — a UPI QR carries cu=INR; other groups already
@@ -2315,6 +2324,8 @@ async def _send_close_qr(cid: int, upi: str, per_head: int | None) -> None:
         buf     = qr_png(upi, _money.number(cid, per_head) if per_head else None)
         caption = (f"💳 Pay *{_money.fmt(cid, per_head)}* to: `{upi}`\n_Scan QR or copy the VPA above._" if per_head else
                    f"🏦 Fines and the fund: `{upi}`\n_Scan and type your amount. “What I owe” shows it._")
+        if game:        # several games' QR codes can be in the chat, each for its own address
+            caption = f"🏟 {_esc_md(game)}\n{caption}"
         await bot.send_photo(cid, buf, caption=caption, parse_mode="Markdown", disable_notification=True)
     except Exception:
         logging.exception("_send_close_qr failed")

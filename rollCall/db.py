@@ -2298,6 +2298,7 @@ def _run_migrations(conn, cursor):
                     collector_name  TEXT DEFAULT NULL,
                     collector_paid_ground INTEGER DEFAULT 0,
                     collector_upi   TEXT DEFAULT NULL,
+                    group_upi       TEXT DEFAULT NULL,
                     closed_by_uid   BIGINT NOT NULL,
                     closed_by_name  TEXT NOT NULL,
                     created_at      TEXT NOT NULL
@@ -2381,6 +2382,7 @@ def _run_migrations(conn, cursor):
                     collector_name  TEXT DEFAULT NULL,
                     collector_paid_ground INTEGER DEFAULT 0,
                     collector_upi   TEXT DEFAULT NULL,
+                    group_upi       TEXT DEFAULT NULL,
                     closed_by_uid   INTEGER NOT NULL,
                     closed_by_name  TEXT NOT NULL,
                     created_at      TEXT NOT NULL
@@ -2510,6 +2512,15 @@ def _run_migrations(conn, cursor):
             conn.commit()
         except Exception:
             conn.rollback()  # column already exists — safe to ignore
+
+    # Add group_upi to game_closures: the group's address this game was settled
+    # with, written when the group moves to another one (freeze_group_upi).
+    try:
+        cursor.execute("ALTER TABLE game_closures ADD COLUMN "
+                       + ("IF NOT EXISTS " if db_type == 'postgresql' else "") + "group_upi TEXT DEFAULT NULL")
+        conn.commit()
+    except Exception:
+        conn.rollback()  # column already exists — safe to ignore
 
     # ── Performance indexes on monotonically-growing tables ───────────────────
     # These tables only ever grow — nothing prunes them, by design — so a query
@@ -8042,6 +8053,20 @@ def get_latest_closeable_rollcall(chat_id: int) -> Optional[Dict]:
     except Exception:
         logging.exception("get_latest_closeable_rollcall failed")
         return None
+
+
+def freeze_group_upi(chat_id: int, old: Optional[str]) -> int:
+    """The group's payment address is changing: games already settled on `old`
+    keep it (old None: they all follow the group again). Returns how many."""
+    ph = "%s" if db_type == "postgresql" else "?"
+    with _cursor(commit=True) as cur:
+        if old is None:
+            cur.execute(f"UPDATE game_closures SET group_upi = NULL WHERE chat_id = {ph}"
+                        " AND group_upi IS NOT NULL", (chat_id,))
+        else:
+            cur.execute(f"UPDATE game_closures SET group_upi = {ph} WHERE chat_id = {ph}"
+                        " AND group_upi IS NULL AND COALESCE(collector_upi, '') = ''", (old, chat_id))
+        return max(cur.rowcount, 0)
 
 
 def get_last_collector_upi(chat_id: int, user_id: int) -> Optional[str]:

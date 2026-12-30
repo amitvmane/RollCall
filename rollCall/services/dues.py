@@ -192,13 +192,25 @@ def _payment_handle(chat_id: int, vpa: str, example: str) -> str:
     return vpa
 
 
-def set_upi(chat_id: int, vpa: str, admin_uid: int, admin_name: str) -> dict:
-    """Set the fallback group payment handle (shown when no collector one is set)."""
+@db.atomic
+def set_upi(chat_id: int, vpa: str, admin_uid: int, admin_name: str, settled_too: bool = False) -> dict:
+    """Set the fallback group payment handle (shown when no collector one is set).
+
+    Games already settled keep the address they were settled with (owner,
+    2026-12-30: an old game's QR must not pay whoever collects now).
+    settled_too: the old address was wrong or is gone, move them as well."""
     vpa = _payment_handle(chat_id, vpa, "amit@upi, 9876543210@paytm")
+    old = get_dues_settings(chat_id).get("upi_vpa")
+    note = ""
+    if settled_too:
+        db.freeze_group_upi(chat_id, None)
+        note = "\nSettled games use it too."
+    elif old and old != vpa and db.freeze_group_upi(chat_id, old):
+        note = f"\nGames already settled keep `{old}`. To move them too: `/set_upi {vpa} all`"
     db.update_chat_settings(chat_id, upi_vpa=vpa)
     db.log_admin_action(chat_id, admin_uid, admin_name, "set_upi", details=vpa)
     what = "Group UPI" if _money.upi_ok(chat_id) else "Group payment details"
-    return {"upi_vpa": vpa, "announcement": f"💳 {what} set: `{vpa}`"}
+    return {"upi_vpa": vpa, "announcement": f"💳 {what} set: `{vpa}`{note}"}
 
 
 def set_treasury_upi(chat_id: int, vpa: str, admin_uid: int, admin_name: str) -> dict:
@@ -369,6 +381,17 @@ def game_name(chat_id: int, title: str | None, rollcall_id: int | None = None) -
     row = db.get_rollcall(rollcall_id) if rollcall_id is not None else None
     day = review.game_day(row, review._group_tz(chat_id)) if row else None
     return f"Game of {day.day} {day:%b}" if day else "Game"
+
+
+def game_on(chat_id: int, title: str | None, rollcall_id: int | None) -> str:
+    """A game told apart from others of the same title: "Turf on 12 Dec"."""
+    name = game_name(chat_id, title, rollcall_id)
+    if rollcall_id is None or not title or title == "<Empty>":      # already "Game of 12 Dec"
+        return name
+    from services import review
+    row = db.get_rollcall(rollcall_id)
+    day = review.game_day(row, review._group_tz(chat_id)) if row else None
+    return f"{name} on {day.day} {day:%b}" if day else name
 
 
 def parse_fee_amount(event_fee, decimals: int = 0) -> int | None:
@@ -754,7 +777,7 @@ def closed_text(chat_id: int, c: dict, rotation_note: str = "") -> str:
         lines.append(f"🏦 Rounding → fund: +{m(chat_id, c['remainder'])}")
     if c.get("collector_name"):
         lines.append(f"📦 Collector: {_esc_md(c['collector_name'])}{rotation_note}")
-    to = pay_addresses(chat_id, c.get("collector_upi") or None)
+    to = game_addresses(chat_id, c)
     if to["game"]:
         lines.append(f"💳 Pay {m(chat_id, c['per_head'])} game fee to: `{to['game']}`")
     treasury = get_dues_settings(chat_id).get("treasury_upi")
@@ -1587,6 +1610,7 @@ def mark_paid(
         "user_id": member["user_id"],
         "amount": amount,
         "went_to": went_to,
+        "by": actor_name,
         "receipt": f"✅ {_esc_md(member['member_name'])} — {_money.fmt(chat_id, amount)} ({said})"
                    + (f", {_money.fmt(chat_id, extra)} kept for their next game" if extra > 0 else ""),
         "announcement": f"✅ Payment: {_esc_md(member['member_name'])} paid {_money.fmt(chat_id, amount)} "
@@ -1709,7 +1733,7 @@ def pay_back(chat_id: int, token: str, actor_uid: int, actor_name: str,
     db.log_admin_action(chat_id, actor_uid, actor_name, "pay_back", target_name=name,
                         details=_money.fmt(chat_id, amount))
     text = f"💸 {_esc_md(name)} was paid back {_money.fmt(chat_id, amount)} (noted by {_esc_md(actor_name)})"
-    return {"member_name": name, "user_id": member["user_id"], "amount": -amount,
+    return {"member_name": name, "user_id": member["user_id"], "amount": -amount, "by": actor_name,
             "receipt": text, "announcement": text}
 
 
@@ -1864,7 +1888,7 @@ def payees(chat_id: int, user_id: int | None, member_name: str | None = None) ->
             # They collected this one: what they still owe is the group's.
             add(amount, fund_upi, None, None, rc, f"{title} (you collected)", own=True)
         else:
-            add(amount, c.get("collector_upi") or group_upi, uid, c.get("collector_name") if uid else None, rc, title)
+            add(amount, c.get("collector_upi") or c.get("group_upi") or group_upi, uid, c.get("collector_name") if uid else None, rc, title)
     if penalties:
         add(penalties, fund_upi, None, None, None, "Penalties")
         out_part = next(x for p in out for x in p["parts"] if x["label"] == "Penalties")
@@ -1878,8 +1902,8 @@ def payees(chat_id: int, user_id: int | None, member_name: str | None = None) ->
 
 def by_game(chat_id: int, user_id: int | None, member_name: str | None = None) -> list[dict]:
     """What a member owes game by game, newest first: [{rollcall_id, label,
-    share, fines, amount}]. The amounts add up to their balance. rollcall_id
-    None: owed for no game in particular."""
+    on (the label with its day), share, fines, amount}]. The amounts add up to
+    their balance. rollcall_id None: owed for no game in particular."""
     out: dict = {}
 
     def slot(rc):
@@ -1893,13 +1917,15 @@ def by_game(chat_id: int, user_id: int | None, member_name: str | None = None) -
     for rc, s in out.items():
         row = (db.get_game_closure(rc) or db.get_rollcall(rc) or {}) if rc is not None else {}
         s["label"] = game_name(chat_id, row.get("title"), rc) if rc is not None else "Other"
+        s["on"] = game_on(chat_id, row.get("title"), rc) if rc is not None else "Other dues"
     return sorted(out.values(), key=lambda s: -(s["rollcall_id"] or 0))
 
 
 def payees_for(chat_id: int, user_id: int | None, member_name: str | None, game: int, past: bool = False) -> list[dict]:
-    """payees() for one game only, or (past) for everything but that game."""
+    """payees() for one game only, or (past) for everything but that game.
+    game 0: what is owed for no game in particular."""
     def keep(rc):
-        return (rc != game) if past else rc == game
+        return ((rc or 0) == (game or 0)) != past
     out = []
     for p in payees(chat_id, user_id, member_name):
         parts = []
@@ -1932,6 +1958,13 @@ def pay_addresses(chat_id: int, collector_upi: str | None = None) -> dict:
     s = get_dues_settings(chat_id)
     return {"game": collector_upi or s.get("upi_vpa"), "fund": s.get("treasury_upi") or s.get("upi_vpa"),
             "own": bool(collector_upi)}
+
+
+def game_addresses(chat_id: int, c: dict) -> dict:
+    """pay_addresses for one settled game, from its closure: its collector's
+    address, else the group's as it was when the game was settled."""
+    to = pay_addresses(chat_id, c.get("collector_upi") or None)
+    return to if to["own"] else {**to, "game": c.get("group_upi") or to["game"]}
 
 
 def _allocate(chat_id: int, user_id, member_name: str, amount: int, receiver,
@@ -2782,6 +2815,8 @@ def pay_to(chat_id: int, user_id: int | None) -> dict:
     game, who, title = settings.get("upi_vpa"), None, None
     if user_id is not None:
         closure = db.get_latest_closure_with_share(chat_id, user_id)
+        if closure:
+            game = closure.get("group_upi") or game
         if closure and closure.get("collector_upi"):
             game = closure["collector_upi"]
             who = closure.get("collector_name")

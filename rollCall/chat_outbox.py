@@ -266,6 +266,15 @@ def _line_width(line: str) -> int:
     return sum(2 if ord(c) > 0x2BFF else 0 if c in "\ufe0f\u200d" else 1 for c in _MARKUP.sub("", line))
 
 
+def shown_markdown(params):
+    """The request's params, its Markdown as Telegram must get it
+    (utils.text.shown_markdown): here, so no message can forget it."""
+    if str((params or {}).get("parse_mode") or "").lower() != "markdown":
+        return params
+    from utils.text import shown_markdown as fix
+    return {**params, **{k: fix(params[k]) for k in ("text", "caption") if isinstance(params.get(k), str)}}
+
+
 def steady_width(params):
     """The request's params, its text widened when it has inline buttons."""
     text = (params or {}).get("text")
@@ -297,6 +306,7 @@ def install_request_pacing(helper) -> bool:
 
     async def _paced(token, url, method='get', params=None, files=None, **kwargs):
         refuse_local_ids(helper, url, params)
+        params = shown_markdown(params)
         if url in ("sendMessage", "editMessageText"):
             params = steady_width(params)
         elif url == TAP_ANSWER:

@@ -119,6 +119,7 @@ class DuesUpsertTierRequest(BaseModel):
 class DuesSelfPaidRequest(BaseModel):
     id_token: str = Field(..., max_length=4096)
     amount: Optional[int] = Field(None, gt=0, description="Amount paid (group currency, smallest unit — see currency); omit to use full outstanding balance")
+    game: Optional[int] = Field(None, ge=0, description="The game it is for (rollcall id; 0 = owed for no game): that part is paid first, and the amount defaults to it")
 
 
 class DuesSettingsPatchRequest(BaseModel):
@@ -210,6 +211,7 @@ class DuesMyResponse(BaseModel):
     game_title: Optional[str] = None
     treasury_upi: Optional[str] = None     # penalties/fund, when different
     payees: List[dict] = Field(default_factory=list, description="What they owe by who gets it: amount, upi, receiver_name, parts. Adds up to the balance")
+    games: List[dict] = Field(default_factory=list, description="What they owe game by game, newest first: rollcall_id (0 = no game), on (title and day), share, fines, amount, payees. Adds up to the balance")
     dues_self_paid_mode: str = "auto"
     currency: Optional[dict] = None      # money.meta: how to show the amounts
 

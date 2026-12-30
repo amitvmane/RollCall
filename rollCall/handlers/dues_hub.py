@@ -342,7 +342,7 @@ def _game(cid: int, rc_id):
     if c.get("collector_name"):
         lines.append(f"📦 Collector: {_esc_md(c['collector_name'])}"
                      + (" (paid the ground)" if c.get("collector_paid_ground") else ""))
-    lines += money_lines(cid, dues_svc.pay_addresses(cid, c.get("collector_upi") or None), c.get("collector_name"))
+    lines += money_lines(cid, dues_svc.game_addresses(cid, c), c.get("collector_name"))
     kb = InlineKeyboardMarkup(row_width=2)
     if n:
         kb.row(_btn("➕ Someone else played", f"played_l:{c['rollcall_id']}:0:g"))

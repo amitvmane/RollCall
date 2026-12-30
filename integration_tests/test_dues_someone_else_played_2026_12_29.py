@@ -231,11 +231,11 @@ class TestOneGamesAmounts(_Players):
     async def test_the_post_is_about_that_game_and_past_dues_open(self):
         old, new, mid = await self._two_games()
         text, kb = self.pay._list_now(self.pay._sessions[(CHAT_ID, mid)])
-        self.assertIn("Who still owes* — 2, ₹650 for this game", text)
+        self.assertIn("Who still owes* — 2 people, for this game\n🏟 Game fees: ₹600\n⚠️ Penalties: ₹50\n🧾 Total: *₹650*", text)
         await self.tap(f"pay_past:{new}", user=C, mid=mid)          # anyone may look
         text, buttons = self.screen()
         self.assertIn("Past dues* — 3, ₹300 from before this game", text)
-        self.assertRegex(text, r"\*Old\*: .*₹100.*₹100.*₹100")
+        self.assertRegex(text, r"\*Old on \d+ \w+\*: .*₹100.*₹100.*₹100")
         await self.tap(self.button("pay_now:"), user=C, mid=mid)
         self.assertIn("for this game", self.screen()[0])
 
@@ -275,11 +275,16 @@ class TestOneGamesAmounts(_Players):
     async def test_a_restart_keeps_past_dues_open(self):
         old, new, mid = await self._two_games()
         await self.tap(f"pay_past:{new}", mid=mid)
-        call = make_call(self.button("pay_pick:"), ADMIN_USER, message_id=mid)
+        call = make_call(self.button("pay_game:"), ADMIN_USER, message_id=mid)
         call.message.reply_markup = self.last_edited_markup()
         self.pay._sessions.clear()
         await self.pay.payment_panel_callback(call)
-        self.assertIn("from before this game", self.screen()[0])
+        self.assertIn("Game closed: *Old*", self.screen()[0])
+        call = make_call(self.button("pay_pick:"), ADMIN_USER, message_id=mid)      # …and in that game
+        call.message.reply_markup = self.last_edited_markup()
+        self.pay._sessions.clear()
+        await self.pay.payment_panel_callback(call)
+        self.assertIn("owes ₹100 for this game", self.screen()[0])
 
 
 class TestPartsAddUp(_Players):

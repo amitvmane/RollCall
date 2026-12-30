@@ -50,7 +50,7 @@ SHOWN = {
     "admin_actions": "SELECT COUNT(*), MAX(id) FROM admin_actions WHERE chat_id = {ph}",
     "dues_entries": "SELECT COUNT(*), MAX(id) FROM dues_entries WHERE chat_id = {ph}",
     "fund_transactions": "SELECT COUNT(*), MAX(id) FROM fund_transactions WHERE chat_id = {ph}",
-    "game_closures": "SELECT id, rollcall_id, collector_uid, collector_name, collector_paid_ground, collector_upi "
+    "game_closures": "SELECT id, rollcall_id, collector_uid, collector_name, collector_paid_ground, collector_upi, group_upi "
                      "FROM game_closures WHERE chat_id = {ph} ORDER BY id",
     "ghost_records": "SELECT id, user_id, proxy_name, user_name, ghost_count FROM ghost_records "
                      "WHERE chat_id = {ph} ORDER BY id",

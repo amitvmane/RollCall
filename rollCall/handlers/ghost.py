@@ -16,7 +16,7 @@ from bot_state import (
     _esc_md, get_rc_db_id, _build_ghost_select_keyboard, _fmt_ended_at,
     best_effort, reply_error, safe_edit_text, safe_edit_markup, is_chat_admin,
 )
-from exceptions import insufficientPermissions, rollCallNotStarted, incorrectParameter, alreadyInList
+from exceptions import insufficientPermissions, rollCallNotStarted, incorrectParameter, alreadyInList, nameTaken
 from functions import admin_rights, roll_call_not_started
 from models import User
 from rollcall_manager import manager
@@ -847,6 +847,10 @@ async def ghost_callback_handler(call):
                 rc_number = res["rc_number_1based"] - 1
             except alreadyInList:
                 pass  # already in that status from a concurrent vote — still show confirmation
+            except nameTaken as e:
+                await bot.answer_callback_query(call.id, str(e), show_alert=True)
+                await safe_edit_text(cid, call.message.message_id, str(e))
+                return
             except (rollCallNotStarted, incorrectParameter):
                 await bot.answer_callback_query(call.id, "Roll call no longer active.")
                 await safe_edit_text(cid, call.message.message_id,
@@ -904,6 +908,10 @@ async def ghost_callback_handler(call):
                     rollcall_id=pending.get('rc_db_id'),
                     allow_member=True,      # confirming the admin's own /sif
                 )
+            except nameTaken as e:
+                await bot.answer_callback_query(call.id, str(e), show_alert=True)
+                await safe_edit_text(cid, call.message.message_id, f"⚠️ {e}")
+                return
             except (rollCallNotStarted, incorrectParameter):
                 await bot.answer_callback_query(call.id, "Rollcall not found")
                 await safe_edit_text(cid, call.message.message_id,

@@ -31,8 +31,8 @@ class TestNamesakeLabelNoTag(IntegrationBase):
 
     async def test_member_and_same_named_guest_listed_without_a_tag(self):
         await self.start_rc("Sunday")
-        await self.vote_in(A)
         await self.set_in_for(self.msg(f"/sif {A['first_name']}", ADMIN_USER))
+        await self.vote_in(A)
         from rollcall_manager import manager
         from helpers import CHAT_ID
         rc = manager.get_rollcall(CHAT_ID, 0)

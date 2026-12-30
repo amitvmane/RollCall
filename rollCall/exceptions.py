@@ -43,6 +43,10 @@ class duesTooMuch(incorrectParameter):
         super().__init__(message)
         self.name, self.owed, self.amount = name, owed, amount
 
+class nameTaken(incorrectParameter):
+    """Somebody else on this list has that name, and nothing tells the two
+    apart: nobody was added."""
+
 class staleAmount(incorrectParameter):
     """The amount on a button or a page isn't what is owed any more: nothing
     was recorded, look again."""

@@ -5,7 +5,7 @@ A feature-rich Telegram bot for tracking event attendance in group chats. Member
 [![CI](https://github.com/amitvmane/RollCall/actions/workflows/ci.yml/badge.svg)](https://github.com/amitvmane/RollCall/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-10.0-green)](rollCall/version.json)
+[![Version](https://img.shields.io/badge/version-11.4-green)](rollCall/version.json)
 
 ---
 
@@ -27,11 +27,12 @@ A feature-rich Telegram bot for tracking event attendance in group chats. Member
 - **Admin controls** — restrict commands to designated group admins; manual status override with `/set_status`
 - **Web voting** — shareable browser links for non-Telegram users; permanent per-group bookmarkable URL that works even when Telegram is down; installable PWA with push notifications
 - **Manage your group from the web** — the group web page covers everything day-to-day: move/remove voters, create and edit templates, deep stats (session history, ghost leaderboard, response-time leaderboard), settings — sign in with Telegram, no token needed
+- **Nobody is mixed up** — two people with one name are shown with their username, "Amit (amit_k)", on every list, dues screen, post and export. Someone new without a username isn't added next to a namesake, and a guest needs a different name
 - **Merge identities** — fold a repeated proxy name into the real member (or another proxy) it belongs to; stats, dues, streaks and ghost tracking combine retroactively, and unmerging is always safe (nothing is deleted, only un-linked)
 - **User portal** — cross-group personal dashboard (`/portal/`): attendance, streaks, upcoming games, dues balance
 - **Flexible web login** — Telegram deep-link verify, Telegram Login Widget (no app needed), admin-issued single-use links (`/weblogin`), and personal login codes (`/mytoken`) that work even when Telegram itself is unreachable
 - **Telegram Mini App** — in-app voting interface via the Telegram menu button (no browser switch)
-- **REST API** — FastAPI layer with bearer-token auth; powers the web + Mini App frontends. Name a rollcall by its permanent `id` (`/api/v1/chats/{chat_id}/rollcalls/by-id/{rollcall_id}/…`, e.g. `…/votes`). The older `/rollcalls/{rc_number}/…` paths use the display number, which shifts when an earlier rollcall ends; they keep working (responses carry `Deprecation: true`, a `Link` to the stable path, and `X-Rollcall-Id`). Partner apps: group admins make app keys and webhooks under Admin → 🔌 Integrations — see [docs/API.md](docs/API.md)
+- **REST API** — FastAPI layer with bearer-token auth; powers the web + Mini App frontends. Name a rollcall by its permanent `id` (`/api/v1/chats/{chat_id}/rollcalls/by-id/{rollcall_id}/…`, e.g. `…/votes`). The older `/rollcalls/{rc_number}/…` paths were removed on 2 December 2026 and answer 410 with the `by-id` path. Partner apps: group admins make app keys and webhooks under Admin → 🔌 Integrations — see [docs/API.md](docs/API.md)
 - **Webhook mode** — opt-in webhook support via `WEBHOOK_URL` env var (falls back to long-polling)
 - **Dual database support** — SQLite (default) or PostgreSQL
 - **Docker-ready** — Dockerfile + Docker Compose with Cloudflare Tunnel and daily-DB-backup sidecars
@@ -276,7 +277,7 @@ Append `::N` to most commands to target a specific rollcall when multiple are ac
 | `/repeat` | `/rpt` | Clone the last ended rollcall (title, limit, location, fee) |
 | `/rollcalls` | `/r` | List all active rollcalls |
 | `/panel [::N]` | | Show inline control panel for rollcall #N |
-| `/in [comment] [::N]` | | Mark yourself IN |
+| `/in [comment] [::N]` | | Mark yourself IN (if someone on the list has your name, you need a Telegram username) |
 | `/out [comment] [::N]` | | Mark yourself OUT |
 | `/maybe [comment] [::N]` | | Mark yourself MAYBE |
 | `/summary [days]` | | Recap of recent sessions (count, avg attendance, top 3) |
@@ -314,7 +315,7 @@ Append `::N` to most commands to target a specific rollcall when multiple are ac
 
 ### Proxy Voting (admin only)
 
-For adding non-Telegram members to a rollcall. Proxy names are limited to **40 characters**.
+For adding non-Telegram members to a rollcall. Proxy names are one word, up to **40 characters**, and must differ from every other name on the list (`Amit-K`, not a second `Amit`).
 
 | Command | Alias | Description |
 |---|---|---|
@@ -388,12 +389,13 @@ entries, never deletes, and every money mutation is announced in the chat.
 | `/pick_collector [::N]` | | Pick the collector from a button panel (IN members or any known member); remembers a returning collector's UPI |
 | `/set_collector name [paid] [upi] [::N]` | | Typed collector assignment |
 | `/mark_late name minutes` / `/mark_ditch name` | | Assess late/no-show penalty by tier |
-| `/mark_paid name [amount]` | `/paid` | Record a payment (admin or designated collector; user-scoped panel with no args) |
+| `/mark_paid name [amount]` | `/paid` | Record a payment (admin or designated collector; user-scoped panel with no args). A name that fits two people records nothing: use `@username` |
 | `/waive` `/reimburse` `/add_adhoc` `/cancel_game_dues` | | Corrections — all as compensating entries |
 | `/adjust_dues name amount [reason]` | `/adj` | Add or credit a balance directly — e.g. dues the group was already carrying before it started using the bot. Positive = owes more, negative = credit. Balances only; the fund is untouched |
 | `/import_dues` + one `name amount [reason]` per line | | Bulk backfill. `/import_dues preview` parses without writing; a malformed line aborts the whole batch |
-| `/my_dues` | `/md` | Your own balance (everyone) |
-| `/dues` / `/dues_snapshot` / `/dues_export` | `/ds` `/de` | Full ledger view / group snapshot / CSV export |
+| `/my_dues` | `/md` | Your own balance (everyone); in a private chat, every game with whom to pay, a QR code and "I've paid" |
+| `/dues` | | Everything about dues in one message that changes as you tap: settle, who owes, money, settings |
+| `/dues_snapshot` / `/dues_export` | `/ds` `/de` | Group snapshot / CSV export |
 | `/fund` `/fund_history` `/fund_topup` `/log_expense` | | Group fund (penalties + rounding accumulate here) |
 | `/dues_report weekly\|off` | `/dr` | Auto-post a snapshot every Sunday evening |
 | `/new_season` | `/dues_reset` | Season reset — zero all balances via compensating entries, fund carry/zero choice, history preserved |
@@ -405,8 +407,17 @@ entries, never deletes, and every money mutation is announced in the chat.
 | `/rotate_collector on\|off` | | Rotate the collector automatically between members |
 | `/set_round_step N` | | Round per-head amounts to the nearest N (remainder goes to the fund) |
 | `/currency [code]` | | Show or set the group's currency (INR default; USD, EUR, GBP… with cents). Only before any money is recorded |
-| `/remind_dues` | | DM everyone carrying a balance |
+| `/remind_dues` | | One group post tagging everyone who owes, under whom they pay |
 | `/dues_nudges on\|off` | | Weekly nudge to members who still owe |
+
+**Dues on each interface** — the same rules and amounts everywhere:
+
+| | Telegram | Web page | API |
+|---|---|---|---|
+| What I owe, whom to pay, QR, "I've paid" | settled game's post, `/my_dues` | Dues tab | `dues.posted` webhook |
+| Who still owes, by person or by game; mark one game paid | "Who still owes" post, `/dues` → Who owes | Manage dues → To do | — |
+| Settle a game, penalties, someone else played | `/dues` → Settle | Manage dues → Settle | — |
+| Fund, balances, export | `/dues` → Money | Manage dues → Money | — |
 
 ### Web Access
 
@@ -728,6 +739,9 @@ See [version.json](rollCall/version.json) for the full version history.
 
 | Version | Highlights |
 |---|---|
+| **11.4** | One account for Telegram and email, `/rename` and `/split`, `/dues` in one message, dues settled and paid game by game (each with its own address), exact shares to the paisa, a new Dues page on the web, private `/my_dues`, people of one name told apart everywhere, and an "Update now" note in the installed app |
+| **11.3** | Reviews (day, week, month, year), late arrivals and no-shows after a game, any currency, a "Who still owes" list, web and Telegram always showing the same |
+| **11.2** | Hockey, futsal and basketball lineups, captains, batting order, saved team versions, recent activity, "What's new" on the web |
 | **11.1** | ✉️ No Telegram needed — email sign-in (and adding an email to a Telegram account, with merge of duplicates), web-only groups with owner-chosen admins and optional join approval, web push and dues reminders for guests without Telegram, notification emails for people without Telegram, an Account page (change email, sign out everywhere, delete), join / leave / remove for people without Telegram, guided onboarding (landing page, welcome, invite), an invisible human check on guest votes and sign-in emails. Also `/buzz_mute`, partner API (app keys issued under an agreement — partner, IP allowlist, expiry reminders, rotation — signed webhooks, request ids, rate-limit headers, `Idempotency-Key`, usage dashboard + `/api_usage`; number-based REST paths retiring (Sunset 2027-03-01); guide at `/help/api` with an interactive reference), REST rollcalls by permanent id, API-traffic peak on `/health`; `repeat=` never overwrites an existing template Lineup: `/sport football` puts 2–4 teams on a pitch (formations, drag-and-drop, picture or text), `/sport cricket` gives each player a role; `/buzz` skips members added with `/sif @username`; email TLS verified; new app icon. |
 | **11.0** | ⚽ Teams — `/teams`, a Teams button on every rollcall and a Teams card on the web: random 2–4 team split, anyone moves players until an admin locks, auto-lock at game time, Publish to the group. Also `/vote_digest`, `/recap`, `/weather` (+ alerts), `/group_health`, inline game sharing; `/when` folded into `/calendar`; buttons scoped to their own group, formula-safe CSV exports |
 | **10.0** | Recurring rollcalls (`/src … repeat=weekly`, `/repeat`), `/calendar`, reminder DMs (`/remind_before_close`, `/remind_after_open`), `/export_stats` CSV, a searchable web command reference, admin console fully retired, identity tokens off URLs, and unreviewed sessions auto-forgiving stale ghost prompts. Also `/adjust_dues` + `/import_dues` to backfill dues the group was already carrying before it started using the bot; merge-identity queue that drains to empty (standalone people stay valid merge targets); all dependency CVEs cleared; security headers on every web response; OpenAPI docs closed by default |

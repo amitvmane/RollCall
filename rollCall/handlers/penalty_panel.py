@@ -96,7 +96,8 @@ def _from_ledger(session: "_PenaltySession") -> None:
             where[p["key"]] = len(session.members)
             session.members.append({
                 "user_id": p["user_id"], "member_name": p["member_name"], "was_out": True, "_key": p["key"],
-                "_identity": p["user_id"] if p["user_id"] is not None else p["member_name"]})
+                "_identity": p["user_id"] if p["user_id"] is not None else p["member_name"],
+                "label": dues_svc.name_of(session.chat_id, p)})
         idxs.setdefault(p["tier"], set()).add(where[p["key"]])
     session.applied, session.applied_indices = applied, idxs
 
@@ -485,10 +486,10 @@ async def penalty_panel_callback(call):
                 if found is not None:
                     session.members.append(found)
                     if how == "f":
-                        note = f"✅ {found['member_name']} played: shares the cost, no penalty"
+                        note = f"✅ {found.get('label') or found['member_name']} played: shares the cost, no penalty"
                     else:
                         _set_tier(session, len(session.members) - 1, session.active_tier)
-                        note = (f"✅ {found['member_name']} {'added' if how == 'o' else 'played'}"
+                        note = (f"✅ {found.get('label') or found['member_name']} {'added' if how == 'o' else 'played'}"
                                 " — tap Save for the penalty")
                 else:
                     note = "Already on the list."
@@ -662,18 +663,16 @@ def _members_for_rollcall(rollcall_id: int) -> list:
     _identity is the value used for ghost tracking: user_id (int) for a real
     user, proxy_name (str) for a guest.
     """
-    from bot_state import namesake_labels
     rows = list(get_rollcall_in_users(rollcall_id))
-    # Namesakes told apart on the buttons ("Amit (amit_k)") — same rule
-    # as the no-show review (bot_state.namesake_labels).
-    labels = namesake_labels(rows)
+    chat_id = (db.get_rollcall(rollcall_id) or {}).get("chat_id") or 0
     members = []
     for r in rows:
         guest = r.get("proxy_name")
         ident = guest if guest is not None else r["user_id"]
         name = guest if guest is not None else (r.get("first_name") or str(ident))
         members.append({"user_id": None if guest is not None else ident, "member_name": name,
-                        "_identity": ident, "was_out": False, "label": labels.get(ident) or name})
+                        "_identity": ident, "was_out": False})
+        members[-1]["label"] = dues_svc.name_of(chat_id, members[-1])
     return members
 
 

@@ -15,7 +15,7 @@ import json
 from types import SimpleNamespace
 
 import db
-from exceptions import incorrectParameter, parameterMissing
+from exceptions import incorrectParameter, nameTaken, parameterMissing
 from rollcall_manager import manager
 from services import dues as dues_svc
 
@@ -50,7 +50,10 @@ def added(rollcall_id: int) -> dict:
     if not on:
         return {}
     rows = _in_rows(rollcall_id)
-    return {k: (rows[k].get("proxy_name") or rows[k].get("first_name") or on[k]["name"]) for k in on if k in rows}
+    chat_id = (db.get_rollcall(rollcall_id) or {}).get("chat_id") or 0
+    return {k: dues_svc.name_of(chat_id, {
+        "user_id": None if rows[k].get("proxy_name") is not None else rows[k]["user_id"],
+        "member_name": rows[k].get("proxy_name") or rows[k].get("first_name") or on[k]["name"]}) for k in on if k in rows}
 
 
 def _new_person(chat_id: int, typed: str) -> dict:
@@ -71,6 +74,19 @@ def _new_person(chat_id: int, typed: str) -> dict:
     return {"user_id": None, "member_name": proxy._known_spelling(chat_id, nobody, name)}
 
 
+def require_free_name(rollcall_id: int, who: dict) -> None:
+    """A typed guest needs a name nobody who played has (services/common.
+    require_own_name): two called Amit would share one line of the split. The
+    same guest typed again is told they're on the list already."""
+    if who["user_id"] is not None:
+        return
+    want = who["member_name"].casefold()
+    for r in db.get_rollcall_in_users(rollcall_id):
+        if r.get("proxy_name") is None and (r.get("first_name") or "").strip().casefold() == want:
+            raise nameTaken(f'{who["member_name"]} already played this game. '
+                            f'For somebody else, use a different name, like "{who["member_name"]}-K".')
+
+
 @db.atomic
 def add(chat_id: int, rollcall_id: int, admin_uid: int, admin_name: str, *, user_id: int | None = None,
         guest: str | None = None, new_name: str | None = None) -> dict:
@@ -80,6 +96,7 @@ def add(chat_id: int, rollcall_id: int, admin_uid: int, admin_name: str, *, user
     row = dues_svc._unsettled_game_or_raise(chat_id, rollcall_id)
     if new_name is not None:
         who = _new_person(chat_id, new_name)
+        require_free_name(rollcall_id, who)
     elif user_id is None and not guest:
         raise parameterMissing("Say who played.")
     else:
@@ -105,7 +122,8 @@ def add(chat_id: int, rollcall_id: int, admin_uid: int, admin_name: str, *, user
                           late=True, marked_by=admin_uid)
     db.log_admin_action(chat_id, admin_uid, admin_name, "add_player", target_name=name, rollcall_id=rollcall_id,
                         details=dues_svc.game_name(chat_id, row.get("title"), rollcall_id))
-    return {"name": name, "in_count": len(db.get_rollcall_in_users(rollcall_id))}
+    return {"name": dues_svc.name_of(chat_id, {**who, "member_name": name}),
+            "in_count": len(db.get_rollcall_in_users(rollcall_id))}
 
 
 def _put_in(chat_id: int, rollcall_id: int, who: dict, review_done: bool) -> str:
@@ -164,7 +182,7 @@ def remove(chat_id: int, rollcall_id: int, key: str, admin_uid: int, admin_name:
     _save(rollcall_id, book)
     db.log_admin_action(chat_id, admin_uid, admin_name, "remove_player", target_name=name, rollcall_id=rollcall_id,
                         details=dues_svc.game_name(chat_id, row.get("title"), rollcall_id))
-    return {"name": name, "in_count": len(rows) - 1}
+    return {"name": dues_svc.name_of(chat_id, {"user_id": uid, "member_name": name}), "in_count": len(rows) - 1}
 
 
 def also_played(chat_id: int, rollcall_id: int, user_id: int | None, member_name: str) -> None:

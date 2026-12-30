@@ -90,6 +90,13 @@ belong to the group, and their name is the one the group knows — `first_name`
 in your request does not rename anyone. Votes for people with no account at
 all go through `proxy-votes` with an `admin` key.
 
+**Two people of one name.** Someone new to a rollcall whose name somebody on it
+already has (any capitals) is refused with **409 `nameTaken`** when nothing
+would tell them apart: a guest needs another name, a member a username (or an
+admin renames them). Nothing is changed. Members who do have a username are
+added, and names in responses then carry it, e.g. `"Amit (amit_k)"`: that is
+for showing. Address people by `user_id`, never by the name.
+
 ### Lineup
 
 `GET /chats/{chat_id}/rollcalls/by-id/{rollcall_id}/lineup` (scope `read`)
@@ -158,7 +165,7 @@ every key, plus webhook deliveries, under **Integrations → Usage**.
 | 401 | `unauthorized` | missing, wrong, revoked or expired key |
 | 403 | `forbidden`, `insufficientPermissions` | wrong group or scope, address not allowed, issuer no longer an admin, not a current member |
 | 404 | `notFound`, `rollCallNotStarted` | no such open rollcall |
-| 409 | `alreadyInList`, `conflict`, `idempotencyInProgress` | already voted that way, duplicate guest, request still running |
+| 409 | `alreadyInList`, `nameTaken`, `conflict`, `idempotencyInProgress` | already voted that way, duplicate guest, somebody else on the list has that name, request still running |
 | 422 | `invalidInput`, `incorrectParameter`, `idempotencyKeyReused` | invalid input |
 | 429 | `rateLimitExceeded` | slow down |
 

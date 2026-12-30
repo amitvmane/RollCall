@@ -288,7 +288,7 @@ async def vote_by_token(
 
     from exceptions import alreadyInList, duplicateProxy, repeatlyName
     from services import voting as voting_svc
-    from services.common import fill_waitlist_slots, resolve_rollcall_by_id_or_raise
+    from services.common import fill_waitlist_slots, require_own_name, resolve_rollcall_by_id_or_raise
 
     vote_result = None
     replaced = None
@@ -300,6 +300,9 @@ async def vote_by_token(
     async with manager.get_chat_write_lock(chat_id):
         rc_index, rc = resolve_rollcall_by_id_or_raise(chat_id, rc_id, manager)
         if is_real_user:
+            # Before their old guest entry goes: a refused vote changes nothing.
+            require_own_name(chat_id, rc, tg_user_id, voting_svc._shown_name(chat_id, tg_user_id, name),
+                             username, own_guest=True)
             replaced = _drop_own_web_guest_entry(rc, chat_id, tg_user_id, name)
         try:
             if is_real_user:

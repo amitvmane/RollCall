@@ -193,7 +193,7 @@ class TestRandomVotingSeason(IntegrationBase):
                 self.assertEqual(bot.answer_callback_query.call_count, 1, self.step)
             elif act == "web":
                 rc = self.mgr.get_rollcall(CHAT_ID, n)
-                self._web(f"{rc.web_token}/vote", name="x", vote=to, id_token=self.token_of(u["id"]), comment=note)
+                self._web(f"{rc.web_token}/vote", name=u["first_name"], vote=to, id_token=self.token_of(u["id"]), comment=note)
                 who = u["id"]
                 model.vote(who, to, note or None)
             elif act in ("guest", "web_guest", "web_admin_guest"):

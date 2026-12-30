@@ -47,12 +47,15 @@ class GuestBase(IntegrationBase):
         ctx = patch.object(proxy_svc, "_known_spelling", _as_typed, create=True) if legacy else None
         if ctx:
             ctx.start()
+            free = patch.object(proxy_svc, "require_own_name")       # history from before the rule
+            free.start()
         try:
             for g in guests:
                 await self.sif(g)
         finally:
             if ctx:
                 ctx.stop()
+                free.stop()
         rc_id = self.rc().id
         await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         if no_shows is not None:
@@ -107,16 +110,18 @@ class TestTypingAName(GuestBase):
         rc = await self.game(guests=["deepak"])
         self.assertEqual(self.guest_names_on(rc), ["deepak"])
 
-    async def test_a_typed_member_first_name_stays_a_guest_and_username_is_the_member(self):
+    async def test_a_listed_members_first_name_is_refused_and_username_is_the_member(self):
+        from exceptions import alreadyInList, nameTaken
         await self.start_rc("Game")
         await self.vote_in(B)
-        await self.sif(B["first_name"].lower())        # "user2": a guest, not B
-        from exceptions import alreadyInList
+        with self.assertRaises(nameTaken) as cm:       # a second "user2" would read like B
+            await self.sif(B["first_name"].lower())
+        self.assertIn("@" + B["username"], str(cm.exception))
         with self.assertRaises(alreadyInList):         # "@USER2" is B, already IN
             await proxy_svc.set_in_for(CHAT_ID, *ADMIN, "@" + B["username"].upper(),
                                        allow_member=True)
         rc = self.rc()
-        self.assertEqual([u.user_id for u in rc.inList], [B["id"], "user2"])
+        self.assertEqual([u.user_id for u in rc.inList], [B["id"]])
 
     async def test_web_guest_vote_without_member_rights_uses_the_same_rule(self):
         await self.game(guests=["Mohan"])

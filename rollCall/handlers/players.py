@@ -85,7 +85,7 @@ async def _add(cid: int, rc: int, back: str, user, **who) -> str:
                                       rollcall_id=rc, known_identity=known, new_name=who.get("new_name"))
         from handlers.dues import _post_saved
         await _post_saved(cid, done["announcement"])
-        return f"✅ {done['member_name']} is charged {_money.fmt(cid, done['per_head'])}"
+        return f"✅ {done.get('label') or done['member_name']} is charged {_money.fmt(cid, done['per_head'])}"
     async with manager.get_chat_write_lock(cid):
         done = players_svc.add(cid, rc, user.id, name, **who)
     return f"✅ {done['name']} played — {done['in_count']} players now"

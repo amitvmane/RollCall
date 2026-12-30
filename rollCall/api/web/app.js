@@ -5785,18 +5785,19 @@ function _amountOrThrow(val,{signed=false}={}){
 }
 
 window.openDuesAction=function(act,b){
+  const name=b.label||b.member_name;
   const cfg={
-    waive:{title:`Waive — ${b.member_name}`,sub:`Amount to forgive (${_cur.symbol.trim()}):`,def:b.balance>0?_moneyNum(b.balance):"",path:"/waive",ok:"🕊 Waived"},
-    payback:{title:`Paid back — ${b.member_name}`,sub:`They are ${_money(Math.abs(b.balance))} in credit, and it comes off their next game by itself. Only record this if they got the money back (${_cur.symbol.trim()}):`,def:_moneyNum(Math.abs(b.balance)),path:"/pay-back",ok:"💸 Paid back",noReason:true},
-    adjust:{title:`Adjust — ${b.member_name}`,sub:`Amount: positive adds to what they owe, negative credits them (${_cur.symbol.trim()}).`,def:"",path:"/adjust",ok:"🧾 Adjusted",signed:true},
-    reimburse:{title:`Reimburse — ${b.member_name}`,sub:`Amount you owe them back (${_cur.symbol.trim()}):`,def:"",path:"/reimburse",ok:"💸 Reimbursed"},
+    waive:{title:`Waive — ${name}`,sub:`Amount to forgive (${_cur.symbol.trim()}):`,def:b.balance>0?_moneyNum(b.balance):"",path:"/waive",ok:"🕊 Waived"},
+    payback:{title:`Paid back — ${name}`,sub:`They are ${_money(Math.abs(b.balance))} in credit, and it comes off their next game by itself. Only record this if they got the money back (${_cur.symbol.trim()}):`,def:_moneyNum(Math.abs(b.balance)),path:"/pay-back",ok:"💸 Paid back",noReason:true},
+    adjust:{title:`Adjust — ${name}`,sub:`Amount: positive adds to what they owe, negative credits them (${_cur.symbol.trim()}).`,def:"",path:"/adjust",ok:"🧾 Adjusted",signed:true},
+    reimburse:{title:`Reimburse — ${name}`,sub:`Amount you owe them back (${_cur.symbol.trim()}):`,def:"",path:"/reimburse",ok:"💸 Reimbursed"},
   }[act];
   if(!cfg)return;
   _showDuesModal(cfg.title,cfg.sub,cfg.def,async(val,reason)=>{
     const amount=_amountOrThrow(val,{signed:!!cfg.signed});
-    if(act==="waive"&&amount>b.balance)throw new Error(`${b.member_name} only owes ${_money(b.balance)}.`);
+    if(act==="waive"&&amount>b.balance)throw new Error(`${name} only owes ${_money(b.balance)}.`);
     await _duesPost(cfg.path,{..._who(b),amount,reason:reason||""});
-    toast(`${cfg.ok}: ${b.member_name}`,2500);
+    toast(`${cfg.ok}: ${name}`,2500);
     await refreshDues();
   },{reason:!cfg.noReason});
 };
@@ -5883,12 +5884,14 @@ const _penChanged=p=>_penPeople(p).filter(pl=>{
   const has=_penHas(p,pl),want=_penSet[_penKey(pl)];
   return want!==undefined&&(want?!(has.length===1&&has[0]===want):has.length>0);
 });
+// Someone in a picker: a guest says so, once ("Amit (guest)").
+function _named(o){const n=o.label||o.member_name;return o.guest&&!n.endsWith(" (guest)")?n+" (guest)":n;}
 // People who came along without voting: they played, so they share the cost.
 function _playedHtml(p){
   const came=p.players.filter(x=>x.came);
-  return `<div class="dues-lbl">Played without voting</div>`+(came.length?`<div class="dues-chips">${came.map(x=>`<button class="dues-chip" data-on-click="removePlayer" data-args="${rcArgs(x.came)}" aria-label="Take ${esc(x.member_name)} off">${esc(x.member_name)} played too ✕</button>`).join("")}</div>`:"")+
+  return `<div class="dues-lbl">Played without voting</div>`+(came.length?`<div class="dues-chips">${came.map(x=>`<button class="dues-chip" data-on-click="removePlayer" data-args="${rcArgs(x.came)}" aria-label="Take ${esc(x.label||x.member_name)} off">${esc(x.label||x.member_name)} played too ✕</button>`).join("")}</div>`:"")+
     `<select id="played-add" class="dues-select dues-full" aria-label="Someone else played" data-on-change="addPlayer"><option value="">➕ Someone else played…</option><option value="new">✏️ Someone new…</option>${
-      (p.others||[]).map((o,i)=>`<option value="${i}">${esc(o.member_name)}${o.guest?" (guest)":""}</option>`).join("")}</select>`;
+      (p.others||[]).map((o,i)=>`<option value="${i}">${esc(_named(o))}</option>`).join("")}</select>`;
 }
 async function _changePlayers(path,body,said){
   const p=_settleGame;
@@ -5919,7 +5922,7 @@ function _stepPlayers(p){
   const intro=`<div class="dues-lbl">${p.in_count} played, and share the cost</div>`;
   const foot=_playedHtml(p);
   if(!(p.tiers&&p.tiers.length))
-    return intro+`<ul class="dues-names">${p.players.map(x=>`<li>${esc(x.member_name)}</li>`).join("")}</ul>
+    return intro+`<ul class="dues-names">${p.players.map(x=>`<li>${esc(x.label||x.member_name)}</li>`).join("")}</ul>
       <p class="dues-settings-sub">To charge for being late, add a penalty in Settings.</p>`+foot;
   if(!p.tiers.some(t=>t.name===_penTier))_penTier=p.tiers[0].name;
   const people=_penPeople(p),n=_penChanged(p).length;
@@ -5929,9 +5932,9 @@ function _stepPlayers(p){
     `<p class="dues-settings-sub">Anyone late or a no-show? Pick a penalty, then tap the names. If not, carry on.</p>
     <div class="dues-tiers" role="radiogroup" aria-label="Penalty">${p.tiers.map((t,i)=>`<button role="radio" aria-checked="${t.name===_penTier}" class="dues-tier${t.is_ditch?" ditch":""}" data-on-click="pickPenTier" data-args="[${i}]">${esc(t.name)} <b>${esc(_money(t.amount))}</b></button>`).join("")}</div>
     <div class="dues-chips">${people.map((pl,i)=>{const has=_penNow(p,pl),t=tier(has);
-      return `<button class="dues-chip${has?(t&&t.is_ditch?" ditch":" late"):""}" aria-pressed="${!!has}" data-on-click="togglePen" data-args="[${i}]">${esc(pl.member_name)}${pl.added?" ➕":""}${has?` <b>${esc(t?_money(t.amount):has)}</b>`:""}</button>`;}).join("")}</div>`+
+      return `<button class="dues-chip${has?(t&&t.is_ditch?" ditch":" late"):""}" aria-pressed="${!!has}" data-on-click="togglePen" data-args="[${i}]">${esc(pl.label||pl.member_name)}${pl.added?" ➕":""}${has?` <b>${esc(t?_money(t.amount):has)}</b>`:""}</button>`;}).join("")}</div>`+
     (more.length?`<select id="pen-add" class="dues-select dues-full" aria-label="A penalty for someone who didn't play" data-on-change="addPenaltyPerson"><option value="">⚠️ Penalty for someone who didn't play…</option>${
-      more.map(o=>`<option value="${(p.others||[]).indexOf(o)}">${esc(o.member_name)}${o.guest?" (guest)":""}</option>`).join("")}</select>`:"")+
+      more.map(o=>`<option value="${(p.others||[]).indexOf(o)}">${esc(_named(o))}</option>`).join("")}</select>`:"")+
     (n?`<p class="dues-settings-sub">${n} change${n===1?"":"s"}, saved when you tap Next.</p>`:"")+foot;
 }
 window.pickPenTier=function(i){const t=_settleGame&&_settleGame.tiers[i];if(t){_penTier=t.name;renderCloseGame();}};
@@ -5964,7 +5967,7 @@ function _stepCost(p){
     <input id="close-subsidy" class="dues-field" type="text" inputmode="decimal" placeholder="0" value="${esc(d.subsidy||"")}" data-on-input="settleTyped"/>
     <p class="dues-settings-sub">The fund has ${esc(_money(p.fund_balance))}.</p>`:""}
     ${can.length?`<label class="dues-lbl" for="settle-collector">Who collects the money?</label>
-    <select id="settle-collector" class="dues-select dues-full" data-on-change="pickCollector">${p.collector_uid!=null?"":`<option value="">${_duesSettings&&_duesSettings.collector_rotation?"Next in turn":"Nobody: pay the group"}</option>`}${can.map(x=>`<option value="${x.user_id}"${x.user_id===col?" selected":""}>${esc(x.member_name)}</option>`).join("")}</select>
+    <select id="settle-collector" class="dues-select dues-full" data-on-change="pickCollector">${p.collector_uid!=null?"":`<option value="">${_duesSettings&&_duesSettings.collector_rotation?"Next in turn":"Nobody: pay the group"}</option>`}${can.map(x=>`<option value="${x.user_id}"${x.user_id===col?" selected":""}>${esc(x.label||x.member_name)}</option>`).join("")}</select>
     <label class="dues-check" for="settle-col-paid"><input id="settle-col-paid" type="checkbox"${paid?" checked":""} data-on-change="settleTyped"/> The collector also paid the ground</label>
     ${col&&_upiOk()?`<label class="dues-lbl" for="settle-col-upi">Their UPI (players pay the ground share here)</label>
     <input id="settle-col-upi" class="dues-field" type="text" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="${col===p.collector_uid?`empty: ${esc((_duesSettings&&_duesSettings.upi_vpa)||"the group's address")}`:"empty: the one they used last time"}" value="${esc(d.upi!=null?d.upi:col===p.collector_uid?p.collector_upi||"":"")}" data-on-input="settleTyped"/>`:""}`:`<p class="dues-settings-sub">Only a group member who played can collect, and only guests played. Players pay the group.</p>`}
@@ -5997,7 +6000,7 @@ function _stepCheck(p){
       ${row("Collector",p.collector_name?esc(p.collector_name):_noCollector(p))}
       ${_moneyGoes(p.pay_to)}
       ${p.collector_name&&p.collector_paid_ground?row(`${esc(p.collector_name)} paid the ground`,`credited ${esc(_money(p.ground_cost))}`):""}
-      ${pen.length?row("Penalties, already charged",esc(_money(pen.reduce((t,x)=>t+x.amount,0))))+pen.map(x=>row(`${esc(x.member_name)} · ${esc(x.tier)}`,esc(_money(x.amount)),"note")).join(""):row("Penalties","none")}
+      ${pen.length?row("Penalties, already charged",esc(_money(pen.reduce((t,x)=>t+x.amount,0))))+pen.map(x=>row(`${esc(x.label||x.member_name)} · ${esc(x.tier)}`,esc(_money(x.amount)),"note")).join(""):row("Penalties","none")}
       ${row("Fund after this",esc(_money(p.fund_balance-p.subsidy+p.remainder)))}
     </div>
     <p class="dues-settings-sub">The result is posted in the group. You can reverse it later under Money.</p>`;
@@ -6055,7 +6058,7 @@ function _samePerson(a,b){
 function _penPeople(p){
   const out=p.players.slice();
   for(const x of[...(p.penalties||[]),...(_penAdded[p.rollcall_id]||[])])
-    if(!out.some(y=>_samePerson(x,y)))out.push({user_id:x.user_id,member_name:x.member_name,added:true});
+    if(!out.some(y=>_samePerson(x,y)))out.push({user_id:x.user_id,member_name:x.member_name,label:x.label,added:true});
   return out;
 }
 window.addPenaltyPerson=function(){
@@ -6093,7 +6096,7 @@ window.addToGame=async function(id,title){
     const o=d.people[+_duesModalChoice()],fresh=(name||"").trim();
     if(!fresh&&!o)throw new Error("Enter their name.");
     const r=await _duesPost("/add-adhoc",fresh?{member_name:fresh,new_name:fresh,rollcall_id:id}:{..._who(o),rollcall_id:id});
-    toast(`➕ ${r.member_name} charged ${_money(d.per_head)}`,2800);
+    toast(`➕ ${r.label||r.member_name} charged ${_money(d.per_head)}`,2800);
     await refreshDues();
   },{text:true,placeholder:"Someone new? Type their name",confirmLabel:"Charge",choice:d.people.length?{label:"Who played?",options:d.people.map((o,i)=>[String(i),o.label||o.member_name])}:null});
 };

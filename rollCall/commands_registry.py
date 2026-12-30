@@ -42,7 +42,10 @@ COMMANDS = [
             "Marks you as IN for the current rollcall. If a comment is given, "
             "it's shown next to your name in the IN list.\n\n"
             "If multiple rollcalls are active, append ::N to target a specific "
-            "one (e.g. /in ::2)."
+            "one (e.g. /in ::2).\n\n"
+            "Someone on the list has your name? You are shown with your @username, "
+            "e.g. Amit (amit_k). No username yet? Set one in Telegram (Settings → "
+            "Username) and vote again, or ask an admin to /rename you."
         ),
     },
     {
@@ -493,6 +496,8 @@ COMMANDS = [
         "summary": "Mark a non-Telegram member as IN",
         "details": (
             "Adds a proxy member to the IN list. Useful for members without Telegram. Their attendance is tracked.\n\n"
+            "The name is one word, and nobody else on the list may have it: a second Amit "
+            "is refused, so use e.g. Amit-K.\n\n"
             "Adding someone who IS in this Telegram group? Use /sif @username — /buzz and the "
             "reminders then know they're in and don't ping them. A plain name counts as that "
             "member once it's merged with them (web page → Admin → 🧬 Merge identities)."
@@ -502,13 +507,13 @@ COMMANDS = [
         "name": "set_out_for", "aliases": ["sof"], "scope": "admin", "category": "Proxy",
         "args": "name [::N]", "sample": "/sof Alex",
         "summary": "Mark a non-Telegram member as OUT",
-        "details": "Adds or moves a proxy member to the OUT list.",
+        "details": "Adds or moves a proxy member to the OUT list. A new guest needs a name nobody on the list has.",
     },
     {
         "name": "set_maybe_for", "aliases": ["smf"], "scope": "admin", "category": "Proxy",
         "args": "name [::N]", "sample": "/smf Alex",
         "summary": "Mark a non-Telegram member as MAYBE",
-        "details": "Adds or moves a proxy member to the MAYBE list.",
+        "details": "Adds or moves a proxy member to the MAYBE list. A new guest needs a name nobody on the list has.",
     },
     {
         "name": "templates", "aliases": [], "scope": "admin", "category": "Templates",
@@ -858,7 +863,8 @@ COMMANDS = [
             "  Paid in advance? Add 'extra': it comes off their next game.\n\n"
             "• The game's cost counts as paid to that game's collector, penalties\n"
             "  as paid to the fund. Add 'fund' if the fund got all of it.\n\n"
-            "Example: /paid Alice 90 · /paid Alice 90 fund\n\n"
+            "Example: /paid Alice 90 · /paid Alice 90 fund\n"
+            "• Two people with that name? Nothing is recorded: use @username.\n\n"
             "Run /mark_paid with no arguments (admins and anyone who has collected) "
             "for the \"Who still owes\" panel — tap a name to mark it paid in full, "
             "mark a partial amount, or view their recent ledger history. The same "
@@ -1264,6 +1270,7 @@ COMMANDS = [
             "Sends a .csv file to the chat with all member balances:\n"
             "name, user_id, balance, status, last_entry_type, last_entry_date\n\n"
             "status = owed | credit | settled\n\n"
+            "People who share a name are shown with their username, e.g. Amit (amit_k).\n\n"
             "Use this as an offline backup or to share with members who want "
             "a spreadsheet view. Open in Google Sheets or Excel. Alias: /de"
         ),

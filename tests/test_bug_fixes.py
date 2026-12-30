@@ -148,9 +148,9 @@ class TestGetUserCurrentStatus(unittest.TestCase):
         result = rc._get_user_current_status(u)
         self.assertIsNone(result)
 
-    def test_resolve_display_name_conflict_handles_none_status(self):
+    def test_label_namesakes_handles_none_status(self):
         """
-        _resolve_display_name_conflict calls _get_user_current_status.
+        _label_namesakes calls _get_user_current_status.
         When status is None it must NOT call _save_user_to_db.
         """
         rc = make_rollcall()
@@ -162,9 +162,9 @@ class TestGetUserCurrentStatus(unittest.TestCase):
 
         # Should not raise even though _get_user_current_status returns None
         try:
-            rc._resolve_display_name_conflict(proxy)
+            rc._label_namesakes(proxy)
         except Exception as e:
-            self.fail(f"_resolve_display_name_conflict raised unexpectedly: {e}")
+            self.fail(f"_label_namesakes raised unexpectedly: {e}")
 
         db_mod = sys.modules['db']
         db_mod.add_or_update_user.assert_not_called()
@@ -1695,7 +1695,7 @@ class TestSifDuplicateProxyGuard(unittest.IsolatedAsyncioTestCase):
         existing_proxy = self._make_proxy_user("Charlie")
         rc.inList = [existing_proxy]
         rc.waitList = []
-        rc.allNames = ["Charlie"]
+        rc.allNames = [existing_proxy]
         rc.absent_marked = False
 
         m = MagicMock()
@@ -1727,7 +1727,7 @@ class TestSifDuplicateProxyGuard(unittest.IsolatedAsyncioTestCase):
         existing_proxy = self._make_proxy_user("Dave")
         rc.inList = []
         rc.waitList = [existing_proxy]
-        rc.allNames = ["Dave"]
+        rc.allNames = [existing_proxy]
         rc.absent_marked = False
 
         m = MagicMock()

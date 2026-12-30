@@ -129,8 +129,8 @@ class TestH1DeleteUserByName(IntegrationBase):
 
     async def test_proxy_name_match_takes_priority(self):
         await self.start_rc("test")
-        await self.vote_in(USERS[0])
         await self.set_in_for(self.msg(f"/sif {USERS[0]['first_name']}", ADMIN_USER))
+        await self.vote_in(USERS[0])        # has a username: told apart from the guest
 
         from db import delete_user_by_name
         rc = self.rc(0)

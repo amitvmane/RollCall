@@ -314,6 +314,16 @@ typed first name. Announce a proxy vote with the result's `display_name` (the
 recorded name), never the typed text ("@bob" pings Bob). Taking a guest off a list keeps their no-show record. The
 audit compares each person's no-shows on /stats with the 👻 board.
 
+Nobody new joins a list under a name someone there has, unless a username tells
+them apart: `services/common.require_own_name` (`nameTaken`, 409), called by
+every vote and guest path before anything changes. A guest needs another name; a
+member without a username must set one or be renamed; whoever is listed already
+may change their answer. What people read is a label, never what is matched or
+stored as the name: on a list `label_namesakes` ("Amit (amit_k)"), in anything
+about money `dues.name_of` / `dues.collector_label` (`utils/names.person_label`,
+over the whole group, so the same person reads the same everywhere). A typed
+name that fits two people moves no money (`_resolve_member`).
+
 No-shows sit under every name a person has: clear and forgive go through
 `services/ghost` (`_person_resolver`), never straight to `db.*_ghost_count`.
 

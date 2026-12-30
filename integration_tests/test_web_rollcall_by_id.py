@@ -131,10 +131,10 @@ class TestWebActionsByRollcallId(unittest.TestCase):
         left = self.manager.get_rollcall(CHAT_ID, 0).inList
         self.assertEqual([(u.name, u.user_id) for u in left], [("Ravi", "Ravi")])
 
-    def test_move_namesake_without_username_by_user_id(self):
+    def test_move_namesake_by_user_id(self):
         from services.voting import vote_in
         asyncio.run(vote_in(CHAT_ID, 4003, "Rahul", None))
-        asyncio.run(vote_in(CHAT_ID, 4004, "Rahul", None))
+        asyncio.run(vote_in(CHAT_ID, 4004, "Rahul", "rahul_b"))
         r = self.client.post(self._url("rollcalls/move-user"), json={
             "id_token": self.token, "rollcall_num": 1, "rollcall_id": self.alpha_id,
             "name": "Rahul", "user_id": 4004, "new_status": "out"})

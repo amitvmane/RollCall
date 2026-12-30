@@ -183,23 +183,6 @@ class RollCall:
             pos = row.get(POS[status]) or 0 if status in POS else 0
             return STATUS_ORDER.get(status, 5), pos, row.get('created_at') or ''
 
-        # Namesakes get the label the vote itself gave them (User.__init__ /
-        # _resolve_display_name_conflict): a member sharing a guest's name is
-        # always labelled; of several members with one name, the first to
-        # vote keeps it plain. Worked out in the order they first voted, so a
-        # restart shows the same list as before it.
-        guest_names = {p['name'] for _, p in guests}
-        taken = set()
-        labels = {}
-        for row in sorted(members, key=lambda r: r.get('id') or 0):
-            name, username = row['first_name'], row['username']
-            if name in guest_names:
-                name = f"{name} ({username or 'real'})"
-            elif name in taken:
-                name = f"{name} ({username or row['user_id']})"
-            taken.add(row['first_name'])
-            labels[row['user_id']] = name
-
         combined = []  # (sort key, user, status)
         for row in members:
             user = User.__new__(User)
@@ -207,7 +190,7 @@ class RollCall:
             user.first_name = row['first_name']
             user.username   = row['username']
             user.comment    = row['comment'] or ''
-            user.name       = labels[row['user_id']]
+            user.name       = row['first_name']
             combined.append((_key(row['status'], row), user, row['status']))
 
         proxy_owners = {}
@@ -235,6 +218,7 @@ class RollCall:
         self.waitList  = lists['waitlist']
         self.allNames  = [user for _, user, _ in combined]
         self.proxy_owners = proxy_owners
+        self._label_namesakes()
 
     def _get_user_current_status(self, user):
         """Return current status string for a user object."""
@@ -249,42 +233,32 @@ class RollCall:
         logging.warning(f"[{_ts()}] [RC #{self.id}] _get_user_current_status: user {repr(user)} not found in any list")
         return None
 
-    def _resolve_display_name_conflict(self, user):
-        """
-        Ensures real user and proxy with same first_name can coexist.
-        - If real user being added and proxy with same name exists:
-          → set real user display name to 'FirstName (username)' — no @:
-          a label on a list that is re-posted, never a tag
-        - If proxy being added and real user with same name exists:
-          → update that real user's display name to 'FirstName (username)'
-          → persist updated name to DB
-        """
-        if type(user.user_id) == int:
-            # Real user — check if any proxy with same first_name exists
-            proxy_exists = any(
-                us.first_name == user.first_name and type(us.user_id) == str
-                for us in self.allNames
-            )
-            if proxy_exists:
-                if user.username:
-                    user.name = f"{user.first_name} ({user.username})"
-                else:
-                    user.name = f"{user.first_name} (real)"
-        else:
-            # Proxy being added — check if real user with same first_name already exists
-            # Update that real user's display name to distinguish
-            for us in self.allNames:
-                if us.first_name == user.first_name and type(us.user_id) == int:
-                    if us.username:
-                        us.name = f"{us.first_name} ({us.username})"
-                    else:
-                        us.name = f"{us.first_name} (real)"
-                    # Persist updated display name to DB
-                    status = self._get_user_current_status(us)
-                    if status is not None:
-                        self._save_user_to_db(us, status)
-                    break
+    def _label_namesakes(self, voter=None):
+        """Everyone on these lists whose name somebody else here has too, in
+        any capitals, is shown as "Amit (amit_k)" — no @: a label on a list
+        that is posted again and again, never a tag. One rule, utils/names; a
+        guest's name is never touched (it is who they are).
 
+        voter: the one voting now, who may not be on a list yet. New people
+        without a username can't join under a taken name
+        (services/common.require_own_name); lists from before that number
+        them, always in the same order."""
+        from utils.names import label_namesakes
+        people = {u.user_id: u for u in self.allNames}
+        if voter is not None:
+            people[voter.user_id] = voter
+        rows = sorted(people.values(), key=lambda u: (isinstance(u.user_id, str), str(u.user_id)))
+        guests = {str(u.first_name).casefold() for u in rows if isinstance(u.user_id, str)}
+        labels = {}
+        for u, label in zip(rows, label_namesakes(
+                rows, name=lambda u: u.first_name, is_guest=lambda u: isinstance(u.user_id, str),
+                username=lambda u: u.username, guest_mark="")):
+            if label == u.first_name and str(label).casefold() in guests:
+                label = f"{label} (member)"
+            labels[u.user_id] = label
+        for u in self.allNames + ([voter] if voter is not None else []):
+            if not isinstance(u.user_id, str):
+                u.name = labels[u.user_id]
 
     def save(self):
             """Save current rollcall state to database"""
@@ -421,21 +395,7 @@ class RollCall:
     @_all_or_nothing
     def addIn(self, user):
         logging.debug(f"allNames: {[repr(u) for u in self.allNames]}")
-        if type(user.user_id) == str:
-            # PROXY USER — only block if a DIFFERENT proxy with same name exists
-            for us in self.allNames:
-                if user.name == us.name and type(us.user_id) == str:
-                    break  # already tracked — this is a status change, allow through
-            else:
-                # New proxy not yet in allNames — resolve display name conflict
-                self._resolve_display_name_conflict(user)
-        else:
-            # REAL USER — if proxy with same first_name exists, update this
-            # real user's display name (no identity block here: different
-            # user_ids are different people even when first_name/username
-            # collide, e.g. two real members who both leave @username unset —
-            # User.__init__ already disambiguates their display name above).
-            self._resolve_display_name_conflict(user)
+        self._label_namesakes(user)
 
         if self.inListLimit is None:
             for us in self.inList:
@@ -501,18 +461,7 @@ class RollCall:
     @_all_or_nothing
     def addOut(self, user):
         logging.debug(f"allNames: {[repr(u) for u in self.allNames]}")
-        if type(user.user_id) == str:
-            # PROXY USER — only block if a DIFFERENT proxy with same name exists
-            for us in self.allNames:
-                if user.name == us.name and type(us.user_id) == str:
-                    break  # already tracked — this is a status change, allow through
-            else:
-                # New proxy not yet in allNames — resolve display name conflict
-                self._resolve_display_name_conflict(user)
-        else:
-            # REAL USER — see addIn's comment: no identity block, just
-            # display-name disambiguation against any same-named proxy.
-            self._resolve_display_name_conflict(user)
+        self._label_namesakes(user)
 
         for us in self.outList:
             if us.user_id == user.user_id and us.comment == user.comment:
@@ -561,18 +510,7 @@ class RollCall:
     @_all_or_nothing
     def addMaybe(self, user):
         logging.debug(f"allNames: {[repr(u) for u in self.allNames]}")
-        if type(user.user_id) == str:
-            # PROXY USER — only block if a DIFFERENT proxy with same name exists
-            for us in self.allNames:
-                if user.name == us.name and type(us.user_id) == str:
-                    break  # already tracked — this is a status change, allow through
-            else:
-                # New proxy not yet in allNames — resolve display name conflict
-                self._resolve_display_name_conflict(user)
-        else:
-            # REAL USER — see addIn's comment: no identity block, just
-            # display-name disambiguation against any same-named proxy.
-            self._resolve_display_name_conflict(user)
+        self._label_namesakes(user)
 
         for us in self.maybeList:
             if us.user_id == user.user_id and us.comment == user.comment:

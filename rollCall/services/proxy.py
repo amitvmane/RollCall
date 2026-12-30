@@ -28,7 +28,7 @@ from db import (
     log_admin_action,
 )
 
-from .common import (clean_comment, record_promotion_stats, resolve_rollcall_ref,
+from .common import (clean_comment, record_promotion_stats, require_own_name, resolve_rollcall_ref,
                      serialize_rollcall, serialize_user)
 
 
@@ -205,6 +205,7 @@ def set_in_for_locked(chat_id, admin_user_id, admin_name, proxy_name, comment=No
     proxy_name = _validate_proxy_name(proxy_name)
     rc_number, rc = resolve_rollcall_ref(chat_id, rc_number, rollcall_id)
     proxy_name = _known_spelling(chat_id, rc, proxy_name)
+    require_own_name(chat_id, rc, proxy_name, proxy_name)
 
     # Pre-check matches the bot handler: hard-stop if this proxy is
     # already on IN or WAIT lists (a clearer message than the generic
@@ -294,6 +295,7 @@ def set_out_for_locked(chat_id, admin_user_id, admin_name, proxy_name, comment=N
     proxy_name = _validate_proxy_name(proxy_name)
     rc_number, rc = resolve_rollcall_ref(chat_id, rc_number, rollcall_id)
     proxy_name = _known_spelling(chat_id, rc, proxy_name)
+    require_own_name(chat_id, rc, proxy_name, proxy_name)
     user = User(proxy_name, None, proxy_name, rc.allNames)
     user.comment = clean_comment(comment)
 
@@ -376,6 +378,7 @@ def set_maybe_for_locked(chat_id, admin_user_id, admin_name, proxy_name, comment
     proxy_name = _validate_proxy_name(proxy_name)
     rc_number, rc = resolve_rollcall_ref(chat_id, rc_number, rollcall_id)
     proxy_name = _known_spelling(chat_id, rc, proxy_name)
+    require_own_name(chat_id, rc, proxy_name, proxy_name)
     user = User(proxy_name, None, proxy_name, rc.allNames)
     user.comment = clean_comment(comment)
 

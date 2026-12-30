@@ -8,7 +8,7 @@ these dicts.
 
 from typing import Optional
 
-from exceptions import incorrectParameter
+from exceptions import incorrectParameter, nameTaken
 from models import RollCall, User
 
 
@@ -29,6 +29,47 @@ def check_in_limit(limit) -> None:
 # every later panel edit failed for the whole group. Capped here, where every
 # surface's vote passes through.
 MAX_COMMENT_LEN = 100
+
+
+def require_own_name(chat_id: int, rc: RollCall, user_id, name: str, username: Optional[str] = None,
+                     own_guest: bool = False) -> None:
+    """Refuse someone new on this rollcall whose name somebody else on it has
+    (any capitals) when nothing would tell the two apart (owner, 2026-12-30):
+    a member without a username, or a guest. nameTaken says what to do.
+
+    Whoever is on one of its lists already may go on changing their answer.
+    own_guest: a guest entry they left on the web themselves is about to be
+    replaced by this vote, so it isn't somebody else."""
+    if any(u.user_id == user_id for u in rc.allNames):
+        return
+    others = [u for u in _namesakes(rc, user_id, name)
+              if not (own_guest and isinstance(u.user_id, str) and rc.get_proxy_owner(u.user_id) == 0)]
+    if not others:
+        return
+    if isinstance(user_id, str):
+        handle = next((u.username for u in others if u.username), None)
+        raise nameTaken(f'{name} is already on this list. Use a different name, like "{name}-K"'
+                        + (f", or @{handle} if you mean the member." if handle else "."))
+    if username or known_username(chat_id, rc, user_id, name):
+        return
+    from identity_space import is_local_user
+    raise nameTaken(f"Not added: another {name} is on this list. " + (
+        "Ask an admin to rename you (Admin → Rename people), then vote again." if is_local_user(user_id) else
+        "Set a username in Telegram (Settings → Username) and vote again, or ask an admin to /rename you."))
+
+
+def _namesakes(rc: RollCall, user_id, name: str) -> list:
+    want = (name or "").strip().casefold()
+    return [u for u in rc.allNames if u.user_id != user_id and str(u.first_name or "").strip().casefold() == want]
+
+
+def known_username(chat_id: int, rc: RollCall, user_id, name: str) -> Optional[str]:
+    """A member's username for a caller that didn't send one (the API), looked
+    up only when a namesake is on the list: their label needs it."""
+    if isinstance(user_id, str) or not _namesakes(rc, user_id, name):
+        return None
+    import db
+    return (db.get_member_display_info(chat_id, user_id) or {}).get("username")
 
 
 def clean_comment(comment) -> str:

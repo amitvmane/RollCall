@@ -86,8 +86,14 @@ def _resolve_member(
     Returns: {'user_id': int|None, 'member_name': str}
     Raises:  incorrectParameter if ambiguous or not found.
     """
+    handle = token.strip().startswith("@")
     token = token.lstrip("@").strip()
     token_lower = token.lower()
+    if handle:                      # "@amit_k" is that member, whoever is called amit_k
+        by_handle = [m for m in db.get_active_members(chat_id) if (m.get("username") or "").lower() == token_lower]
+        if len(by_handle) == 1:
+            m = by_handle[0]
+            return _canonicalize_member(chat_id, m["user_id"], m.get("first_name") or token)
 
     # 1. Currently-active real users
     active = db.get_active_members(chat_id)
@@ -98,10 +104,17 @@ def _resolve_member(
     ]
     if len(real_matches) == 1:
         m = real_matches[0]
+        guest = next((r for r in db.get_all_dues_balances(chat_id, nonzero_only=False)
+                      if r["user_id"] is None and (r["member_name"] or "").strip().lower() == token_lower), None)
+        if guest is not None:       # money must never go to the wrong one of the two
+            raise incorrectParameter(
+                f"There are two: {name_of(chat_id, {'user_id': m['user_id'], 'member_name': m['first_name']})} and "
+                f"{name_of(chat_id, guest)}. {_pick_hint([m])}")
         return _canonicalize_member(chat_id, m["user_id"], m.get("first_name") or token)
     if len(real_matches) > 1:
-        names = ", ".join(m.get("first_name", str(m["user_id"])) for m in real_matches)
-        raise incorrectParameter(f"'{token}' matches multiple members: {names}. Use a more specific name.")
+        names = ", ".join(name_of(chat_id, {"user_id": m["user_id"], "member_name": m.get("first_name")})
+                          for m in real_matches)
+        raise incorrectParameter(f"'{token}' is the name of multiple members: {names}. {_pick_hint(real_matches)}")
 
     # 2. Ledger history — proxies with prior entries, or real users no longer active
     history = db.get_all_dues_balances(chat_id, nonzero_only=False)
@@ -110,7 +123,7 @@ def _resolve_member(
         r = hist_matches[0]
         return _canonicalize_member(chat_id, r.get("user_id"), r["member_name"])
     if len(hist_matches) > 1:
-        names = ", ".join(r["member_name"] for r in hist_matches)
+        names = ", ".join(name_of(chat_id, r) for r in hist_matches)
         raise incorrectParameter(f"'{token}' is ambiguous in dues history: {names}.")
 
     # 3. Extra known names not yet in ledger history
@@ -124,6 +137,12 @@ def _resolve_member(
     raise incorrectParameter(
         f"'{token}' not found. Use the exact first name, @username, or proxy name."
     )
+
+
+def _pick_hint(members: list) -> str:
+    handles = [m["username"] for m in members if m.get("username")]
+    return (f"Use @{handles[0]}, or tap" if len(handles) == 1 else "Use their @username, or tap" if handles else "Tap") \
+        + " the right one in /dues or on the web page."
 
 
 def _canonicalize_member(chat_id: int, user_id: int | None, member_name: str) -> dict:
@@ -793,7 +812,7 @@ def closed_text(chat_id: int, c: dict, rotation_note: str = "", dated: bool = Fa
     if c.get("remainder"):
         lines.append(f"🏦 Rounding → fund: +{m(chat_id, c['remainder'])}")
     if c.get("collector_name"):
-        lines.append(f"📦 Collector: {_esc_md(c['collector_name'])}{rotation_note}")
+        lines.append(f"📦 Collector: {_esc_md(collector_label(chat_id, c))}{rotation_note}")
     to = game_addresses(chat_id, c)
     if to["game"]:
         lines.append(f"💳 Pay {m(chat_id, c['per_head'])} game fee to: `{to['game']}`")
@@ -964,7 +983,7 @@ def dues_export_csv(chat_id: int) -> str:
         status = "owed" if bal > 0 else ("credit" if bal < 0 else "settled")
         le = last_entries.get((b.get("user_id"), b["member_name"]), {})
         writer.writerow([csv_cell(v) for v in (
-            b["member_name"],
+            b.get("label") or b["member_name"],
             b.get("user_id") or "",
             _money.as_number(chat_id, bal),
             status,
@@ -1251,7 +1270,7 @@ def mark_penalty(
         "user_id": member["user_id"],
         "tier_name": display_name,
         "amount": amount,
-        "announcement": f"⚠️ Penalty ({_esc_md(display_name)}): {_esc_md(member['member_name'])} → {_money.fmt(chat_id, amount)}  _{_esc_md(desc)}_{upi_line}",
+        "announcement": f"⚠️ Penalty ({_esc_md(display_name)}): {_esc_md(name_of(chat_id, member))} → {_money.fmt(chat_id, amount)}  _{_esc_md(desc)}_{upi_line}",
     }
 
 
@@ -1362,7 +1381,7 @@ def waive(
         "user_id": member["user_id"],
         "amount": amount,
         "reason": reason,
-        "announcement": f"🕊 Waived {_money.fmt(chat_id, amount)} for {_esc_md(member['member_name'])}: {_esc_md(reason or '')}".strip(),
+        "announcement": f"🕊 Waived {_money.fmt(chat_id, amount)} for {_esc_md(name_of(chat_id, member))}: {_esc_md(reason or '')}".strip(),
     }
 
 
@@ -1509,9 +1528,9 @@ def set_collector(
         source = "last game closure"
         for d in deltas:
             if d["amount"] < 0:
-                credit_note += f"\n💸 {_esc_md(d['member_name'])} credited {_money.fmt(chat_id, -d['amount'])} for the ground"
+                credit_note += f"\n💸 {_esc_md(name_of(chat_id, d))} credited {_money.fmt(chat_id, -d['amount'])} for the ground"
             else:
-                credit_note += (f"\n↩️ {_esc_md(d['member_name'])}'s {_money.fmt(chat_id, d['amount'])} "
+                credit_note += (f"\n↩️ {_esc_md(name_of(chat_id, d))}'s {_money.fmt(chat_id, d['amount'])} "
                                 "ground-cost credit withdrawn")
 
     paid_note = " (fronted ground cost)" if paid_flag else ""
@@ -1524,7 +1543,7 @@ def set_collector(
         "collector_paid_ground": paid_flag,
         "collector_upi": upi,
         "source": source,
-        "announcement": f"📦 Collector: {_esc_md(name)}{paid_note}{upi_note}{credit_note}",
+        "announcement": f"📦 Collector: {_esc_md(name_of(chat_id, member))}{paid_note}{upi_note}{credit_note}",
     }
 
 
@@ -1609,7 +1628,7 @@ def mark_paid(
             chat_id, member["user_id"], member["member_name"] if member["user_id"] is None else None, game, past))
         if amount <= 0:
             raise incorrectParameter(
-                f"{member['member_name']} has no outstanding balance to mark as paid."
+                f"{name_of(chat_id, member)} has no outstanding balance to mark as paid."
             )
 
     if amount <= 0:
@@ -1618,8 +1637,8 @@ def mark_paid(
         due = sum(p["amount"] for p in payees_for(
             chat_id, member["user_id"], member["member_name"] if member["user_id"] is None else None, game, past))
         if due != shown or amount > due:
-            raise staleAmount(f"Not recorded: {member['member_name']} owes {_money.fmt(chat_id, due)} for this game now."
-                              if due else f"Not recorded: {member['member_name']} doesn't owe anything for this game now.")
+            raise staleAmount(f"Not recorded: {name_of(chat_id, member)} owes {_money.fmt(chat_id, due)} for this game now."
+                              if due else f"Not recorded: {name_of(chat_id, member)} doesn't owe anything for this game now.")
     if not allow_extra:
         _refuse_too_much(chat_id, member, owed, amount)
     extra = amount - max(0, owed)
@@ -1639,9 +1658,9 @@ def mark_paid(
         "amount": amount,
         "went_to": went_to,
         "by": actor_name,
-        "receipt": f"✅ {_esc_md(member['member_name'])} — {_money.fmt(chat_id, amount)} ({said})"
+        "receipt": f"✅ {_esc_md(name_of(chat_id, member))} — {_money.fmt(chat_id, amount)} ({said})"
                    + (f", {_money.fmt(chat_id, extra)} kept for their next game" if extra > 0 else ""),
-        "announcement": f"✅ Payment: {_esc_md(member['member_name'])} paid {_money.fmt(chat_id, amount)} "
+        "announcement": f"✅ Payment: {_esc_md(name_of(chat_id, member))} paid {_money.fmt(chat_id, amount)} "
                         f"({said})",
     }
 
@@ -1652,7 +1671,7 @@ def _owed(chat_id: int, member: dict) -> int:
 
 
 def _refuse_too_much(chat_id: int, member: dict, owed: int, amount: int) -> None:
-    name = member["member_name"]
+    name = name_of(chat_id, member)
     if amount <= max(0, owed):
         return
     raise duesTooMuch(
@@ -1760,7 +1779,7 @@ def pay_back(chat_id: int, token: str, actor_uid: int, actor_name: str,
         db.add_dues_entry(chat_id, None, member["user_id"], name, "adjustment", rest, note, actor_uid, actor_name)
     db.log_admin_action(chat_id, actor_uid, actor_name, "pay_back", target_name=name,
                         details=_money.fmt(chat_id, amount))
-    text = f"💸 {_esc_md(name)} was paid back {_money.fmt(chat_id, amount)} (noted by {_esc_md(actor_name)})"
+    text = f"💸 {_esc_md(name_of(chat_id, member))} was paid back {_money.fmt(chat_id, amount)} (noted by {_esc_md(actor_name)})"
     return {"member_name": name, "user_id": member["user_id"], "amount": -amount, "by": actor_name,
             "receipt": text, "announcement": text}
 
@@ -1916,7 +1935,7 @@ def payees(chat_id: int, user_id: int | None, member_name: str | None = None) ->
             # They collected this one: what they still owe is the group's.
             add(amount, fund_upi, None, None, rc, f"{title} (you collected)", own=True)
         else:
-            add(amount, c.get("collector_upi") or c.get("group_upi") or group_upi, uid, c.get("collector_name") if uid else None, rc, title)
+            add(amount, c.get("collector_upi") or c.get("group_upi") or group_upi, uid, collector_label(chat_id, c) if uid else None, rc, title)
     if penalties:
         add(penalties, fund_upi, None, None, None, "Penalties")
         out_part = next(x for p in out for x in p["parts"] if x["label"] == "Penalties")
@@ -2177,7 +2196,7 @@ def reimburse(
     return {
         "member_name": member["member_name"],
         "amount": amount,
-        "announcement": f"💸 Reimbursed {_money.fmt(chat_id, amount)} to {_esc_md(member['member_name'])}: {_esc_md(reason or '')}".strip(),
+        "announcement": f"💸 Reimbursed {_money.fmt(chat_id, amount)} to {_esc_md(name_of(chat_id, member))}: {_esc_md(reason or '')}".strip(),
     }
 
 
@@ -2207,12 +2226,13 @@ def add_adhoc(
     if new_name is not None:            # nobody the group knows yet
         from services import players
         who = players._new_person(chat_id, new_name)
+        players.require_free_name(closure["rollcall_id"], who)
         known_identity, token = who["user_id"] if who["user_id"] is not None else who["member_name"], who["member_name"]
     if known_identity is not None:
         member = _canonicalize_member(chat_id, known_identity if isinstance(known_identity, int) else None,
                                       token if isinstance(known_identity, int) else known_identity)
         if _charged_for(chat_id, closure["rollcall_id"], member["user_id"], member["member_name"]):
-            raise incorrectParameter(f"{member['member_name']} is already charged for this game.")
+            raise incorrectParameter(f"{name_of(chat_id, member)} is already charged for this game.")
     else:
         member = _resolve_member(chat_id, token, dues_names=_known_proxy_names(chat_id))
     per_head = closure["per_head"]
@@ -2234,8 +2254,9 @@ def add_adhoc(
 
     return {
         "member_name": member["member_name"],
+        "label": name_of(chat_id, member),
         "per_head": per_head,
-        "announcement": f"➕ Ad-hoc: {_esc_md(member['member_name'])} joined '{_esc_md(closure['title'])}' → {_money.fmt(chat_id, per_head)}",
+        "announcement": f"➕ Ad-hoc: {_esc_md(name_of(chat_id, member))} joined '{_esc_md(closure['title'])}' → {_money.fmt(chat_id, per_head)}",
     }
 
 
@@ -2268,6 +2289,20 @@ _GAME_CHARGE_TYPES = ("share", "adhoc", "cancel_credit")
 # sum is therefore always the credit currently standing for this game —
 # including for rows written before this netting existed.
 _GAME_REIMBURSEMENT_TYPE = "reimbursement"
+
+
+def name_of(chat_id: int, who: dict) -> str:
+    """What to call someone in anything people read (utils.names.person_label);
+    `member_name` alone is for finding their entries."""
+    from utils.names import person_label
+    return person_label(chat_id, who.get("user_id"), who.get("member_name"))
+
+
+def collector_label(chat_id: int, row: dict) -> str | None:
+    """A game's collector (closure or rollcall row), as name_of()."""
+    if not row.get("collector_name"):
+        return row.get("collector_name")
+    return name_of(chat_id, {"user_id": row.get("collector_uid"), "member_name": row["collector_name"]})
 
 
 def _identity_key(user_id, member_name) -> tuple:
@@ -2780,7 +2815,7 @@ def import_dues(
     new_names = [a["member_name"] for a in applied if a["is_new_name"]]
     msg = [f"🧾 *Dues imported* — {len(applied)} entr{'y' if len(applied) == 1 else 'ies'}, "
            f"net *{_money.fmt(chat_id, sum(a['amount'] for a in applied))}*",
-           "\n".join(f"  • {_esc_md(a['member_name'])} — {money_signed(a['amount'])} "
+           "\n".join(f"  • {_esc_md(name_of(chat_id, a))} — {money_signed(a['amount'])} "
                      f"→ balance {_money.fmt(chat_id, a['balance'])}" for a in applied)]
     if new_names:
         msg.append("\n_New names (no prior history): " + ", ".join(_esc_md(n) for n in new_names)
@@ -2863,7 +2898,7 @@ def pay_to(chat_id: int, user_id: int | None) -> dict:
             game = closure.get("group_upi") or game
         if closure and closure.get("collector_upi"):
             game = closure["collector_upi"]
-            who = closure.get("collector_name")
+            who = collector_label(chat_id, closure)
             title = closure.get("title")
     treasury = settings.get("treasury_upi")
     if treasury == game:
@@ -2955,18 +2990,18 @@ def game_preview(chat_id: int, rollcall_id: int, subsidy: int = 0) -> dict:
         "remainder": remainder,
         "fund_balance": fund_balance,
         "collector_uid": row.get("collector_uid"),
-        "collector_name": row.get("collector_name"),
+        "collector_name": collector_label(chat_id, row),
         "collector_paid_ground": bool(row.get("collector_paid_ground")),
         # Where each part will be paid (the settle cards' two short lines).
         "pay_to": pay_addresses(chat_id, row.get("collector_upi") if row.get("collector_uid") else None),
         "collector_upi": row.get("collector_upi") if row.get("collector_uid") else None,
         "review_open": review_open,
         # came: put on the list after the game (services/players), can be undone.
-        "players": [{"user_id": m["user_id"], "member_name": m["member_name"], "came": added_key(m)} for m in members],
-        "penalties": [{k: p[k] for k in ("user_id", "member_name", "tier", "amount")}
+        "players": [{"user_id": m["user_id"], "member_name": m["member_name"], "label": name_of(chat_id, m), "came": added_key(m)} for m in members],
+        "penalties": [{**{k: p[k] for k in ("user_id", "member_name", "tier", "amount")}, "label": name_of(chat_id, p)}
                       for p in standing_penalties(chat_id, rollcall_id)],
         # Not IN, but can be added to the penalty list by hand.
-        "others": [{"user_id": o["user_id"], "member_name": o["label"], "guest": o["user_id"] is None}
+        "others": [{"user_id": o["user_id"], "member_name": o["member_name"], "label": o["label"], "guest": o["user_id"] is None}
                    for o in penalty_addable(chat_id, rollcall_id)],
     }
 
@@ -3005,7 +3040,6 @@ def penalty_addable(chat_id: int, rollcall_id: int, limit: int = 300) -> list[di
     the group's other guests. [{user_id, member_name, _identity, was_out,
     label, _key}]"""
     from services.identity import get_canonical_map
-    from utils.names import label_namesakes
     links = get_canonical_map(chat_id)      # one query, not one per person
 
     def key_of(r) -> tuple:                 # ledger_key's answer
@@ -3027,10 +3061,7 @@ def penalty_addable(chat_id: int, rollcall_id: int, limit: int = 300) -> list[di
                      "_identity": name if guest else r["user_id"], "was_out": True, "_key": key})
         if len(rows) >= limit:
             break
-    labels = label_namesakes(rows, name=lambda r: r["member_name"],
-                             is_guest=lambda r: r["user_id"] is None,
-                             username=lambda r: r.get("username"), guest_mark="")
-    return [{**r, "label": label} for r, label in zip(rows, labels)]
+    return [{**r, "label": name_of(chat_id, r)} for r in rows]
 
 
 @db.atomic
@@ -3179,7 +3210,7 @@ def charge_tier(chat_id: int, rollcall_id: int, tier_name: str, members: list[di
             mark_penalty(chat_id, tier["name"], m["member_name"], actor_uid, actor_name,
                          rollcall_id=rollcall_id, known_identity=m.get("_identity"))
             applied.append(i)
-            names.append(m["member_name"])
+            names.append(name_of(chat_id, {**m, "user_id": m["_identity"] if isinstance(m.get("_identity"), int) else None}))
         except Exception as exc:
             errors.append((m["member_name"], exc))
     if not tier.get("is_ditch") and tier.get("late_minutes_threshold") is not None:

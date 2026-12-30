@@ -159,19 +159,19 @@ async def in_user(message):
         if result["action"] == "waitlisted" and result.get("note_only"):
             if not manager.get_shh_mode(cid):
                 from models import User
-                u = User(display_name, username, user_id, [])
+                u = User(result["user"]["name"], username, user_id, [])
                 await best_effort(bot.send_message(
                     cid, _note_line(voter_name_md(u), "WAITING", result),
                     parse_mode="Markdown"), "waitlist note", cid)
         elif result["action"] == "waitlisted":
             if not manager.get_shh_mode(cid):
                 await best_effort(bot.send_message(
-                    cid, _waitlisted_text(cid, display_name, result)),
+                    cid, _waitlisted_text(cid, result["user"]["name"], result)),
                     "waitlist notice", cid)
         elif result["action"] == "added":
             if not manager.get_shh_mode(cid):
                 from models import User
-                u = User(display_name, username, user_id, [])
+                u = User(result["user"]["name"], username, user_id, [])
                 await best_effort(bot.send_message(
                     cid,
                     _vote_line(voter_name_md(u), "IN", result),
@@ -218,7 +218,7 @@ async def out_user(message):
         # depending on whether it came from a command or a tap.
         if not manager.get_shh_mode(cid) and result["action"] != "already":
             from models import User
-            u = User(display_name, username, user_id, [])
+            u = User(result["user"]["name"], username, user_id, [])
             await best_effort(bot.send_message(
                 cid, _vote_line(voter_name_md(u), "OUT", result),
                 parse_mode="Markdown",
@@ -268,7 +268,7 @@ async def maybe_user(message):
         # depending on whether it came from a command or a tap.
         if not manager.get_shh_mode(cid):
             from models import User
-            u = User(display_name, username, user_id, [])
+            u = User(result["user"]["name"], username, user_id, [])
             await best_effort(bot.send_message(
                 cid,
                 _vote_line(voter_name_md(u), "MAYBE", result),

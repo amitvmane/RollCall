@@ -96,16 +96,17 @@ class TestNamesakesAfterRestart(IntegrationBase):
         for u in (a, b, c):
             await self.vote_in(u)
         before = _names(self.rc(0).inList)
-        self.assertEqual(before, ["Amit", "Amit (user2)", "Amit (3)"])
+        self.assertEqual(before, ["Amit (user1)", "Amit (user2)"])      # c has no username: not added
         self.mgr.reload_chat(CHAT_ID)
         self.assertEqual(_names(self.rc(0).inList), before)
 
-    async def test_the_guest_label_survives_a_reload_without_a_username(self):
-        u = {**USERS[0], "first_name": "Amit", "username": None}
+    async def test_a_guest_and_a_member_read_the_same_after_a_reload(self):
+        u = {**USERS[0], "first_name": "Amit"}
         await self.start_rc()
-        await self.vote_in(u)
         await self.set_in_for(self.msg("/sif Amit", ADMIN_USER))
+        await self.vote_in(u)
         before = _names(self.rc(0).inList)
+        self.assertEqual(before, ["Amit", "Amit (user1)"])
         self.mgr.reload_chat(CHAT_ID)
         self.assertEqual(_names(self.rc(0).inList), before)
 
@@ -269,8 +270,9 @@ class TestGuestSharingAMembersName(IntegrationBase):
     async def test_guest_marked_out_was_not_in_because_a_namesake_is(self):
         from services.proxy import set_out_for
         await self.start_rc()
+        await set_out_for(CHAT_ID, 1, "A", "Amit")
         await self.vote_in({**USERS[0], "first_name": "Amit"})
-        res = await set_out_for(CHAT_ID, 1, "A", "Amit")
+        res = await set_out_for(CHAT_ID, 1, "A", "Amit", "a note")
         self.assertFalse(res["was_in"])
 
     async def test_a_vote_for_a_member_is_logged_under_its_rollcall(self):

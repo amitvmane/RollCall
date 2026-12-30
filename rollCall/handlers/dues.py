@@ -594,7 +594,7 @@ async def settle_collector_upi_callback(call):
             await _hub.show(cid, mid, "card", rollcall_id)
             return
         await bot.answer_callback_query(call.id)
-        name = _esc_md(row.get("collector_name") or "the collector")
+        name = _esc_md(dues_svc.collector_label(cid, row) or "the collector")
         await _hub.ask(cid, mid, f"💳 *Where should players pay {name}?*\n\n"
                                  f"Reply here with {name}'s UPI id, like `name@okbank`. "
                                  "Players will send their share of this game there.\n\n"
@@ -2529,7 +2529,7 @@ async def adjust_dues(message):
 
         sign = "+" if r["amount"] > 0 else "−"
         lines = [
-            f"🧾 *Dues adjusted* — {_esc_md(r['member_name'])}",
+            f"🧾 *Dues adjusted* — {_esc_md(dues_svc.name_of(cid, r))}",
             f"{sign}{_money.fmt(cid, abs(r['amount']))} · {_esc_md(r['reason'])}",
             f"Balance now: *{_money.fmt(cid, r['balance'])}*",
         ]

@@ -376,14 +376,16 @@ class TestNamesakesToldApart(_Review):
 
     AMIT1 = {"id": 501, "first_name": "Amit", "last_name": None, "username": "amit_k"}
     AMIT2 = {"id": 502, "first_name": "amit", "last_name": None, "username": None}
-    AMIT3 = {"id": 503, "first_name": "Amit", "last_name": None, "username": None}
+    AMIT3 = {"id": 503, "first_name": "Amit", "last_name": None, "username": "amit_s"}
 
     async def _namesake_game(self):
         await self.toggle_ghost_tracking(self.msg("/toggle_ghost_tracking on", ADMIN_USER))
         await self.start_rc("Sunday")
+        # The guest and the Amit without a username are there first or not at all.
+        await self.set_in_for(self.msg("/sif AMIT", ADMIN_USER))
         for u in (self.AMIT1, self.AMIT2, self.AMIT3, A):
             await self.vote_in(u)
-        await self.set_in_for(self.msg("/sif AMIT", ADMIN_USER))
+        self.assertNotIn(self.AMIT2["id"], [u.user_id for u in self.rc(0).inList])
         await self.end_roll_call(self.msg("/erc played", ADMIN_USER))
         self.rc_id = _last_rc_id()
 
@@ -402,7 +404,7 @@ class TestNamesakesToldApart(_Review):
         await self._namesake_game()
         await self._tap(f"ghost_yes_{self.rc_id}")
         labels = [t for t in self._buttons() if "mit" in t.lower()]
-        self.assertEqual(sorted(labels), sorted(["Amit (amit_k)", "amit (1)", "Amit (2)", "AMIT (guest)"]))
+        self.assertEqual(sorted(labels), sorted(["Amit (amit_k)", "Amit (amit_s)", "AMIT (guest)"]))
         self.assertIn(A["first_name"], self._buttons())
 
     async def test_closing_summary_names_them_without_a_tag(self):
@@ -423,8 +425,8 @@ class TestNamesakesToldApart(_Review):
         tier = db.get_penalty_tiers(CHAT_ID)[0]
         _, kb = _player_view(session, tier)
         texts = [b.text for b in kb.keyboard]
-        for want in ("Amit (amit_k)", "amit (1)", "Amit (2)", "AMIT (guest)"):
+        for want in ("Amit (amit_k)", "Amit (amit_s)", "AMIT (guest)"):
             self.assertIn(want, texts)
         # The recorded name is untouched — the label is only for the button.
-        self.assertEqual({m["member_name"] for m in session.members if m["_identity"] in (501, 502, 503)},
-                         {"Amit", "amit"})
+        self.assertEqual({m["member_name"] for m in session.members if m["_identity"] in (501, 503)},
+                         {"Amit"})

@@ -62,3 +62,57 @@ def member_username(chat_id: int, row: dict, uid_key: str = "user_id") -> Option
     import db
     info = db.get_member_display_info(chat_id, int(uid)) or {}
     return info.get("username")
+
+
+_people_cache: dict = {}
+
+
+def person_label(chat_id: int, user_id, name: Optional[str]) -> str:
+    """One person's label for the whole group, the same on every dues screen
+    and message: their name, or, when a member or a guest with dues has it
+    too, "Amit (amit_k)" / "Amit (1)" / "Amit (guest)". (label_namesakes only
+    knows the list in hand, so its (1) and (2) could swap between two.)"""
+    import db
+    name = (name or "").strip() or "?"
+    seq, held = db.write_seq(), _people_cache.get(chat_id)
+    if held is None or held[0] != seq:
+        held = (seq, *_people(chat_id))
+        _people_cache[chat_id] = held
+        while len(_people_cache) > 64:
+            _people_cache.pop(next(iter(_people_cache)))
+    _, members, guests = held
+    key = name.casefold()
+    same = members.get(key, {})
+    if user_id is None:
+        return f"{name} (guest)" if same else name
+    if key not in guests and not set(same) - {user_id}:
+        return name
+    handle = same[user_id] if user_id in same else member_username(chat_id, {"user_id": user_id})
+    if handle:
+        return f"{name} ({handle.lstrip('@')})"
+    bare = sorted({u for u, h in same.items() if not h} | {user_id})
+    return f"{name} ({bare.index(user_id) + 1})" if len(bare) > 1 else name
+
+
+def _people(chat_id: int) -> tuple[dict, set]:
+    """({name: {user id: username}} of members and of anyone else with dues,
+    {names of guests with dues}), names casefolded. A guest name merged with
+    a member is that member, not a namesake."""
+    import db
+    from services.identity import get_canonical_map
+    links = get_canonical_map(chat_id)
+    members: dict = {}
+    guests: set = set()
+    known = set()
+    for r in db.get_member_names_for_labels(chat_id):
+        known.add(r["user_id"])
+        members.setdefault((r["first_name"] or "").strip().casefold(), {})[r["user_id"]] = r["username"]
+    for r in db.get_dues_people(chat_id):
+        n = (r["member_name"] or "").strip().casefold()
+        if r["user_id"] is None:
+            to = links.get(n) or {"kind": "proxy", "proxy_name": n}
+            if to["kind"] != "user":
+                guests.add((to["proxy_name"] or "").strip().casefold())
+        elif r["user_id"] not in known:
+            members.setdefault(n, {})[r["user_id"]] = None
+    return members, guests

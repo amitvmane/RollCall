@@ -960,7 +960,7 @@ async def closures(
             break
         out.append({"rollcall_id": c["rollcall_id"], "title": dues_svc.game_name(chat_id, c.get("title"), c["rollcall_id"]),
                     "per_head": c.get("per_head") or 0, "in_count": c.get("in_count") or 0,
-                    "collector_name": c.get("collector_name"),
+                    "collector_name": dues_svc.collector_label(chat_id, c),
                     "paid_to": dues_svc.game_addresses(chat_id, c)["game"],
                     "closed_at": str(c.get("closed_at") or c.get("created_at") or "")[:16] or None})
     return {"closures": out}

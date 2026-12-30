@@ -259,7 +259,7 @@ class TestMoveToIn(_Base):
         from services import admin as admin_svc
         await self.start_rc()
         a = {"id": 501, "first_name": "Rahul", "last_name": None, "username": None}
-        b = {"id": 502, "first_name": "Rahul", "last_name": None, "username": None}
+        b = {"id": 502, "first_name": "Rahul", "last_name": None, "username": "rahul_b"}
         await self.vote_in(a)
         await self.vote_in(b)
         admin_svc.set_user_status(CHAT_ID, 0, "", "out", ADMIN_USER["id"], "Admin", user_id=502)

@@ -6380,6 +6380,22 @@ def get_active_members(chat_id: int) -> List[Dict]:
         return []
 
 
+def get_member_names_for_labels(chat_id: int) -> List[Dict]:
+    """Every member the group has had: user_id, first_name, username."""
+    ph = "%s" if db_type == "postgresql" else "?"
+    with _cursor() as cursor:
+        cursor.execute(f"SELECT user_id, first_name, username FROM chat_members WHERE chat_id = {ph}", (chat_id,))
+        return [dict(r) for r in cursor.fetchall()]
+
+
+def get_dues_people(chat_id: int) -> List[Dict]:
+    """Everybody the dues ledger names: user_id (None: a guest), member_name."""
+    ph = "%s" if db_type == "postgresql" else "?"
+    with _cursor() as cursor:
+        cursor.execute(f"SELECT DISTINCT user_id, member_name FROM dues_entries WHERE chat_id = {ph}", (chat_id,))
+        return [dict(r) for r in cursor.fetchall()]
+
+
 def get_member_display_info(chat_id: int, user_id: int) -> Optional[Dict]:
     """Return {'first_name': ..., 'username': ...} for a verified user in a chat, or None.
 
@@ -7860,11 +7876,9 @@ def get_all_dues_balances(chat_id: int, nonzero_only: bool = False) -> List[Dict
                 row["member_name"] = _member_display_name(chat_id, row["user_id"])
         # "label": what lists show — two people with one name told apart
         # (utils.names). member_name stays the name entries are keyed by.
-        from utils.names import label_namesakes, member_username
-        for row, lab in zip(result, label_namesakes(
-                result, name=lambda r: r["member_name"], is_guest=lambda r: r["user_id"] is None,
-                username=lambda r: member_username(chat_id, r))):
-            row["label"] = lab
+        from utils.names import person_label
+        for row in result:
+            row["label"] = person_label(chat_id, row["user_id"], row["member_name"])
         if nonzero_only:
             result = [r for r in result if (r["balance"] or 0) != 0]
         result.sort(key=lambda r: r["balance"] or 0, reverse=True)

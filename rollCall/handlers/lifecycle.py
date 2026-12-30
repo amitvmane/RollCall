@@ -25,7 +25,7 @@ from config import ADMINS
 from exceptions import (
     rollCallNotStarted, insufficientPermissions, parameterMissing, incorrectParameter,
     duplicateProxy, repeatlyName, amountOfRollCallsReached, alreadyInList,
-    rollCallClosed,
+    rollCallClosed, nameTaken,
 )
 from functions import admin_rights, roll_call_not_started
 from models import User
@@ -1116,6 +1116,9 @@ async def _cb_vote(call, cid: int, rc_number: int, rc, action: str) -> None:
             svc_result = await voting_svc.vote_out(cid, call.from_user.id, _first_name, _username, rc_number=rc_number - 1, rollcall_id=rc_id)
         else:
             svc_result = await voting_svc.vote_maybe(cid, call.from_user.id, _first_name, _username, rc_number=rc_number - 1, rollcall_id=rc_id)
+    except nameTaken as e:                  # what to do about it: worth reading, so a pop-up
+        await bot.answer_callback_query(call.id, str(e), show_alert=True)
+        return
     except alreadyInList as e:
         await bot.answer_callback_query(call.id, str(e) or "You're already in this status!")
         return

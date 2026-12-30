@@ -165,14 +165,14 @@ def _card(cid: int, rc_id: int):
         lines.append(f"🏦 The fund pays: −{m(cid, p['subsidy'])}")
     lines.append(f"👥 {m(cid, p['ground_cost'] - p['subsidy'])} ÷ {n} player{_s(n)} = *{m(cid, p['per_head'])}/head*"
                  + (f" (rounding {m(cid, p['remainder'])} → fund)" if p["remainder"] else ""))
-    came = [_esc_md(x["member_name"]) for x in p["players"] if x["came"]]
+    came = [_esc_md(x["label"]) for x in p["players"] if x["came"]]
     if came:
         lines.append(f"➕ Also played: {', '.join(came)}")
     lines.append(f"📦 Collector: {_collector(cid, p)}")
     if p["penalties"]:
         by_tier: dict = {}
         for x in p["penalties"]:
-            by_tier.setdefault((x["tier"], x["amount"]), []).append(_esc_md(x["member_name"]))
+            by_tier.setdefault((x["tier"], x["amount"]), []).append(_esc_md(x["label"]))
         lines += [f"⚠️ {_esc_md(t)} {m(cid, a)}: {', '.join(who)}" for (t, a), who in by_tier.items()]
     elif tiers:
         lines.append("⚠️ Penalties: none")
@@ -340,9 +340,9 @@ def _game(cid: int, rc_id):
              + (f", the fund paid {m(cid, c['subsidy'])}" if c.get("subsidy") else ""),
              f"👥 {n} player{_s(n)}, {m(cid, c.get('per_head') or 0)} each"]
     if c.get("collector_name"):
-        lines.append(f"📦 Collector: {_esc_md(c['collector_name'])}"
+        lines.append(f"📦 Collector: {_esc_md(dues_svc.collector_label(cid, c))}"
                      + (" (paid the ground)" if c.get("collector_paid_ground") else ""))
-    lines += money_lines(cid, dues_svc.game_addresses(cid, c), c.get("collector_name"))
+    lines += money_lines(cid, dues_svc.game_addresses(cid, c), dues_svc.collector_label(cid, c))
     kb = InlineKeyboardMarkup(row_width=2)
     if n:
         kb.row(_btn("➕ Someone else played", f"played_l:{c['rollcall_id']}:0:g"))

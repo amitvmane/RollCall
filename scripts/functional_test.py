@@ -855,6 +855,8 @@ async def phase_remaining_surface():
     out = await feed("/set_status Bob out", ALICE)
     record("/set_status changes a member's vote", bool(out))
 
+    out = await feed(f"/sif {BOB[1]}", ALICE)
+    record("/sif refuses the name of somebody on the list", "different name" in text_of(out))
     await feed("/sif Zubin", ALICE)
     out = await feed("/split Zubin", ALICE)
     record("/split lists a guest's games", "games on record" in text_of(out))

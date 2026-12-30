@@ -34,7 +34,7 @@ from db import (
     upsert_chat_member,
 )
 
-from .common import (clean_comment, record_promotion_stats, resolve_rollcall_ref,
+from .common import (clean_comment, known_username, record_promotion_stats, require_own_name, resolve_rollcall_ref,
                      serialize_rollcall, serialize_user)
 
 
@@ -208,6 +208,8 @@ def vote_in_locked(chat_id, user_id, first_name, username=None, comment=None,
     the web vote replacing a stale guest entry with the verified member."""
     rc_number, rc = resolve_rollcall_ref(chat_id, rc_number, rollcall_id)
     first_name = _shown_name(chat_id, user_id, first_name)
+    require_own_name(chat_id, rc, user_id, first_name, username)
+    username = username or known_username(chat_id, rc, user_id, first_name)
     user = User(first_name, username, user_id, rc.allNames)
     user.comment = _note_for(user, comment, (rc.inList, rc.waitList))
 
@@ -283,6 +285,8 @@ def vote_out_locked(chat_id, user_id, first_name, username=None, comment=None,
     """vote_out's body for a caller already holding the write lock."""
     rc_number, rc = resolve_rollcall_ref(chat_id, rc_number, rollcall_id)
     first_name = _shown_name(chat_id, user_id, first_name)
+    require_own_name(chat_id, rc, user_id, first_name, username)
+    username = username or known_username(chat_id, rc, user_id, first_name)
     user = User(first_name, username, user_id, rc.allNames)
     user.comment = _note_for(user, comment, (rc.outList,))
 
@@ -364,6 +368,8 @@ def vote_maybe_locked(chat_id, user_id, first_name, username=None, comment=None,
     """vote_maybe's body for a caller already holding the write lock."""
     rc_number, rc = resolve_rollcall_ref(chat_id, rc_number, rollcall_id)
     first_name = _shown_name(chat_id, user_id, first_name)
+    require_own_name(chat_id, rc, user_id, first_name, username)
+    username = username or known_username(chat_id, rc, user_id, first_name)
     user = User(first_name, username, user_id, rc.allNames)
     user.comment = _note_for(user, comment, (rc.maybeList,))
 

@@ -3197,6 +3197,39 @@ async function _syncPushGuestName(){
   }catch(_){}
 }
 
+// ── A new version of this page ──────────────────────────────────────────────
+// Opening the app always loads the newest page. But a phone keeps an installed
+// app in memory for days, so coming back to it showed the old one until it was
+// closed (or the shortcut deleted). On coming back, and now and then while
+// open, ask which version is live; the server's number moves only when this
+// page's own files changed (api/asset_version.app_build). Never reloads by
+// itself: somebody may be typing.
+const _APP_BUILD=document.querySelector('meta[name="app-build"]')?.content||"";
+const UPDATE_LATER_MS=3600000;
+let _updateAsked=0,_updateLater=0;
+async function _checkForUpdate(){
+  if(!_APP_BUILD||document.visibilityState!=="visible"||Date.now()-_updateAsked<30000)return;
+  _updateAsked=Date.now();
+  try{
+    const r=await fetch("/api/v1/web/app-build",{cache:"no-store",signal:AbortSignal.timeout(5000)});
+    if(!r.ok)return;
+    const{build}=await r.json();
+    const isNew=!!build&&build!==_APP_BUILD;
+    $("update-bar").classList.toggle("hidden",!isNew||Date.now()-_updateLater<UPDATE_LATER_MS);
+  }catch(_){}      // offline: next time
+}
+window.updateNow=function(){
+  const b=document.querySelector("#update-bar .update-now");
+  if(b){b.disabled=true;b.textContent="Updating…";}
+  location.reload();
+};
+window.updateLater=function(){_updateLater=Date.now();$("update-bar").classList.add("hidden");};
+document.addEventListener("visibilitychange",_checkForUpdate);
+window.addEventListener("pageshow",e=>{if(e.persisted)_checkForUpdate();});
+window.addEventListener("online",_checkForUpdate);
+setInterval(_checkForUpdate,600000);
+_checkForUpdate();
+
 // ── PWA: service worker + push notifications ───────────────────────────────
 let _swReg = null;
 

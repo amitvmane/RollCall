@@ -3,7 +3,7 @@
 
 // Bump on any change to the caching strategy below. Note this is NOT the only
 // thing that ships new code any more — see the fetch handler.
-const CACHE = "rc-v8";   // v8: code cached under its path, without the ?v= content stamp
+const CACHE = "rc-v9";   // v9: the offline page is refreshed on every visit, like the code
 // /shared/ is outside this worker's scope, but a controlled page's
 // subresources still pass through it — and without these the offline shell
 // renders with no theme tokens at all.
@@ -94,7 +94,14 @@ self.addEventListener("fetch", e => {
   // network error instead of anything of ours.
   if (e.request.mode === "navigate") {
     e.respondWith(
-      fetch(e.request).catch(async () =>
+      fetch(e.request).then(r => {
+        // Kept in step with app.js, or offline an old page runs new code.
+        if (r.ok && !r.redirected && /^\/web\/(group\/|join\/|index\.html$|$)/.test(url.pathname)) {
+          const clone = r.clone();
+          caches.open(CACHE).then(c => c.put("/web/", clone));
+        }
+        return r;
+      }).catch(async () =>
         (await caches.match("/web/")) || (await caches.match(e.request)) ||
         new Response(
           "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>" +

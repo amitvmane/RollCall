@@ -409,6 +409,17 @@ async def web_release() -> dict:
 
 
 @router.get(
+    "/web/app-build",
+    summary="The version of the web page's own files; an open app compares it with its own",
+    include_in_schema=False,
+)
+async def web_app_build(response: Response) -> dict:
+    from api import asset_version
+    response.headers["Cache-Control"] = "no-store"
+    return {"build": asset_version.app_build()}
+
+
+@router.get(
     "/web/owner/app-usage",
     summary="App owner only: how every group uses the app outside the chat",
     include_in_schema=False,

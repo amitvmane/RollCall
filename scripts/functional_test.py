@@ -444,6 +444,10 @@ async def phase_dues():
     out = await feed("/dues_nudges on", ALICE)
     record("/dues_nudges on responds", bool(out))
 
+    out = await feed("/dues_record", ALICE)
+    record("/dues_record posts the record file, or says there is nothing yet", bool(out))
+    out = await feed("/dues_record sideways", ALICE)
+    record("/dues_record explains its options", "email off" in text_of(out))
     out = await feed("/dues_report weekly", ALICE)
     record("/dues_report weekly responds", bool(out))
 

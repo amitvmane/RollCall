@@ -7392,7 +7392,7 @@ def _as_ledger_ts(ts: str) -> str:
 
 # ── Money rows: whole rupees before 2026-12-27, paise after (money.py) ────────
 
-_CLOSURE_MONEY = ("ground_cost", "subsidy", "per_head", "rounding_step", "remainder")
+CLOSURE_MONEY = ("ground_cost", "subsidy", "per_head", "rounding_step", "remainder")
 
 
 def _paise_mark(chat_id: int):
@@ -7426,7 +7426,7 @@ def _money_rows(rows, fields=("amount",)) -> List[Dict]:
 
 
 def _closure_row(row) -> Optional[Dict]:
-    return _money_rows([row], _CLOSURE_MONEY)[0] if row else None
+    return _money_rows([row], CLOSURE_MONEY)[0] if row else None
 
 
 def create_game_closure(
@@ -7586,7 +7586,7 @@ def get_game_closures(chat_id: int) -> List[Dict]:
     with _cursor() as cursor:
         ph = "%s" if db_type == "postgresql" else "?"
         cursor.execute(f"SELECT * FROM game_closures WHERE chat_id = {ph} ORDER BY id", (chat_id,))
-        return _money_rows(cursor.fetchall(), _CLOSURE_MONEY)
+        return _money_rows(cursor.fetchall(), CLOSURE_MONEY)
 
 
 def get_latest_game_closure(chat_id: int) -> Optional[Dict]:
@@ -8748,6 +8748,66 @@ def get_last_admin_actor(chat_id: int) -> Optional[Dict]:
     except Exception:
         logging.exception("get_last_admin_actor failed")
         return None
+
+
+# ── The dues record (services/dues_record) ────────────────────────────────────
+# These raise instead of answering "nothing": an empty record would look like a
+# group without dues.
+
+def get_dues_chat_ids() -> List[int]:
+    """Every group with dues switched on."""
+    on = "TRUE" if db_type == "postgresql" else "1"
+    with _cursor() as cursor:
+        cursor.execute(f"SELECT chat_id FROM chats WHERE dues_enabled = {on}")
+        return [r[0] for r in cursor.fetchall()]
+
+
+def money_counts() -> Dict[int, tuple]:
+    """{chat_id: (dues entries, fund entries)}; rows are only ever added."""
+    counts: Dict[int, list] = {}
+    with _cursor() as cursor:
+        for i, table in enumerate(("dues_entries", "fund_transactions")):
+            cursor.execute(f"SELECT chat_id, COUNT(*) FROM {table} GROUP BY chat_id")
+            for r in cursor.fetchall():
+                counts.setdefault(r[0], [0, 0])[i] = r[1]
+    return {c: tuple(n) for c, n in counts.items()}
+
+
+def get_all_money_rows(chat_id: int) -> tuple:
+    """(dues entries, fund transactions) of a group, oldest first."""
+    out = []
+    with _cursor() as cursor:
+        for table in ("dues_entries", "fund_transactions"):
+            cursor.execute(f"SELECT * FROM {table} WHERE chat_id = {ph()} ORDER BY id", (chat_id,))
+            out.append(_money_rows(cursor.fetchall()))
+    return tuple(out)
+
+
+def get_games_for_record(chat_id: int, every: bool = False) -> List[Dict]:
+    """The games with money on them (every: all of the group's), oldest first:
+    [{id, title, created_at, closure or None}]."""
+    with _cursor() as cursor:
+        cursor.execute(f"SELECT * FROM game_closures WHERE chat_id = {ph()}", (chat_id,))
+        closed = {c["rollcall_id"]: c for c in _money_rows(cursor.fetchall(), CLOSURE_MONEY)}
+        only = "" if every else (
+            f" AND (id IN (SELECT rollcall_id FROM dues_entries WHERE chat_id = {ph()}) OR id IN "
+            f"(SELECT rollcall_id FROM fund_transactions WHERE chat_id = {ph()}) OR id IN "
+            f"(SELECT rollcall_id FROM game_closures WHERE chat_id = {ph()}))")
+        cursor.execute(f"SELECT id, title, created_at FROM rollcalls WHERE chat_id = {ph()}{only} ORDER BY id",
+                       (chat_id,) * (1 if every else 4))
+        return [{**dict(r), "closure": closed.get(r["id"])} for r in cursor.fetchall()]
+
+
+def restore_money_rows(chat_id: int, dues: list, fund: list, closures: list) -> None:
+    """Append rows read from a dues record with their own dates and authors.
+    For scripts/restore_dues_record.py only: no webhook, nothing updated."""
+    mark = _paise_mark(chat_id)
+    with _cursor(commit=True) as cursor:
+        for table, rows in (("dues_entries", dues), ("fund_transactions", fund), ("game_closures", closures)):
+            for row in rows:
+                row = {"chat_id": chat_id, **row, "paise": mark}
+                cursor.execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join([ph()] * len(row))})",
+                               tuple(row.values()))
 
 
 def get_all_chat_ids_with_dues() -> List[int]:

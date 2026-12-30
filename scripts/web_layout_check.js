@@ -2196,7 +2196,7 @@ const WIDTHS = [
                   payees: [{ amount: 7143, upi: "old@okaxis", receiver_uid: null, receiver_name: null, to: "the group" }] }],
         dues_self_paid_mode: "auto" });
       if (/\/dues\/fund$/.test(u)) return json(req, { fund_balance: 50000 });
-      if (/\/dues\/settings$/.test(u)) return json(req, { upi_vpa: "group@upi", treasury_upi: "fund@ybl", weekly_nudge: true, dues_round_step: 1, dues_self_paid_mode: "auto", currency: { code: "INR", symbol: "₹", decimals: 2 } });
+      if (/\/dues\/settings$/.test(u)) return json(req, { upi_vpa: "group@upi", treasury_upi: "fund@ybl", weekly_nudge: true, dues_record: true, dues_record_email: false, dues_round_step: 1, dues_self_paid_mode: "auto", currency: { code: "INR", symbol: "₹", decimals: 2 } });
       if (/\/dues\/summary$/.test(u)) return json(req, { fund_balance: 50000, balances: [
         { member_name: "Amit", balance: 22143, user_id: 1 }, { member_name: "Ravi K", balance: 15000, user_id: null },
         { member_name: "Sam", balance: -5000, user_id: 4, why: "paid ₹300 when ₹250 was owed, 27 Dec" }], games: [
@@ -2437,6 +2437,7 @@ const WIDTHS = [
       await p.evaluate(() => { window.editTier(0); document.getElementById("tier-amount").value = "80"; window.saveTier(); });
       await wait(400);
       await p.evaluate(() => { const t = document.getElementById("settings-weekly_report"); t.checked = true; t.dispatchEvent(new Event("change", { bubbles: true })); });
+      await p.evaluate(() => { const t = document.getElementById("settings-dues_record_email"); t.checked = true; t.dispatchEvent(new Event("change", { bubbles: true })); });
       await wait(300);
       await p.evaluate(() => { document.getElementById("import-text").value = "Zara 300"; window.importDues(); window.loadFundHistory(); });
       await wait(700);
@@ -2453,6 +2454,7 @@ const WIDTHS = [
       const tier = sent("/tiers/late15")[0], add = sent("/add-adhoc")[0];
       if (tier?.amount !== 8000 || tier?.late_minutes_threshold !== 15) failures.push(`dues settings: saving a penalty sent ${JSON.stringify(tier)}`);
       if (!sent("/settings").some(b => b.weekly_report === true)) failures.push("dues settings: the Sunday balances switch sent nothing");
+      if (!sent("/settings").some(b => b.dues_record_email === true)) failures.push("dues settings: the record email switch sent nothing");
       if (sent("/import").map(b => b.preview).join() !== "true,false") failures.push(`dues settings: import sent ${JSON.stringify(sent("/import"))}`);
       if (add?.rollcall_id !== 37 || add?.user_id !== 9) failures.push(`dues: add player sent ${JSON.stringify(add)}`);
       if (sent("/new-season")[0]?.zero_fund !== true) failures.push(`dues: new season sent ${JSON.stringify(sent("/new-season"))}`);

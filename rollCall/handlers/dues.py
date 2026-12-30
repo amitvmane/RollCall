@@ -2227,6 +2227,39 @@ async def dues_export(message):
         await reply_error(message, e)
 
 
+# ── /dues_record — the file the dues can be rebuilt from ─────────────────────
+
+@bot.message_handler(func=lambda m: _cmd(m.text) == "/dues_record")
+async def dues_record(message):
+    """/dues_record — post the group's record file now;
+    on|off — keep one in this chat; email|email off — send it to me weekly."""
+    try:
+        from services import dues_record as record
+        if await admin_rights(message, manager) is False:
+            raise insufficientPermissions("Admin only: /dues_record")
+        cid, who = message.chat.id, message.from_user
+        _require_dues_enabled(cid)
+        sub = " ".join(_parse_args(message.text)).lower()
+        if sub in ("email", "email off"):
+            record.set_mail(cid, who.id, sub == "email")
+            await bot.send_message(cid, "📧 You'll get the dues record by email on Sunday evenings, when money moved."
+                                   if sub == "email" else "📧 No more dues record emails for you.")
+            return
+        if sub not in ("", "on", "off"):
+            raise incorrectParameter("Use /dues_record, or add on, off, email or email off.")
+        if sub:
+            record.set_on(cid, sub == "on", who.id, who.first_name or "Admin")
+        if not record.is_on(cid):
+            await bot.send_message(cid, "📒 The dues record isn't kept in this chat (it still goes to the server's "
+                                        "backup folder). Switch it on with /dues_record on.")
+        elif not any(_db.money_counts().get(cid, (0, 0))):
+            await bot.send_message(cid, "📒 No dues recorded yet. The record file starts with the first one.")
+        else:
+            await record.publish(cid, again=True)
+    except Exception as e:
+        await reply_error(message, e)
+
+
 # ── /card — match-day card ────────────────────────────────────────────────────
 
 @bot.message_handler(func=lambda m: _cmd(m.text) == "/card")

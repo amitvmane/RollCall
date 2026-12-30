@@ -97,7 +97,8 @@ def enabled() -> bool:
                 and os.environ.get("WEB_BASE_URL", "").strip())
 
 
-def _send_blocking(to: str, subject: str, text: str, headers: Optional[dict] = None) -> None:
+def _send_blocking(to: str, subject: str, text: str, headers: Optional[dict] = None,
+                   attachment: Optional[tuple] = None) -> None:
     host = os.environ["SMTP_HOST"].strip()
     port = int(os.environ.get("SMTP_PORT", "587") or 587)
     user = os.environ.get("SMTP_USER", "").strip()
@@ -115,6 +116,8 @@ def _send_blocking(to: str, subject: str, text: str, headers: Optional[dict] = N
     for k, v in (headers or {}).items():
         msg[k] = v
     msg.set_content(text)
+    if attachment:                  # (file name, bytes) of a CSV
+        msg.add_attachment(attachment[1], maintype="text", subtype="csv", filename=attachment[0])
     # A verifying TLS context. smtplib's own default for starttls() does NOT
     # check the server's certificate, so anyone on the path could read every
     # sign-in link.
@@ -136,11 +139,12 @@ def _send_blocking(to: str, subject: str, text: str, headers: Optional[dict] = N
             pass
 
 
-async def send_mail(to: str, subject: str, text: str, headers: Optional[dict] = None) -> None:
-    """Send one plain-text email. Off the event loop — SMTP is blocking."""
+async def send_mail(to: str, subject: str, text: str, headers: Optional[dict] = None,
+                    attachment: Optional[tuple] = None) -> None:
+    """Send one plain-text email, with one CSV file if given. Off the event loop — SMTP is blocking."""
     if not enabled():
         raise EmailNotConfigured("Email sign-in isn't set up on this server.")
-    await asyncio.to_thread(_send_blocking, to, subject, text, headers)
+    await asyncio.to_thread(_send_blocking, to, subject, text, headers, attachment)
 
 
 # ── Codes ─────────────────────────────────────────────────────────────────────

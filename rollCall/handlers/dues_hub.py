@@ -370,11 +370,15 @@ def _undo(cid: int, rc_id):
 
 _TOGGLES = (("nudge", "weekly_nudge", "Sunday reminder"),
             ("report", "weekly_report", "Sunday balances"),
+            ("record", None, "Dues record file"),
             ("rotate", "collector_rotation", "Take turns collecting"),
             ("self", None, "Members mark themselves paid"))
 
 
-def _is_on(s: dict, key: str, field: str | None) -> bool:
+def _is_on(cid: int, s: dict, key: str, field: str | None) -> bool:
+    if key == "record":
+        from services import dues_record
+        return dues_record.is_on(cid)
     return s["dues_self_paid_mode"] == "auto" if key == "self" else bool(s[field])
 
 
@@ -394,7 +398,7 @@ def _settings(cid: int, _arg):
         kb.row(_btn("💳 Game UPI", "dueshub:upi:group"), _btn("🏦 Fines UPI", "dueshub:upi:fund"))
     kb.row(_btn("⚠️ Penalties", "dueshub:pen"), _btn("🔔 Remind now", "dueshub:remind"))
     for key, field, label in _TOGGLES:
-        on = _is_on(s, key, field)
+        on = _is_on(cid, s, key, field)
         kb.row(_btn(f"{'✅' if on else '◻'} {label}", f"dueshub:set:{key}:{0 if on else 1}"))
     _home_row(kb)
     return "\n".join(lines), kb
@@ -518,6 +522,9 @@ def _apply_setting(cid: int, key: str, on: bool, user) -> None:
     name = user.first_name or user.username or "Admin"
     if key in ("nudge", "report"):
         dues_svc.set_weekly(cid, key, on, user.id, name)
+    elif key == "record":
+        from services import dues_record
+        dues_record.set_on(cid, on, user.id, name)
     elif key == "rotate":
         dues_svc.set_collector_rotation(cid, on)
         db.log_admin_action(cid, user.id, name, "collector_rotation", details="on" if on else "off")

@@ -1276,6 +1276,24 @@ COMMANDS = [
         ),
     },
     {
+        "name": "dues_record", "aliases": [], "scope": "admin", "category": "Dues & Fund",
+        "menu": False,  # typed-only; switch in /dues → Settings
+        "args": "[on | off | email | email off]", "sample": "/dues_record",
+        "summary": "The file your dues can be rebuilt from if the bot is ever lost",
+        "details": (
+            "One file with every balance, payment, penalty and fund entry. It opens in "
+            "Excel or Google Sheets, so you always know who owes what, bot or no bot.\n\n"
+            "It is on for every group with dues: one silent message a week, posted when "
+            "money first moves and updated in place a few minutes after every change.\n\n"
+            "• /dues_record — post it now\n"
+            "• /dues_record on | off — keep it in this chat or not\n"
+            "• /dues_record email — also email it to you on Sundays (needs an email "
+            "linked to your account; 'email off' stops it)\n\n"
+            "Also on the web page: Dues → Manage dues → Settings → Records. If the data "
+            "is ever lost, the server's owner puts it back with scripts/restore_dues_record.py."
+        ),
+    },
+    {
         "name": "dues_report", "aliases": ["dr"], "scope": "admin", "category": "Dues & Fund",
         "menu": False,  # typed-only; reachable from the /dues hub
         "args": "[weekly|off]", "sample": "/dues_report weekly",

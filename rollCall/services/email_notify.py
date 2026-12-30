@@ -274,11 +274,11 @@ async def deliver_due(budget_seconds: float = 20) -> int:
             logging.warning("[email_notify] hourly cap reached — the rest wait")
             return 0
         cursor.execute(
-            f"SELECT id, principal_id, email, subject, body, attempts, tag FROM email_outbox "
+            f"SELECT id, principal_id, email, subject, body, attempts, tag, chat_id FROM email_outbox "
             f"WHERE status='pending' AND next_attempt<={ph} ORDER BY id LIMIT {ph}",
             (now, min(BATCH, room)))
         rows = [dict(r) if isinstance(r, dict) else dict(zip(
-            ("id", "principal_id", "email", "subject", "body", "attempts", "tag"), r))
+            ("id", "principal_id", "email", "subject", "body", "attempts", "tag", "chat_id"), r))
             for r in cursor.fetchall()]
     sent = 0
     deadline = time.monotonic() + budget_seconds
@@ -294,10 +294,13 @@ async def deliver_due(budget_seconds: float = 20) -> int:
                 cursor.execute(f"UPDATE email_outbox SET status='skipped' WHERE id={ph}", (r["id"],))
             continue
         try:
+            from services import dues_record
+            with_file = ({"attachment": dues_record.attachment(int(r["chat_id"]))}
+                         if r.get("tag") == dues_record.MAIL_TAG else {})       # made now, not stored
             await send_mail(r["email"], r["subject"], r["body"], headers={
                 "List-Unsubscribe": f"<{unsubscribe_url(r['principal_id'])}>",
                 "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
-            })
+            }, **with_file)
             with db._cursor(commit=True) as cursor:
                 cursor.execute(f"UPDATE email_outbox SET status='sent', attempts=attempts+1, "
                                f"next_attempt={ph}, last_error=NULL WHERE id={ph}", (int(time.time()), r["id"]))

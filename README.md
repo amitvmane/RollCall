@@ -223,7 +223,7 @@ Postgres deployments keep their data in the `pgdata` Docker volume instead;
 
 ## Backups & Recovery
 
-Three layers, all driven from the Makefile. Full walkthrough in
+Four layers; the first three are driven from the Makefile. Full walkthrough in
 [docs/SETUP.md](docs/SETUP.md#step-6--set-up-backups).
 
 | Layer | What runs | When | Retention |
@@ -231,6 +231,19 @@ Three layers, all driven from the Makefile. Full walkthrough in
 | **Local snapshots** | `db-backup` sidecar — `sqlite3 .backup` + gzip into `$DATA_DIR/backups/` | On start, then every `BACKUP_INTERVAL_SECONDS` (default 24h) | `BACKUP_RETENTION_DAYS`, default 7 |
 | **Off-site copies** | `backup-sync` sidecar — `rclone copy` to any remote | On start, then hourly | **Forever** — `copy` never deletes, so local pruning doesn't propagate |
 | **Staleness alarm** | `make backup-check` | Whenever you run it — put it in cron | Exits 1 if newest is missing, >48h old, or truncated |
+
+| **Dues record** | The bot — each group's whole dues ledger as one CSV: in the group's own chat, in `$DATA_DIR/backups/dues/`, and by email to admins who ask | A few minutes after money moves | A new file each week; Telegram keeps them all, the folder the last 8 |
+
+**Rebuilding dues from a dues record** (server and backups gone: download the
+file from the group's chat, with the bot stopped):
+
+```bash
+docker compose run --rm --entrypoint python rollcall-bot /app/scripts/restore_dues_record.py /app/data/dues-record.csv           # what it would add
+docker compose run --rm --entrypoint python rollcall-bot /app/scripts/restore_dues_record.py /app/data/dues-record.csv --apply   # add it
+```
+
+It adds only what the database is missing, so it also fills the days between an
+older backup and the loss. It never changes or removes an entry.
 
 Both sidecars restart with `make up`. `make status` reports snapshot age and
 whether off-site sync is actually running.
@@ -397,6 +410,7 @@ entries, never deletes, and every money mutation is announced in the chat.
 | `/dues` | | Everything about dues in one message that changes as you tap: settle, who owes, money, settings |
 | `/dues_snapshot` / `/dues_export` | `/ds` `/de` | Group snapshot / CSV export |
 | `/fund` `/fund_history` `/fund_topup` `/log_expense` | | Group fund (penalties + rounding accumulate here) |
+| `/dues_record [on\|off\|email]` | | The dues record: one file with every balance and entry, kept up to date in the chat, to rebuild the dues from if the bot is ever lost |
 | `/dues_report weekly\|off` | `/dr` | Auto-post a snapshot every Sunday evening |
 | `/new_season` | `/dues_reset` | Season reset — zero all balances via compensating entries, fund carry/zero choice, history preserved |
 | `/dues_setup` | | Re-open the guided setup status card |
@@ -417,7 +431,8 @@ entries, never deletes, and every money mutation is announced in the chat.
 | What I owe, whom to pay, QR, "I've paid" | settled game's post, `/my_dues` | Dues tab | `dues.posted` webhook |
 | Who still owes, by person or by game; mark one game paid | "Who still owes" post, `/dues` → Who owes | Manage dues → To do | — |
 | Settle a game, penalties, someone else played | `/dues` → Settle | Manage dues → Settle | — |
-| Fund, balances, export | `/dues` → Money | Manage dues → Money | — |
+| Fund, balances | `/dues` → Money | Manage dues → Money | — |
+| Dues record, balances as CSV | `/dues_record`, `/dues_export` | Manage dues → Settings → Records | — |
 
 ### Web Access
 

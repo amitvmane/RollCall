@@ -134,6 +134,8 @@ class DuesSettingsPatchRequest(BaseModel):
     treasury_upi: Optional[str] = Field(None, description="Where penalties and fund money go; empty = the group's address", max_length=120)
     weekly_nudge: Optional[bool] = Field(None, description="Sunday reminder to everyone who owes")
     weekly_report: Optional[bool] = Field(None, description="Sunday post of all balances")
+    dues_record: Optional[bool] = Field(None, description="Keep the dues record file in the group's chat")
+    dues_record_email: Optional[bool] = Field(None, description="Email it to me (the caller's linked address) every Sunday")
     collector_rotation: Optional[bool] = Field(None, description="Pick the next IN member as collector at settle")
 
 
@@ -293,5 +295,7 @@ class DuesSettingsResponse(BaseModel):
     treasury_upi: Optional[str] = None
     weekly_nudge: bool = False
     weekly_report: bool = False
+    dues_record: bool = True
+    dues_record_email: Optional[bool] = None     # the caller's own choice; None: no email here, or none linked
     collector_rotation: bool = False
     dues_self_paid_mode: str = "auto"

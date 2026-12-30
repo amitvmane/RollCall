@@ -106,6 +106,12 @@ async def run_periodic_jobs() -> None:
     except Exception:
         logging.exception("[periodic] weekly dues report sweep failed")
     try:
+        from services import dues_record
+        await dues_record.tick()
+        await dues_record.mail_weekly()
+    except Exception:
+        logging.exception("[periodic] dues record sweep failed")
+    try:
         await _monthly_digests()
     except Exception:
         logging.exception("[periodic] monthly digest sweep failed")

@@ -571,6 +571,19 @@ only (it stamps the epoch).
 A fee is free text. `models.per_head_fee()` is the one per-head answer (web:
 `fee_per_head`); never parse a fee in the page.
 
+## The dues record
+
+`services/dues_record.py` keeps one CSV per group from which its dues can be
+rebuilt without the database: posted silently once a week and edited 5 minutes
+after money moves (`tick`), copied to `BACKUP_DIR/dues`, mailed on Sundays to
+admins who asked. With fewer entries than the last record had, it posts a new
+file and never overwrites: that count is also kept in the folder, outside the
+database. `restore` (only through `scripts/restore_dues_record.py`) appends
+what is missing; an entry is tied to a game only if id, title and opening time
+match. A new column on `dues_entries`, `fund_transactions` or `game_closures`
+that changes what someone owes joins `build` and `restore`; the dues random
+season rebuilds every season from its record.
+
 ## Money and currencies
 
 A group's currency is `chats.currency` (ISO code, `INR` default). Every amount

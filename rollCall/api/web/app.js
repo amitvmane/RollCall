@@ -6256,7 +6256,10 @@ function renderSettingsAdmin(){
     ${row("Members can mark themselves paid","off: only admins and collectors can",tog("self-paid",mode==="auto","Members can mark themselves paid"))}
 
     <div class="dues-lbl dues-set-h">Records</div>
-    <button class="btn btn-secondary dues-wide" data-on-click="exportDues">⬇️ Download balances (CSV)</button>
+    ${row("Dues record file","every balance and entry in one file, kept up to date in the Telegram group, so dues survive even if the bot is lost",tog("dues_record",_duesSettings.dues_record!==false,"Dues record file"))}
+    ${_duesSettings.dues_record_email==null?"":row("Email me the record","every Sunday, to your linked email",tog("dues_record_email",_duesSettings.dues_record_email,"Email me the record"))}
+    <button class="btn btn-secondary dues-wide" data-on-click="exportDues" data-args='["record"]'>⬇️ Download the dues record</button>
+    <button class="btn btn-secondary dues-wide" data-on-click="exportDues" data-args='["export"]'>⬇️ Download balances (CSV)</button>
     <details class="dues-step"><summary>📥 Bring in old balances</summary>
       <p class="dues-settings-sub">One person per line: name, amount, reason. Minus means they are owed.</p>
       <textarea id="import-text" class="dues-import" rows="5" maxlength="20000" aria-label="Old balances" placeholder="Alice 300 June games&#10;Bob -50 overpaid"></textarea>
@@ -6329,16 +6332,16 @@ window.remindDuesNow=async function(){
     toast(r.reminded?`🔔 Reminded ${r.reminded} ${r.reminded===1?"person":"people"}`:"✅ Nobody owes anything",3000);
   }catch(e){toast(e.message,4000);}
 };
-window.exportDues=async function(){
+window.exportDues=async function(what){
   try{
-    const r=await fetch(`${DUES_API}/export`,{headers:{"X-Identity-Token":_idToken||""},signal:AbortSignal.timeout(20000)});
+    const r=await fetch(`${DUES_API}/${what}`,{headers:{"X-Identity-Token":_idToken||""},signal:AbortSignal.timeout(20000)});
     if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.detail||"Couldn't download.");}
     const url=URL.createObjectURL(await r.blob()),a=document.createElement("a");
-    a.href=url;a.download=`dues_${new Date().toISOString().slice(0,10)}.csv`;
+    a.href=url;a.download=`${what==="record"?"dues-record":"dues"}_${new Date().toISOString().slice(0,10)}.csv`;
     document.body.appendChild(a);a.click();a.remove();
     setTimeout(()=>URL.revokeObjectURL(url),30000);
     // Telegram's own browser can ignore a download without an error.
-    if(_inTelegramApp())toast("No file? Open this page in your browser, or send /dues_export in the group.",6000);
+    if(_inTelegramApp())toast(`No file? Open this page in your browser, or send /dues_${what} in the group.`,6000);
   }catch(e){toast(e.message,4000);}
 };
 window.importDues=async function(){

@@ -355,8 +355,9 @@ async def get_settings(
 ) -> DuesSettingsResponse:
     chat = _resolve_chat(group_token)
     chat_id = int(chat["chat_id"])
-    await _require_admin(chat_id, id_token)
+    actor_uid = await _require_admin(chat_id, id_token)
 
+    from services import dues_record
     settings = dues_svc.get_dues_settings(chat_id)
     import money as _money
     return DuesSettingsResponse(
@@ -368,6 +369,8 @@ async def get_settings(
         **{k: settings.get(k) for k in ("treasury_upi", "weekly_nudge", "weekly_report", "collector_rotation")
            if settings.get(k) is not None},
         dues_self_paid_mode=settings.get("dues_self_paid_mode") or "auto",
+        dues_record=dues_record.is_on(chat_id),
+        dues_record_email=dues_record.mail_state(chat_id, actor_uid),
     )
 
 
@@ -1164,6 +1167,11 @@ async def update_settings(
     for what, on in (("nudge", body.weekly_nudge), ("report", body.weekly_report)):
         if on is not None and on != now.get(f"weekly_{what}"):
             dues_svc.set_weekly(chat_id, what, on, actor_uid, actor_name)
+    from services import dues_record
+    if body.dues_record is not None and body.dues_record != dues_record.is_on(chat_id):
+        dues_record.set_on(chat_id, body.dues_record, actor_uid, actor_name)
+    if body.dues_record_email is not None:
+        dues_record.set_mail(chat_id, actor_uid, body.dues_record_email)
     if body.dues_round_step is not None:
         dues_svc.set_round_step(chat_id, body.dues_round_step, actor_uid, actor_name)
     if body.dues_self_paid_mode is not None:
@@ -1211,6 +1219,23 @@ async def export_csv(
     await _require_admin(chat_id, id_token)
     return Response(dues_svc.dues_export_csv(chat_id), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": 'attachment; filename="dues.csv"',
+                             "Cache-Control": "no-store"})
+
+
+@router.get(
+    "/web/group/{group_token}/dues/record",
+    summary="The dues record: every balance, entry and game as one CSV file (admin only)",
+)
+async def record_csv(
+    group_token: str = Path(...),
+    id_token: Optional[str] = Depends(identity_from_header),
+) -> Response:
+    chat = _resolve_chat(group_token)
+    chat_id = int(chat["chat_id"])          # also with dues off: the money is still on record
+    await _require_admin(chat_id, id_token)
+    from services import dues_record
+    return Response(dues_record.build(chat_id).encode("utf-8-sig"), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="dues-record.csv"',
                              "Cache-Control": "no-store"})
 
 

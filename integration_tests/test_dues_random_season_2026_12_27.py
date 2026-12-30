@@ -146,7 +146,24 @@ class TestRandomSeason(_Hub):
             except REFUSED:
                 pass
             self.check(step)
+        self.rebuild(f"seed {seed}")
         return seen
+
+    def rebuild(self, step):
+        """Lose the season's money and put it back from the dues record."""
+        from services import dues_record
+        text = dues_record.build(CHAT_ID)
+
+        def books():
+            return ({(b["user_id"], b["member_name"]): (b["balance"], dues_svc.payees(CHAT_ID, b["user_id"], b["member_name"]))
+                     for b in db.get_all_dues_balances(CHAT_ID)}, db.get_fund_balance(CHAT_ID), dues_svc.unsettled_games(CHAT_ID))
+        was = books()
+        with db._cursor(commit=True) as cur:
+            for table in ("dues_entries", "fund_transactions", "game_closures"):
+                cur.execute(f"DELETE FROM {table}")
+        got = dues_record.restore(CHAT_ID, text, apply=True)
+        self.assertEqual((got["wrong"], got["unlinked"]), ([], 0), step)
+        self.assertEqual(books(), was, (step, "after a rebuild"))
 
     async def test_random_seasons(self):
         done = set()

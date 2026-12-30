@@ -108,7 +108,10 @@ class TestRandomTaps(books.TestRandomSeason):
             return None
         mid = mid or rnd.choice(list(self.screens)[-3:])
         kb, buttons = self.screens[mid]
-        data = rnd.choice(buttons).callback_data
+        # "I've paid" in a private chat is three taps deep: left to chance it
+        # came up once in dozens of seasons.
+        paying = [b for b in buttons if b.callback_data.startswith(("mydues:r", "mydues:p", "mydues:y"))]
+        data = rnd.choice(paying if paying and rnd.random() < .6 else buttons).callback_data
         user = rnd.choice((ADMIN_USER, ADMIN_USER, ADMIN_USER, rnd.choice(PLAYERS)))
         self.step += f" {data} by {user['id']}"
         if data.startswith("mydues:"):              # a private chat has one person in it

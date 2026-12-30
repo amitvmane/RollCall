@@ -69,8 +69,8 @@ def who_owes(chat_id: int) -> tuple[list[dict], list[dict]]:
 
 def by_game(chat_id: int, owing: list[dict] | None = None) -> list[dict]:
     """Who still owes, per game, newest first: [{rollcall_id, on, share, fines,
-    amount, ground_cost, subsidy, untouched, people: [{name, user_id, share,
-    fines, amount}]}]. untouched: nobody has paid a fee yet, so the fees are
+    amount, ground_cost, subsidy, untouched, people: [{name, member_name,
+    user_id, share, fines, amount, to (who gets it)}]}]. untouched: nobody has paid a fee yet, so the fees are
     still ground_cost − subsidy. owing: who_owes()'s list, if it is at hand."""
     out: dict = {}
     for r in who_owes(chat_id)[0] if owing is None else owing:
@@ -79,8 +79,9 @@ def by_game(chat_id: int, owing: list[dict] | None = None) -> list[dict]:
             slot = out.setdefault(rc, {"rollcall_id": rc, "on": g["on"], "share": 0, "fines": 0, "amount": 0, "people": []})
             for k in ("share", "fines", "amount"):
                 slot[k] += g[k]
-            slot["people"].append({"name": r.get("label") or r["member_name"], "user_id": r["user_id"],
-                                   "share": g["share"], "fines": g["fines"], "amount": g["amount"]})
+            slot["people"].append({"name": r.get("label") or r["member_name"], "member_name": r["member_name"],
+                                   "user_id": r["user_id"],
+                                   "share": g["share"], "fines": g["fines"], "amount": g["amount"], "to": g["to"]})
     for rc, slot in out.items():
         c = db.get_game_closure(rc) if rc else None
         slot["ground_cost"], slot["subsidy"] = (c["ground_cost"], c.get("subsidy") or 0) if c else (0, 0)

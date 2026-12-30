@@ -22,6 +22,7 @@ from exceptions import (
     incorrectParameter,
     insufficientPermissions,
     parameterMissing,
+    staleAmount,
 )
 from rollcall_manager import manager
 import money as _money
@@ -1553,6 +1554,7 @@ def mark_paid(
     allow_extra: bool = False,
     game: int | None = None,
     past: bool = False,
+    shown: int | None = None,
 ) -> dict:
     """Record a payment from a member.
 
@@ -1572,6 +1574,10 @@ def mark_paid(
 
     amount=None defaults to the member's full outstanding balance, or with
     game to what they owe for that game (past: for everything before it).
+
+    shown — what the page said they owe for `game`. If that isn't so any more,
+    or amount is above it, nothing is recorded (staleAmount): the rest would
+    land on another game.
 
     known_identity — bypasses name resolution when the caller already knows
     the concrete identity (int user_id or str proxy_name), e.g. the payment
@@ -1608,6 +1614,12 @@ def mark_paid(
 
     if amount <= 0:
         raise incorrectParameter("Payment amount must be positive.")
+    if shown is not None and game is not None:
+        due = sum(p["amount"] for p in payees_for(
+            chat_id, member["user_id"], member["member_name"] if member["user_id"] is None else None, game, past))
+        if due != shown or amount > due:
+            raise staleAmount(f"Not recorded: {member['member_name']} owes {_money.fmt(chat_id, due)} for this game now."
+                              if due else f"Not recorded: {member['member_name']} doesn't owe anything for this game now.")
     if not allow_extra:
         _refuse_too_much(chat_id, member, owed, amount)
     extra = amount - max(0, owed)
@@ -1918,18 +1930,25 @@ def payees(chat_id: int, user_id: int | None, member_name: str | None = None) ->
 
 def by_game(chat_id: int, user_id: int | None, member_name: str | None = None) -> list[dict]:
     """What a member owes game by game, newest first: [{rollcall_id, label,
-    on (the label with its day), share, fines, amount}]. The amounts add up to
-    their balance. rollcall_id None: owed for no game in particular."""
+    on (the label with its day), share, fines, amount, to: [{amount,
+    receiver_uid, receiver_name}]}]. The amounts add up to their balance, each
+    game's `to` (who gets it) to its amount. rollcall_id None: owed for no game
+    in particular."""
     out: dict = {}
 
     def slot(rc):
-        return out.setdefault(rc, {"rollcall_id": rc, "share": 0, "fines": 0, "amount": 0})
-    for x in (x for p in payees(chat_id, user_id, member_name) for x in p["parts"]):
+        return out.setdefault(rc, {"rollcall_id": rc, "share": 0, "fines": 0, "amount": 0, "to": []})
+    for p, x in ((p, x) for p in payees(chat_id, user_id, member_name) for x in p["parts"]):
         for rc, kind, n in ([(f["rollcall_id"], "fines", f["amount"]) for f in x["fines"]] if "fines" in x
                             else [(x["rollcall_id"], "share", x["amount"])]):
             s = slot(rc)
             s[kind] += n
             s["amount"] += n
+            who = next((t for t in s["to"] if t["receiver_uid"] == p["receiver_uid"]), None)
+            if who is None:
+                who = {"amount": 0, "receiver_uid": p["receiver_uid"], "receiver_name": p["receiver_name"]}
+                s["to"].append(who)
+            who["amount"] += n
     for rc, s in out.items():
         row = (db.get_game_closure(rc) or db.get_rollcall(rc) or {}) if rc is not None else {}
         s["label"] = game_name(chat_id, row.get("title"), rc) if rc is not None else "Other"

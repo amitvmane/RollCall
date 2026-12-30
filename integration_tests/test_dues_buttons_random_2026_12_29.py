@@ -236,6 +236,43 @@ class TestRandomTaps(books.TestRandomSeason):
             self.assertEqual(now, {k: v for k, v in want.items() if v}, self.step)
             return "own page paid" if r.status_code == 200 else None
 
+        async def admin_page():
+            """The web's To do → By game: one game of one person, or part of it."""
+            from api.identity import issue_identity_token
+
+            def listed():
+                s = self.http.get(f"/api/v1/web/group/{self.gt}/dues/summary",
+                                  headers={"X-Identity-Token": issue_identity_token(ADMIN_USER["id"])}).json()
+                self.assertEqual(sum(g["amount"] for g in s["games"]),
+                                 sum(b["balance"] for b in s["balances"] if b["balance"] > 0), self.step)
+                return {(g["rollcall_id"], p["user_id"], p["member_name"]): p for g in s["games"] for p in g["people"]}
+            from api.rate_limit import reset_buckets_for_tests
+            reset_buckets_for_tests()
+            was = listed()
+            if not was:
+                return None
+            key = rnd.choice(sorted(was, key=str))
+            p, (game, uid, name) = was[key], key
+            self.assertEqual(sum(t["amount"] for t in p["to"]), p["amount"], (self.step, p))
+            part = rnd.choice((p["amount"], p["amount"], max(1, p["amount"] // 3), p["amount"] + 1))
+            to = rnd.choice([None, "fund"] + [t["receiver_uid"] for t in p["to"] if t["receiver_uid"]])
+            body = dict(member_name=name, user_id=uid, proxy_name=None if uid else name, game=game,
+                        shown=p["amount"], amount=part, receiver=to)
+            self.step += f" {body}"
+            r = self._web("/mark-paid", **body)
+            self.assertEqual(r.status_code, 409 if part > p["amount"] else 200, (self.step, r.text))
+            want = {k: x["amount"] for k, x in was.items()}
+            if r.status_code == 200:
+                want[key] -= part
+                if part == p["amount"]:             # the same page, tapped again
+                    self.assertEqual(self._web("/mark-paid", **body).status_code, 409, self.step)
+                # A collector's own dues move with what they were handed.
+                got = {t["receiver_uid"] for t in p["to"]}
+                want = {k: v for k, v in want.items() if k[1] not in got or k == key}
+            now = {k: x["amount"] for k, x in listed().items() if r.status_code != 200 or k in want}
+            self.assertEqual(now, {k: v for k, v in want.items() if v}, self.step)
+            return "one game marked" if r.status_code == 200 else None
+
         async def new_upi():
             """The group's address changes: a settled game's stays."""
             done = [c for c in (db.get_game_closure(g) for g in games) if c]
@@ -280,7 +317,7 @@ class TestRandomTaps(books.TestRandomSeason):
 
         await play()
         for i in range(140):
-            act = rnd.choice((play, hub, web, web, typed, private, own_page, new_upi) + (self._tap,) * 12) if i % 70 != 69 else season
+            act = rnd.choice((play, hub, web, web, typed, private, own_page, admin_page, new_upi) + (self._tap,) * 12) if i % 70 != 69 else season
             if act is play and len(games) >= 6:
                 continue
             self.step = f"seed {seed} step {i} {getattr(act, '__name__', act)}"
@@ -297,7 +334,7 @@ class TestRandomTaps(books.TestRandomSeason):
 
     async def test_random_taps(self):
         must = {"settle_confirm", "pay_full", "pen_g", "duespay", "season", "webclose-game", "webmark-paid",
-                "played_a", "webplayer", "pay_game", "mydues paid", "own page paid", "new upi"}
+                "played_a", "webplayer", "pay_game", "mydues paid", "own page paid", "one game marked", "new upi"}
         seen, seed = set(), 0
         # More seasons until each of these was tapped at least once.
         while seed < len(SEEDS) or (must - seen and seed < 40):

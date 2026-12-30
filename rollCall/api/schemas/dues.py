@@ -26,6 +26,8 @@ class DuesMarkPaidRequest(BaseModel):
     member_name: str = Field(..., description="First name, @username, or proxy name", max_length=100)
     amount: Optional[int] = Field(None, gt=0, description="Amount paid (group currency, smallest unit — see currency); omit to use full outstanding balance")
     receiver: Optional[Union[int, Literal["fund"]]] = Field(None, description="Who got the money: a collector's user id or \"fund\"; omit for whoever they owe")
+    game: Optional[int] = Field(None, ge=0, description="The rollcall id this payment is for (0: dues of no game in particular), from /dues/by-game; needs shown")
+    shown: Optional[int] = Field(None, gt=0, description="With game: what the page said they owe for it. 409, and nothing recorded, if that changed or amount is above it")
     allow_extra: bool = Field(False, description="Record more than they owe (money given in advance). Otherwise that is refused with 409: usually it is the same payment entered twice")
 
 
@@ -231,6 +233,7 @@ class DuesMemberBalance(BaseModel):
 class DuesSummaryResponse(BaseModel):
     balances: List[DuesMemberBalance]
     fund_balance: int
+    games: List[dict] = Field(default_factory=list, description="Who still owes, game by game (as /dues/by-game): the same money as the balances above zero")
 
 
 class DuesFundResponse(BaseModel):

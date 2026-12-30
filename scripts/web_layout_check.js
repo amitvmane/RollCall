@@ -2199,7 +2199,11 @@ const WIDTHS = [
       if (/\/dues\/settings$/.test(u)) return json(req, { upi_vpa: "group@upi", treasury_upi: "fund@ybl", weekly_nudge: true, dues_round_step: 1, dues_self_paid_mode: "auto", currency: { code: "INR", symbol: "₹", decimals: 2 } });
       if (/\/dues\/summary$/.test(u)) return json(req, { fund_balance: 50000, balances: [
         { member_name: "Amit", balance: 22143, user_id: 1 }, { member_name: "Ravi K", balance: 15000, user_id: null },
-        { member_name: "Sam", balance: -5000, user_id: 4, why: "paid ₹300 when ₹250 was owed, 27 Dec" }] });
+        { member_name: "Sam", balance: -5000, user_id: 4, why: "paid ₹300 when ₹250 was owed, 27 Dec" }], games: [
+        { rollcall_id: 37, on: "Last Sunday on 30 Aug", amount: 27143, people: [
+          { name: "Ravi K", member_name: "Ravi K", user_id: null, share: 10000, fines: 2000, amount: 12000 }, { name: "Amit", member_name: "Amit", user_id: 1, share: 10143, fines: 5000, amount: 15143 }] },
+        { rollcall_id: 21, on: "Wednesday Evening Badminton Doubles on 12 Aug", amount: 10000, people: [
+          { name: "Amit", member_name: "Amit", user_id: 1, share: 7000, fines: 0, amount: 7000 }, { name: "Ravi K", member_name: "Ravi K", user_id: null, share: 3000, fines: 0, amount: 3000, to: [{ amount: 3000, receiver_uid: 2, receiver_name: "Priya" }] }] }] });
       if (/\/dues\/unsettled$/.test(u)) return json(req, { games: settled ? [] : [{ rollcall_id: 41, title: "Sunday Turf", ended_at: "2030-09-06 14:00" },
                                                                    { rollcall_id: 39, title: "Wednesday", ended_at: "2030-09-03 21:00" }] });
       if (/\/dues\/closures$/.test(u)) return json(req, { closures: [{ rollcall_id: 37, title: "Last Sunday", per_head: 25000, in_count: 12, closed_at: "2030-08-30 15:00" }] });
@@ -2299,6 +2303,24 @@ const WIDTHS = [
       await new Promise(r => setTimeout(r, 600));
       const mp = posts.find(x => x.path === "/mark-paid");
       if (!who || who.v !== ",2,fund" || who.small || who.over > 1 || mp?.body.receiver !== 2) failures.push(`dues: "Who received it?" ${JSON.stringify(who)} sent ${JSON.stringify(mp)}`);
+
+      // By game: the same total, one game's own amount, and it stays picked.
+      await click("#dues-owe-by button", /By game/);
+      const list = () => p.evaluate(() => document.getElementById("dues-todo-body").innerText.replace(/\s+/g, " "));
+      await p.evaluate(() => [...document.querySelectorAll(".dues-owe-game")][1].querySelector("summary").click()); await wait(200);
+      const bg = await list();
+      if (!/2 people, ₹371.43.*Last Sunday on 30 Aug ₹271.43 · 2 people.*Ravi K ₹120 Game ₹100 \+ penalty ₹20.*Doubles on 12 Aug ₹100 · 2 people Amit ₹70/.test(bg)) failures.push(`dues: by game reads "${bg}"`);
+      await fits("by game"); await shot("1b-by-game");
+      await p.evaluate(() => window.reloadDues()); await wait(700);
+      if (await list() !== bg) failures.push(`dues: a redraw folded the list by game — "${await list()}"`);
+      const nPaid = posts.filter(x => x.path === "/mark-paid").length;
+      await p.evaluate(() => document.querySelectorAll(".dues-game-paid")[3].click()); await wait(500);
+      const ask = await p.evaluate(() => { document.getElementById("dm-choice").value = ""; const i = document.getElementById("dm-input"), was = [document.getElementById("dm-sub").innerText, i.value].join("|"); i.value = "31"; document.getElementById("dm-confirm-btn").click(); return was; }); await wait(300);
+      const over1 = posts.filter(x => x.path === "/mark-paid").length;
+      await p.evaluate(() => { document.getElementById("dm-input").value = "30"; document.getElementById("dm-confirm-btn").click(); }); await wait(700);
+      const one = posts.filter(x => x.path === "/mark-paid").slice(nPaid).map(x => x.body);
+      if (!/Doubles on 12 Aug.*\|30$/.test(ask) || over1 !== nPaid || one.length !== 1 || one[0].proxy_name !== "Ravi K" || one[0].game !== 21 || one[0].shown !== 3000 || one[0].amount !== 3000 || one[0].allow_extra)
+        failures.push(`dues: one game's payment asked "${ask}" and sent ${JSON.stringify(one)}`);
 
       // Settle, step by step.
       await click("#dues-todo-body button", /Settle/);

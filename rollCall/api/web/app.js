@@ -5512,8 +5512,7 @@ async function _loadDues(){
       _fundTx=null;
       loadSettle();
       // Update fund row in member card now that summary is loaded
-      const fundEl=document.getElementById("dues-fund-row");
-      if(fundEl)fundEl.innerHTML=`🏦 Group fund: <span class="dues-fund-balance">${esc(_money(_duesSummaryData.fund_balance||0))}</span>`;
+      _showFund();
       renderAdminDues();
       adminCard?.classList.remove("hidden");
     }catch(e){
@@ -5524,6 +5523,10 @@ async function _loadDues(){
   }
 }
 
+function _showFund(){
+  const el=document.getElementById("dues-fund-row");
+  if(el)el.innerHTML=`🏦 Group fund: <span class="dues-fund-balance">${esc(_money(_duesSummaryData.fund_balance||0))}</span>`;
+}
 function renderMemberDues(){
   if(!_duesMemberData)return;
   const{balance,entries,upi_vpa,dues_self_paid_mode}=_duesMemberData;
@@ -5693,6 +5696,15 @@ window.toggleDuesLedger=function(){
 // Three jobs and the settings, one at a time: what needs doing, settling a
 // game, and the money (balances, fund, past games).
 let _duesTab="todo";
+let _oweBy="person",_oweOpen=null;   // who still owes: the view picked; games unfolded
+const _oweGames=()=>(_duesSummaryData&&_duesSummaryData.games)||[];
+window.oweBy=function(v){_oweBy=v;renderTodo();document.querySelector(`#dues-owe-by [data-v="${v}"]`)?.focus();};
+// The same people as the list by person: amounts add up to the same total.
+function _oweGamesHtml(){
+  if(!_oweOpen)_oweOpen=new Set([_oweGames()[0].rollcall_id]);
+  return _oweGames().map((g,i)=>`<details class="dues-owe-game" data-game="${g.rollcall_id}"${_oweOpen.has(g.rollcall_id)?" open":""}><summary><b>${esc(g.on)}</b><span class="dues-owes">${esc(_money(g.amount))} · ${g.people.length} ${g.people.length===1?"person":"people"}</span></summary>`+
+    g.people.map((p,j)=>`<div class="dues-todo-row"><div><b>${esc(p.name)}</b><div class="dues-owes">${esc(_money(p.amount))}</div>${p.fines?`<div class="dues-settings-sub">${p.share?`Game ${esc(_money(p.share))} + penalty ${esc(_money(p.fines))}`:"Penalty"}</div>`:""}</div><button class="btn btn-secondary dues-game-paid" data-g="${i}" data-p="${j}" aria-label="Mark paid: ${esc(p.name)}, ${esc(g.on)}">Mark paid</button></div>`).join("")+`</details>`).join("");
+}
 window.duesTab=function(name){
   _duesTab=name;
   document.querySelectorAll("#dues-tabs button").forEach(b=>b.setAttribute("aria-selected",String(b.dataset.tab===name)));
@@ -5707,7 +5719,7 @@ function renderTodo(){
   if(!el||!_settleLoaded)return;
   const owe=((_duesSummaryData&&_duesSummaryData.balances)||[]).filter(b=>b.balance>0).sort((a,b)=>b.balance-a.balance);
   const ahead=((_duesSummaryData&&_duesSummaryData.balances)||[]).filter(b=>b.balance<0);
-  const n=_settleGames.length;
+  const n=_settleGames.length,byGame=_oweBy==="game"&&_oweGames().length>0;
   const badge=document.getElementById("dues-todo-n");
   if(badge)badge.textContent=n?` (${n})`:"";
   const jump=document.getElementById("dues-jump");
@@ -5716,11 +5728,14 @@ function renderTodo(){
     (n?`<div class="dues-lbl">Games to settle</div>`+_settleGames.map(g=>`<div class="dues-todo-row"><div><b>${esc(g.title)}</b><div class="dues-settings-sub">${esc((g.ended_at||"").slice(0,10))}${g.ground_cost?" · "+esc(_money(g.ground_cost)):" · no cost yet"}</div></div><button class="btn btn-primary" data-on-click="settleThis" data-args="${rcArgs(g.rollcall_id)}">Settle</button></div>`).join("")
       :`<p class="dues-done">✅ Every ended game is settled</p>`)+
     (owe.length?`<div class="dues-lbl dues-set-h">Not paid yet: ${owe.length} ${owe.length===1?"person":"people"}, ${esc(_money(owe.reduce((t,b)=>t+b.balance,0)))}</div>`+
-      owe.map((b,i)=>`<div class="dues-todo-row"><div><b>${esc(b.label||b.member_name)}</b><div class="dues-owes">${esc(_money(b.balance))}</div></div><button class="btn btn-secondary dues-todo-paid" data-i="${i}">Mark paid</button></div>`).join("")+
+      (_oweGames().length?`<div class="dues-owe-by" id="dues-owe-by" role="group" aria-label="Show who owes">${[["person","By person"],["game","By game"]].map(([v,l])=>`<button type="button" data-v="${v}" aria-pressed="${byGame===(v==="game")}" data-on-click="oweBy" data-args="${rcArgs(v)}">${l}</button>`).join("")}</div>`:"")+
+      (byGame?_oweGamesHtml():owe.map((b,i)=>`<div class="dues-todo-row"><div><b>${esc(b.label||b.member_name)}</b><div class="dues-owes">${esc(_money(b.balance))}</div></div><button class="btn btn-secondary dues-todo-paid" data-i="${i}">Mark paid</button></div>`).join(""))+
       `<button class="btn btn-secondary dues-wide" data-on-click="remindDuesNow">🔔 Remind everyone who owes</button>`
       :`<p class="dues-done">✅ Everyone has paid</p>`)+
     (ahead.length?`<p class="dues-settings-sub">In credit: ${ahead.map(b=>`${esc(b.label||b.member_name)} ${esc(_money(-b.balance))}`).join(", ")}. See Money for why.</p>`:"");
   el.querySelectorAll(".dues-todo-paid").forEach(b=>b.addEventListener("click",()=>openMarkPaid(owe[+b.dataset.i])));
+  el.querySelectorAll(".dues-game-paid").forEach(b=>b.addEventListener("click",()=>{const g=_oweGames()[+b.dataset.g],p=g.people[+b.dataset.p];openMarkPaid({...p,balance:p.amount},g);}));
+  el.querySelectorAll(".dues-owe-game").forEach(d=>d.addEventListener("toggle",()=>_oweOpen[d.open?"add":"delete"](+d.dataset.game)));
 }
 
 function renderAdminDues(){
@@ -5934,7 +5949,7 @@ async function _savePenalties(p){
   _penSet={};
   if(r&&r.errors&&r.errors.length)toast("⚠️ "+r.errors.join(" · "),6000);
   _settleGame=await _loadGame();
-  _duesSummaryData=await _duesGet("/summary");renderBalancesTable();
+  _duesSummaryData=await _duesGet("/summary");renderBalancesTable();renderTodo();
 }
 function _stepCost(p){
   const d=_settleDraft,sym=esc(_cur.symbol.trim());
@@ -6091,35 +6106,38 @@ window.reverseGame=function(id,title){
   },{confirmLabel:"Reverse",hideInput:true});
 };
 
-window.openMarkPaid=async function(b){
-  const name=b.member_name,amount=b.balance;
+// g: for that game only (from the list by game).
+window.openMarkPaid=async function(b,g){
+  const name=b.label||b.name||b.member_name,amount=b.balance;   // the label tells namesakes apart
   // Who got the money: it comes off what the group owes that collector.
-  let who=null,extraOk=null;
+  let who=null,extraOk=null,mine=b.user_id!=null&&b.user_id===_verifiedUserId;
   try{
-    const{payees}=await _duesGet("/payees",b.user_id!=null?{user_id:b.user_id}:{proxy_name:b.member_name});
+    const payees=g?b.to:(await _duesGet("/payees",b.user_id!=null?{user_id:b.user_id}:{proxy_name:b.member_name})).payees;
+    mine=mine||payees.some(p=>p.receiver_uid===_verifiedUserId);   // it changes what the admin owes too
     const col=payees.filter(p=>p.receiver_uid!=null);
     if(col.length)who=[["",payees.map(p=>`${_money(p.amount)} to ${p.receiver_name||"the fund"}`).join(" + ")],
       ...(payees.length>1?col.map(p=>[String(p.receiver_uid),`All to ${p.receiver_name}`]):[]),["fund",payees.length>1?"All to the fund":"To the fund"]];
   }catch(e){toast(e.message,4000);return;}
   _showDuesModal(
     `Mark paid — ${name}`,
-    `Amount (${_cur.symbol.trim()}):`,
+    `${g?`For ${g.on}. `:""}Amount (${_cur.symbol.trim()}):`,
     _moneyNum(amount),
     async(val)=>{
       const typed=_moneyIn(val);
       if(isNaN(typed)||typed<=0)throw new Error(_cur.decimals?`Enter an amount like ${_cur.symbol}12.50.`:"Enter a whole amount.");
       const amt=typed;
+      if(g&&amt>amount)throw new Error(`${name} owes ${_money(amount)} for this game. If they paid for more, use "By person".`);
       // More than they owe is nearly always a slip: say so once, then allow it.
       if(amt>amount&&extraOk!==amt){extraOk=amt;throw new Error(`That's ${_money(amt-amount)} more than ${name} owes. If they paid in advance, tap Confirm again.`);}
       await fetch(`${DUES_API}/mark-paid`,{
         method:"POST",headers:_duesHeaders(),
-        body:JSON.stringify({id_token:_idToken,..._who(b),amount:amt,...(amt>amount?{allow_extra:true}:{}),
+        body:JSON.stringify({id_token:_idToken,..._who(b),amount:amt,...(g?{game:g.rollcall_id,shown:amount}:{}),...(amt>amount?{allow_extra:true}:{}),
           ...(who&&_duesModalChoice()?{receiver:_duesModalChoice()==="fund"?"fund":+_duesModalChoice()}:{})}),
         signal:AbortSignal.timeout(12000),
       }).then(r=>{if(!r.ok)return r.json().then(d=>{throw new Error(d.detail||"Failed");});})
-      .catch(e=>{refreshDues();throw e;});         // refused or no answer: show what it is now
+      .catch(e=>{refreshDues({paid:true,mine});throw e;});     // refused or no answer: show what it is now
       toast(`✅ ${_money(amt)} recorded for ${name}`,2800);
-      await refreshDues();
+      await refreshDues({paid:true,mine});
     },
     {choice:who&&{label:"Who received it?",options:who}}
   );
@@ -6746,16 +6764,22 @@ window.toggleTemplateSchedule=async function(name,enabled){
   }
 };
 
-async function refreshDues(){
+// paid: only a payment was recorded. The games to settle stay as they are, and
+// an admin marking a whole team paid must stay under the request limit.
+// mine: it was the admin's own payment, or money they collected.
+async function refreshDues({paid=false,mine=true}={}){
   if(!_idToken)return;
   try{
-    _duesMemberData=await _duesGet("/my");
-    renderMemberDues();
+    if(!paid||mine){
+      _duesMemberData=await _duesGet("/my");
+      renderMemberDues();
+    }
     if(_isWebAdmin){
       _duesSummaryData=await _duesGet("/summary");
       renderBalancesTable();
       renderFundAdmin();
-      await loadSettle();                     // draws To do too
+      if(paid){renderTodo();_showFund();}
+      else await loadSettle();                // draws To do too
     }
   }catch(e){console.warn("refreshDues:",e.message);}
 }

@@ -1211,6 +1211,14 @@ body.tg-mode .brand-group-sel{background:rgba(127,127,127,.16);color:var(--text)
 .dues-todo-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)}
 .dues-todo-row>div{min-width:0;overflow-wrap:anywhere;font-size:.9rem}
 .dues-todo-row .btn{flex:none;width:auto;min-height:40px;padding:8px 14px;font-size:.82rem;border-radius:10px}
+.dues-owe-by{display:flex;gap:4px;margin:4px 0 6px;padding:3px;border-radius:12px;background:var(--bg);border:1px solid var(--border)}
+.dues-owe-by button{flex:1;min-height:40px;border:0;border-radius:9px;background:none;color:var(--sub);font:inherit;font-size:.84rem;font-weight:600;cursor:pointer}
+.dues-owe-by button[aria-pressed="true"]{background:var(--card);color:var(--text);box-shadow:var(--shadow-md)}
+.dues-owe-game{border-bottom:1px solid var(--border)}
+.dues-owe-game summary{min-height:44px;padding:10px 0;cursor:pointer;font-size:.9rem;overflow-wrap:anywhere}
+.dues-owe-game summary .dues-owes{display:block}
+.dues-owe-game .dues-todo-row{padding-left:14px}
+.dues-owe-game .dues-todo-row:last-child{border-bottom:0}
 .dues-owes{color:var(--dues-owed);font-weight:700;font-size:.84rem;margin-top:2px}
 .dues-done{font-weight:700;text-align:center;padding:14px 0;margin:0}
 .dues-game-t{font-size:1.05rem;font-weight:700;overflow-wrap:anywhere}

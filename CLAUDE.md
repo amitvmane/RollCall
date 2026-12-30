@@ -435,7 +435,11 @@ QR route refuses (409) when the page's amount and payee no longer match.
 (`handlers/my_dues.py`) and the web/API (`/dues/my`, `/dues/self-paid`,
 `/dues/qr`, `/dues/by-game`) all call: `groups`, `games`, `owed`, `record`
 (the only "I've paid" for one game, with every refusal), `who_owes`, `by_game`
-(who still owes per game, fees and penalties apart). A handler or route parses,
+(who still owes per game, fees and penalties apart; the web's To do → By game).
+An admin's payment for one game sends `game` + `shown` (what the page said):
+if that changed, `staleAmount`, so it never lands on another game. The page gets
+the list inside `/dues/summary` (`games`, each person with `to`), and after a
+payment reloads only that: a person has 60 requests a minute. A handler or route parses,
 calls it and draws; it never works out an amount or decides who may pay. A new
 surface calls the same functions. A stale amount is `staleAmount` (409).
 

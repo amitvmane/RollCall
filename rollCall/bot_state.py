@@ -402,6 +402,8 @@ async def send_md_fallback(cid: int, text: str, **kwargs):
             except Exception:
                 logging.exception("send_md_fallback: plain-text resend failed for chat %s", cid)
                 raise
+        if getattr(e, "_rc_local", False) is True:     # a web-only group: never on Telegram, don't wait to try again
+            raise
         logging.warning("send_md_fallback: send failed for chat %s (%s), retrying once", cid, e)
         try:
             await asyncio.sleep(0.5)

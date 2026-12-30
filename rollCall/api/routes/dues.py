@@ -277,6 +277,7 @@ async def get_dues_summary(
     return DuesSummaryResponse(
         balances=[DuesMemberBalance(**b, why=why.get((b["user_id"], b["member_name"]))) for b in result["balances"]],
         fund_balance=fund["fund_balance"],
+        games=mine.by_game(chat_id),
     )
 
 
@@ -541,6 +542,7 @@ async def member_payees(
     group_token: str = Path(...),
     user_id: Optional[int] = Query(None),
     proxy_name: Optional[str] = Query(None, max_length=100),
+    game: Optional[int] = Query(None, ge=0, description="Only this game's part (0: no game in particular)"),
     id_token: Optional[str] = Depends(identity_from_header),
 ) -> dict:
     chat = _resolve_chat(group_token)
@@ -551,7 +553,9 @@ async def member_payees(
         await _require_admin(chat_id, id_token)
     if _ledger_identity(chat_id, user_id, proxy_name) is None:
         raise HTTPException(status_code=422, detail="Say whose dues.")
-    return {"payees": dues_svc.payees(chat_id, user_id, proxy_name if user_id is None else None)}
+    guest = proxy_name if user_id is None else None
+    return {"payees": dues_svc.payees(chat_id, user_id, guest) if game is None
+            else dues_svc.payees_for(chat_id, user_id, guest, game)}
 
 
 @router.post(
@@ -568,13 +572,15 @@ async def mark_paid(
     actor_uid = _require_identity(body.id_token, chat_id)
     actor_name = _actor_name(chat_id, actor_uid)
     is_admin = bool(await check_web_admin_live(chat_id, actor_uid))
+    if (body.game is None) != (body.shown is None):
+        raise HTTPException(status_code=422, detail="Send game and shown together.")
 
     async with _mgr.get_chat_write_lock(chat_id):
         known = _ledger_identity(chat_id, body.user_id, body.proxy_name)
         result = dues_svc.mark_paid(
             chat_id, body.member_name, actor_uid, actor_name,
             amount=body.amount, is_admin=is_admin, known_identity=known, receiver=body.receiver,
-            allow_extra=body.allow_extra,
+            allow_extra=body.allow_extra, game=body.game, shown=body.shown,
         )
     await _post_payment(chat_id, result)
     return result

@@ -140,3 +140,68 @@ class TestWeb(_Base):
         self.assertEqual(save(upi_vpa="new@okaxis"), "group@okaxis")
         self.assertEqual(save(upi_vpa="new@okaxis"), "group@okaxis")
         self.assertEqual(save(upi_vpa="new@okaxis", upi_settled_too=True), "new@okaxis")
+
+
+class TestAdminMarksOneGameOnTheWeb(_Base):
+
+    async def test_the_payment_is_for_that_game_or_not_recorded(self):
+        from fastapi.testclient import TestClient
+        from api.identity import issue_identity_token
+        from api.main import app
+        db.set_web_admin(CHAT_ID, ADMIN_USER["id"], "Admin")
+        db.set_web_admin_role(CHAT_ID, ADMIN_USER["id"], "owner")
+        one = await self.settle("One", "300", [A, B, C], upi="amit@okaxis")
+        two = await self.settle("Two", "600", [B, C], fined=[B])
+        with patch.dict(os.environ, {"TELEGRAM_TOKEN": TOKEN}):
+            base = f"/api/v1/web/group/{db.get_or_create_chat(CHAT_ID)['group_web_token']}/dues"
+            web, tok = TestClient(app), issue_identity_token(ADMIN_USER["id"])
+            head = {"X-Identity-Token": tok}
+
+            def owed():
+                return {(g["rollcall_id"], p["user_id"]): p["amount"]
+                        for g in web.get(f"{base}/by-game", headers=head).json()["games"] for p in g["people"]}
+
+            def paid(**body):
+                return web.post(f"{base}/mark-paid", json={"id_token": tok, "user_id": B["id"],
+                                                           "member_name": B["first_name"], **body}).status_code
+            before = owed()
+            for g in mine.by_game(CHAT_ID):                 # who gets it, as asking for one person says
+                for p in g["people"]:
+                    want = {}
+                    for x in dues_svc.payees_for(CHAT_ID, p["user_id"], p["member_name"], g["rollcall_id"]):
+                        want[x["receiver_uid"]] = want.get(x["receiver_uid"], 0) + x["amount"]
+                    self.assertEqual({t["receiver_uid"]: t["amount"] for t in p["to"]}, want)
+                    self.assertEqual(sum(want.values()), p["amount"])
+            self.assertEqual(web.get(f"{base}/summary", headers=head).json()["games"],
+                             web.get(f"{base}/by-game", headers=head).json()["games"])
+            self.assertEqual((before[one, B["id"]], before[two, B["id"]]), (100, 350))
+            self.assertEqual(sum(before.values()), sum(
+                b["balance"] for b in web.get(f"{base}/summary", headers=head).json()["balances"] if b["balance"] > 0))
+            parts = web.get(f"{base}/payees", params={"user_id": B["id"], "game": one}, headers=head).json()["payees"]
+            self.assertEqual([p["amount"] for p in parts], [100])
+            self.assertEqual(paid(game=one, amount=100), 422)                  # which amount was on screen?
+            self.assertEqual(paid(game=one, shown=100, amount=150, allow_extra=True), 409)
+            self.assertEqual(owed(), before)
+            self.assertEqual(paid(game=one, shown=100, amount=40), 200)
+            self.assertEqual(paid(game=one, shown=100, amount=60), 409)        # an old page
+            self.assertEqual(paid(game=one, shown=60, amount=60), 200)
+            self.assertEqual(paid(game=one, shown=100, amount=100), 409)       # paid: never put on Two
+            after = owed()
+            self.assertEqual(after, {k: v for k, v in before.items() if k != (one, B["id"])})
+            self.assertEqual(paid(game=two, shown=350, amount=350), 200)
+            self.assertEqual(self._balance(B["id"]), 0)
+        self.audit()
+
+
+class TestWebOnlyGroup(_Base):
+
+    async def test_a_payment_does_not_wait_for_telegram(self):
+        """Every send there is refused at once: trying again cost half a second."""
+        import bot_state
+        from mock_helpers import get_mock_bot
+        refused = RuntimeError("chat not found")
+        refused._rc_local = True
+        with patch.object(get_mock_bot(), "send_message", side_effect=refused) as send, \
+                patch("bot_state.asyncio.sleep") as sleep, self.assertRaises(RuntimeError):
+            await bot_state.send_md_fallback(-(2**52) - 1, "x")
+        self.assertEqual((send.call_count, sleep.call_count), (1, 0))

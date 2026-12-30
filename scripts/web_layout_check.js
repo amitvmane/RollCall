@@ -2361,7 +2361,15 @@ const WIDTHS = [
       if (st.small.length || st.over > 1 || st.treasury !== "fund@ybl" || st.tiers !== 2 || !st.nudge || st.mins !== "15" || !st.fixedName)
         failures.push(`dues settings: ${JSON.stringify(st)}`);
       await p.screenshot({ path: process.env.SET_SHOT || "/dev/null", type: "png", fullPage: true }).catch(() => {});
-      await p.evaluate(() => { document.getElementById("tier-amount").value = "80"; window.saveTier(); });
+      // A settled game keeps its address unless the box is ticked (/set_upi <id> all).
+      const moved = [];
+      p.on("request", r => { if (r.method() === "PATCH" && /dues\/settings$/.test(r.url())) moved.push(JSON.parse(r.postData()).upi_settled_too || false); });
+      for (const on of [false, true]) {
+        await p.evaluate(v => { document.getElementById("settings-vpa-all").checked = v; window.saveSettings(); }, on);
+        await wait(400);
+      }
+      if (moved.join() !== "false,true") failures.push(`dues settings: move settled games sent ${moved.join()}`);
+      await p.evaluate(() => { window.editTier(0); document.getElementById("tier-amount").value = "80"; window.saveTier(); });
       await wait(400);
       await p.evaluate(() => { const t = document.getElementById("settings-weekly_report"); t.checked = true; t.dispatchEvent(new Event("change", { bubbles: true })); });
       await wait(300);

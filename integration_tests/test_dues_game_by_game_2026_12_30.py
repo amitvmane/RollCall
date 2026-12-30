@@ -138,7 +138,7 @@ class TestPastGames(_Base):
         self.assertTrue(any(t.startswith("₹650 · Two on ") for t in buttons), buttons)
         await self.tap(f"pay_game:{three}:{two}", user=C, mid=mid)
         text, buttons = self.screen()
-        self.assertIn("Game closed: *Two*", text)
+        self.assertRegex(text, r"Game closed: \*Two on \d+ \w+\*")
         self.assertIn("🏟 Game fees: ₹600\n⚠️ Penalties: ₹50\n🧾 Total: *₹650*", text)
         self.assertIn("group@okaxis", text)
         self.assertNotIn("new@okaxis", text)
@@ -191,7 +191,7 @@ class TestPastGames(_Base):
         self.assertIn("owes ₹350 for this game", self.screen()[0])
         await self.tap(self.button("pay_full:"), mid=mid)
         self.assertEqual({g["rollcall_id"]: g["amount"] for g in mine.games(CHAT_ID, B["id"])}, {one: 100, three: 100})
-        self.assertIn("Game closed: *Two*", self.screen()[0])       # still in that game
+        self.assertIn("Game closed: *Two on ", self.screen()[0])       # still in that game
         self.audit()
 
     async def test_other_dues_and_wrong_games(self):

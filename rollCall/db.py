@@ -2823,6 +2823,35 @@ def get_rollcall(rollcall_id: int) -> Optional[Dict]:
         return None
 
 
+_titles_cache: Dict[int, tuple] = {}        # chat_id → (write_seq, {title: rows})
+
+
+def get_games_titled(chat_id: int, title: Optional[str]) -> List[Dict]:
+    """The group's ended games of one title (None or "<Empty>": untitled),
+    oldest first, with what review.game_day reads. Cached until the next
+    commit: a list of dues asks once per game and person."""
+    seq, held = write_seq(), _titles_cache.get(chat_id)
+    if held is None or held[0] != seq:
+        ph = "%s" if db_type == "postgresql" else "?"
+        off = "FALSE" if db_type == "postgresql" else "0"
+        names: Dict[str, list] = {}
+        with _cursor() as cursor:
+            cursor.execute(f"SELECT id, title, finalize_date, timezone, created_at, ended_at FROM rollcalls WHERE chat_id = {ph}"
+                           f" AND ended_at IS NOT NULL AND COALESCE(is_cancelled, {off}) = {off} ORDER BY id", (chat_id,))
+            for r in cursor.fetchall():
+                r = dict(r)
+                names.setdefault(_title_key(r["title"]), []).append(r)
+        held = (seq, names)
+        _titles_cache[chat_id] = held
+        while len(_titles_cache) > 64:
+            _titles_cache.pop(next(iter(_titles_cache)))
+    return held[1].get(_title_key(title), [])
+
+
+def _title_key(title: Optional[str]) -> str:
+    return "" if not title or title == "<Empty>" else title.strip().casefold()
+
+
 def get_rollcall_in_chat(rollcall_id, chat_id: int) -> Optional[Dict]:
     """get_rollcall, but only if the rollcall belongs to `chat_id`.
 

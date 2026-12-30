@@ -60,7 +60,7 @@ from rollcall_manager import manager
 from services import dues as dues_svc
 from services import my_dues as mine
 import money as _money
-from exceptions import duesTooMuch
+from exceptions import duesTooMuch, insufficientPermissions, staleAmount
 
 _MAX_SESSIONS = 64
 _MAX_CREDIT_LINES = 8   # each says why: more would pass Telegram's message limit
@@ -172,7 +172,7 @@ def _head(session: "_PaymentSession") -> str:
     c = db.get_game_closure(_shown_game(session))
     if c is None or c.get("chat_id") != session.chat_id:
         return "↩️ This game's settlement was reversed.\n\n"
-    return dues_svc.closed_text(session.chat_id, c) + "\n\n"
+    return dues_svc.closed_text(session.chat_id, c, dated=session.old is not None) + "\n\n"
 
 
 def _resolve_row(session: "_PaymentSession", idx: int, key: str):
@@ -234,14 +234,18 @@ def _list_view(session: "_PaymentSession") -> Tuple[str, InlineKeyboardMarkup]:
     if credit:
         credit = "\n" + credit + "\n_Credit comes off their next game by itself._"
     if not session.balances:
-        done = ("✅ Everyone has paid for this game." if session.anyone or session.old is not None else
+        done = ("✅ Nothing is left of these." if session.old == 0 else "✅ Everyone has paid for this game." if session.anyone or session.old is not None else
                 "✅ No outstanding balances — everyone has paid.")
         return f"{head}{done}{credit}", kb
     more = (f"\n(+{session.more} more — /mark\\_paid <name>, or the full ledger in /dues)"
             if session.more else "")
     n = len(session.balances) + session.more
-    title = (f"*Who still owes* — {n} {'person' if n == 1 else 'people'}, for this game\n" + _sums(session) if scope else "*Who still owes*")
+    title = (f"*Who still owes* — {n} {'person' if n == 1 else 'people'}{',' + _for_it(session) if session.old != 0 else ''}\n" + _sums(session) if scope else "*Who still owes*")
     return f"{head}💰 {title}\nAdmins and collectors: tap a name to mark it paid, guests too.{more}{credit}", kb
+
+
+def _for_it(session: "_PaymentSession") -> str:
+    return " in other dues" if session.old == 0 else " for this game"
 
 
 def _sums(session: "_PaymentSession") -> str:
@@ -267,7 +271,7 @@ def _past_view(session: "_PaymentSession") -> Tuple[str, InlineKeyboardMarkup]:
         kb.row(back)
         return "📜 *Past dues*\n✅ Nothing is left from before this game.", kb
     n, amount = session.before
-    lines = [f"📜 *Past dues* — {n}, {_money.fmt(cid, amount)} from before this game"]
+    lines = [f"📜 *Past dues* — {n} {'person' if n == 1 else 'people'}, {_money.fmt(cid, amount)} from before this game"]
     for g in session.open_games[:_MAX_GAMES]:
         # The amount first: a long title is what a phone cuts off.
         kb.row(InlineKeyboardButton(f"{_money.fmt(cid, g['amount'])} · {g['on']}"[:64],
@@ -333,7 +337,7 @@ def _player_action_view(session: "_PaymentSession", idx: int) -> Tuple[str, Inli
     scope = _scope(session)
     text = (f"{'' if session.past else _head(session)}💰 *{_esc_md(row.get('label') or row['member_name'])}* owes "
             f"{_money.fmt(session.chat_id, row['balance'])}"
-            + (" from before this game" if scope and session.past else " for this game" if scope else ""))
+            + (" from before this game" if scope and session.past else _for_it(session) if scope else ""))
     kb = InlineKeyboardMarkup(row_width=2)
     cid = session.chat_id
     owed = _parts(session, row)
@@ -389,7 +393,7 @@ def _history_view(session: "_PaymentSession", idx: int) -> Tuple[str, InlineKeyb
     for e in entries:
         sign = "+" if e["amount"] > 0 else ""
         ts = str(e.get("created_at", ""))[:10]
-        lines.append(f"  {sign}{_money.fmt(session.chat_id, e['amount'])} {_esc_md(dues_svc.entry_text(e))} [{ts}]")
+        lines.append(f"  {sign}{_money.fmt(session.chat_id, e['amount'])} {_esc_md(dues_svc.entry_text(e, session.chat_id))} [{ts}]")
     kb = InlineKeyboardMarkup(row_width=1)
     kb.add(InlineKeyboardButton("⬅ Back", callback_data=f"pay_back:{idx}:{_row_key(row)}:{_tag(session)}"))
     return ("" if session.past else _head(session)) + "\n".join(lines), kb
@@ -698,6 +702,7 @@ async def payment_panel_callback(call):
         if session is None:
             await bot.answer_callback_query(call.id, "Panel expired — run /mark_paid again.")
             return
+        session.past_at = datetime.now().timestamp()    # in use: past dues stay open (close_past)
 
         if not data.startswith("pay_partial:"):
             _forget_question(cid, mid)      # any other tap: no amount is awaited here
@@ -802,7 +807,7 @@ async def payment_panel_callback(call):
                 cid, mid,
                 f"✏️ Reply with the amount ({_money.symbol(session.chat_id).strip()}) *{_esc_md(row['member_name'])}* "
                 f"paid. They owe {_money.fmt(cid, row['balance'])}"
-                + (f" {'from before' if session.past else 'for'} this game, {_money.fmt(cid, row['total'])} in all."
+                + (f"{' from before this game' if session.past else _for_it(session)}, {_money.fmt(cid, row['total'])} in all."
                    if row.get("total", 0) > row["balance"] else "."),
                 reply_markup=kb, parse_mode="Markdown",
             )
@@ -919,13 +924,19 @@ async def payment_partial_reply(message):
 
 # ── For every member: "I've paid", "What I owe" ───────────────────────────────
 
-def _my_part(cid: int, uid: int, balance: int, game: int = 0, this: int = 0) -> str:
+def _my_part(cid: int, uid: int, balance: int, game: int = 0, this: int = 0, most: int = 200) -> str:
     """What one person owes and where, for a pop-up (200 characters at most).
-    game, this: only that game's part, and how much it is."""
+    game, this: only that game's part, and how much it is. What doesn't fit is
+    left out by whole lines: half a UPI id is somebody else's."""
     lines = [f"You owe {_money.fmt(cid, this)} for this game" if game else f"You owe {_money.fmt(cid, balance)}"]
     for p in dues_svc.payees_for(cid, uid, None, game) if game else dues_svc.payees(cid, uid):
         lines.append(f"{_money.fmt(cid, p['amount'])} → {p['to']}"
                      + (f": {p['upi']}" if p["upi"] else ""))
+    more = "\n… the rest: /my_dues"
+    if len("\n".join(lines)) > most:
+        while len(lines) > 1 and len("\n".join(lines) + more) > most:
+            lines.pop()
+        return "\n".join(lines) + more
     return "\n".join(lines)
 
 
@@ -955,7 +966,7 @@ async def member_button(call):
                                                         if balance < 0 else ""), show_alert=True)
             return
         if what == "me":
-            await bot.answer_callback_query(call.id, _my_part(cid, uid, balance)[:200], show_alert=True)
+            await bot.answer_callback_query(call.id, _my_part(cid, uid, balance), show_alert=True)
             return
         if what != "paid":
             await bot.answer_callback_query(call.id)
@@ -975,15 +986,18 @@ async def member_button(call):
             _confirming[(cid, uid)] = ((rc, paying), now)
             while len(_confirming) > 500:
                 _confirming.pop(next(iter(_confirming)))
+            ask = ((f"\nPast dues: {_money.fmt(cid, balance - paying)}" if balance > paying else "")
+                   + "\n\nPaid it? Tap “I've paid” once more.")
             await bot.answer_callback_query(
-                call.id, _my_part(cid, uid, balance, rc, paying)[:110]
-                + (f"\nPast dues: {_money.fmt(cid, balance - paying)}" if balance > paying else "")
-                + "\n\nPaid it? Tap “I've paid” once more.",
-                show_alert=True)
+                call.id, _my_part(cid, uid, balance, rc, paying, 200 - len(ask)) + ask, show_alert=True)
             return
         name = call.from_user.first_name or call.from_user.username or "Member"
-        async with manager.get_chat_write_lock(cid):
-            result = dues_svc.self_paid(cid, uid, name, amount=paying, source="Telegram", game=rc or None)
+        try:
+            async with manager.get_chat_write_lock(cid):
+                result = mine.record(cid, uid, name, "Telegram", rc or None, shown=paying)
+        except (staleAmount, insufficientPermissions) as exc:   # e.g. an admin marked it meanwhile
+            await bot.answer_callback_query(call.id, str(exc)[:200], show_alert=True)
+            return
         await bot.answer_callback_query(call.id, f"✅ {_money.fmt(cid, result['amount'])} recorded. Thanks!")
         await post_payment(cid, result)
         await sync_panels(cid)

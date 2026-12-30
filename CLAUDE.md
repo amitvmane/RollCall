@@ -412,6 +412,11 @@ game) and `payees_for(game, past)` split `payees`, and `mark_paid(game=…,
 past=…)` pays that part first. A payment of a fine names its game and starts
 with the memo `_FINE`. The parts always add up to the balance (nightly audit).
 Untitled games are shown with `dues.game_name`, never "<Empty>".
+`/set_upi X all` and the web's "Use it for games already settled too" move them.
+"I've paid" on every surface is `my_dues.record(shown=…)`: the amount on screen
+is checked again under the lock, so a payment is never put on another game. A
+QR route refuses (409) when the page's amount and payee no longer match.
+`game_on` tells games of one name and day apart (their time, else "(2)").
 `chat_outbox.answer_tap` answers every button tap: at most 5 s, never raises.
 
 ## Dues game by game: one service, every surface

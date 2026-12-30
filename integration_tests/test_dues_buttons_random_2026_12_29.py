@@ -44,6 +44,8 @@ class TestRandomTaps(books.TestRandomSeason):
         self.enterContext(patch.dict(os.environ, {"TELEGRAM_TOKEN": BOT_TOKEN}))
         self.gt = db.get_or_create_chat(CHAT_ID)["group_web_token"]
         self.screens = {}                           # message id → its buttons
+        self.dm_paid = 0
+        self.where = {}                             # message id → the chat it is in
         bot = get_mock_bot()
 
         def keep(mid, kb):
@@ -58,6 +60,7 @@ class TestRandomTaps(books.TestRandomSeason):
         def send(*a, reply_markup=None, **k):
             m = type("Sent", (), {"message_id": _next_msg_id()})()
             keep(m.message_id, reply_markup)
+            self.where[m.message_id] = a[0] if a else k.get("chat_id")
             return m
 
         def edit(text, cid=None, mid=None, reply_markup=None, **k):
@@ -80,8 +83,10 @@ class TestRandomTaps(books.TestRandomSeason):
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        from handlers import players
-        self.players = players
+        from handlers import my_dues, players
+        self.players, self.md = players, my_dues
+        for u in PLAYERS:
+            db.upsert_chat_member(CHAT_ID, u["id"], u["first_name"], u.get("username"))
         players._pending_player_input.clear()
         for mod in (self.h, self.hub, self.pay, self.pen, players):
             self.enterContext(patch.object(mod, "is_chat_admin", self._is_admin))
@@ -98,15 +103,20 @@ class TestRandomTaps(books.TestRandomSeason):
         self.assertLess(r.status_code, 500, (self.step, r.text))
         return r
 
-    async def _tap(self, rnd):
+    async def _tap(self, rnd, mid=None):
         if not self.screens:
             return None
-        mid = rnd.choice(list(self.screens)[-3:])
+        mid = mid or rnd.choice(list(self.screens)[-3:])
         kb, buttons = self.screens[mid]
         data = rnd.choice(buttons).callback_data
         user = rnd.choice((ADMIN_USER, ADMIN_USER, ADMIN_USER, rnd.choice(PLAYERS)))
         self.step += f" {data} by {user['id']}"
+        if data.startswith("mydues:"):              # a private chat has one person in it
+            user = next(u for u in USERS if u["id"] == self.where[mid])
         call = make_call(data, user, message_id=mid)
+        if data.startswith("mydues:"):
+            call.message.chat.id, call.message.chat.type = user["id"], "private"
+        owed = {g["rollcall_id"]: g["amount"] for g in dues_svc.by_game(CHAT_ID, user["id"])}
         call.message.reply_markup = kb
         h = self.h
         table = (("dueshub:", self.hub.dues_hub_callback), ("pen_", self.pen.penalty_panel_callback),
@@ -118,7 +128,7 @@ class TestRandomTaps(books.TestRandomSeason):
                  ("settle_pen:", h.settle_penalties_callback), ("settle_empty:", h.settle_empty_callback),
                  ("settle_skip:", h.settle_skip_callback), ("settle_now:", h.settle_now_callback),
                  ("cgd_go:", h.cancel_game_dues_confirm_callback), ("played_", self.players.played_callback),
-                 ("ghost_", self.ghost_callback_handler))
+                 ("mydues:", self.md.my_dues_callback), ("ghost_", self.ghost_callback_handler))
         fn = next((f for p, f in table if data.startswith(p)), None)
         if fn is None:
             return None                             # rollcall panels etc.: the voting season's
@@ -126,7 +136,30 @@ class TestRandomTaps(books.TestRandomSeason):
         answers.reset_mock()
         await fn(call)
         self.assertGreaterEqual(answers.call_count, 1, (self.step, "never answered"))
+        if data.startswith("mydues:") and data.split(":")[1] == "y":
+            _, _, _, game, _ = data.split(":")
+            now, self.paid_from = {g["rollcall_id"]: g["amount"] for g in dues_svc.by_game(CHAT_ID, user["id"])}, dict(owed)
+            if game != "a" and now != owed:         # only that game was paid
+                owed.pop(int(game) or None)
+                self.assertEqual(now, owed, self.step)
+            if now != self.paid_from:
+                self.dm_paid += 1
         return data.split(":")[0]
+
+    def _me(self, user):
+        """Someone's own dues page: the games, whom to pay and the balance agree."""
+        from api.identity import issue_identity_token
+        from api.rate_limit import reset_buckets_for_tests
+        reset_buckets_for_tests()
+        tok = issue_identity_token(user["id"])
+        r = self.http.get(f"/api/v1/web/group/{self.gt}/dues/my", headers={"X-Identity-Token": tok})
+        self.assertEqual(r.status_code, 200, (self.step, r.text))
+        my = r.json()
+        for g in my["games"]:
+            self.assertEqual(sum(p["amount"] for p in g["payees"]), g["amount"], (self.step, g))
+            self.assertEqual(g["share"] + g["fines"], g["amount"], (self.step, g))
+        self.assertEqual(sum(g["amount"] for g in my["games"]), max(0, my["balance"]), self.step)
+        return my, tok
 
     async def season(self, seed):
         rnd = random.Random(seed)
@@ -176,6 +209,45 @@ class TestRandomTaps(books.TestRandomSeason):
             r = self._web(path, **body)
             return f"web{path.split('/')[-1]}" if r.status_code < 300 else None
 
+        async def private():
+            u = rnd.choice(PLAYERS)
+            m = self.msg("/my_dues", u)
+            m.chat.id, m.chat.type = u["id"], "private"
+            await self.h.my_dues(m)
+            for _ in range(rnd.randint(0, 5)):      # and on through it
+                await self._tap(rnd, max(self.screens))
+
+        async def own_page():
+            """The web page of one member: pays one game, or part of it."""
+            u = rnd.choice(PLAYERS)
+            my, tok = self._me(u)
+            if not my["games"]:
+                return None
+            g = rnd.choice(my["games"])
+            part = rnd.choice((g["amount"], max(1, g["amount"] // 3), g["amount"] + 1))
+            self.step += f" {u['id']} pays {part} of {g['amount']} for {g['rollcall_id']}"
+            r = self.http.post(f"/api/v1/web/group/{self.gt}/dues/self-paid", headers={"X-Money-Decimals": "2"},
+                               json={"id_token": tok, "amount": part, "game": g["rollcall_id"]})
+            off = dues_svc.get_dues_settings(CHAT_ID).get("dues_self_paid_mode") == "off"
+            self.assertEqual(r.status_code, 403 if off else 409 if part > g["amount"] else 200, (self.step, r.text))
+            now = {x["rollcall_id"]: x["amount"] for x in self._me(u)[0]["games"]}
+            want = {x["rollcall_id"]: x["amount"] for x in my["games"]}
+            want[g["rollcall_id"]] -= part if r.status_code == 200 else 0
+            self.assertEqual(now, {k: v for k, v in want.items() if v}, self.step)
+            return "own page paid" if r.status_code == 200 else None
+
+        async def new_upi():
+            """The group's address changes: a settled game's stays."""
+            done = [c for c in (db.get_game_closure(g) for g in games) if c]
+            was = [dues_svc.game_addresses(CHAT_ID, c)["game"] for c in done]
+            new = f"upi{rnd.randint(1, 5)}@okaxis"
+            had = dues_svc.get_dues_settings(CHAT_ID).get("upi_vpa")
+            dues_svc.set_upi(CHAT_ID, new, 1, "Admin")
+            now = [dues_svc.game_addresses(CHAT_ID, db.get_game_closure(c["rollcall_id"]))["game"] for c in done]
+            if had:
+                self.assertEqual(now, was, self.step)
+            return "new upi"
+
         async def typed():
             """An amount, answering whatever question is open."""
             asked = self.players._pending_player_input.get((CHAT_ID, ADMIN_USER["id"]))
@@ -208,7 +280,7 @@ class TestRandomTaps(books.TestRandomSeason):
 
         await play()
         for i in range(140):
-            act = rnd.choice((play, hub, web, web, typed) + (self._tap,) * 9) if i % 70 != 69 else season
+            act = rnd.choice((play, hub, web, web, typed, private, own_page, new_upi) + (self._tap,) * 12) if i % 70 != 69 else season
             if act is play and len(games) >= 6:
                 continue
             self.step = f"seed {seed} step {i} {getattr(act, '__name__', act)}"
@@ -219,11 +291,13 @@ class TestRandomTaps(books.TestRandomSeason):
             self.assertEqual(self.crashes.seen, [], self.step)
             self.check(self.step)
             seen.add(done or act.__name__)
+            if self.dm_paid:
+                seen.add("mydues paid")
         return seen
 
     async def test_random_taps(self):
         must = {"settle_confirm", "pay_full", "pen_g", "duespay", "season", "webclose-game", "webmark-paid",
-                "played_a", "webplayer"}
+                "played_a", "webplayer", "pay_game", "mydues paid", "own page paid", "new upi"}
         seen, seed = set(), 0
         # More seasons until each of these was tapped at least once.
         while seed < len(SEEDS) or (must - seen and seed < 40):

@@ -125,6 +125,7 @@ class DuesSelfPaidRequest(BaseModel):
 class DuesSettingsPatchRequest(BaseModel):
     id_token: str = Field(..., max_length=4096)
     upi_vpa: Optional[str] = Field(None, description="Where to pay: a UPI VPA (name@bank) for INR groups, any payment handle otherwise", max_length=120)
+    upi_settled_too: bool = Field(False, description="With upi_vpa: games already settled on the group's address move to it too (/set_upi <id> all)")
     dues_round_step: Optional[int] = Field(None, gt=0, description="Rounding step for per-head calculation (group currency, smallest unit — see currency)")
     currency: Optional[str] = Field(None, description="ISO code (money.CURRENCIES); only while the group has no money on record", max_length=8)
     dues_self_paid_mode: Optional[str] = Field(None, description="'auto' or 'off'", max_length=16)
@@ -198,6 +199,7 @@ class DuesEntry(BaseModel):
     member_name: str
     created_at: Optional[str] = None
     created_by_name: Optional[str] = None
+    game: Optional[str] = Field(None, description="The game it is for, with its day")
 
     model_config = {"extra": "ignore"}
 

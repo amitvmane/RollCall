@@ -131,7 +131,7 @@ def _history(uid: int, g: dict):
     entries = db.get_dues_entries(cid, user_id=uid, limit=20)
     for e in entries:
         lines.append(f"{str(e.get('created_at', ''))[:10]}  {'+' if e['amount'] > 0 else ''}"
-                     f"{_money.fmt(cid, e['amount'])} {_esc_md(dues_svc.entry_text(e))}")
+                     f"{_money.fmt(cid, e['amount'])} {_esc_md(dues_svc.entry_text(e, cid))}")
     if not entries:
         lines.append("No entries yet.")
     kb = InlineKeyboardMarkup(row_width=1)

@@ -384,14 +384,30 @@ def game_name(chat_id: int, title: str | None, rollcall_id: int | None = None) -
 
 
 def game_on(chat_id: int, title: str | None, rollcall_id: int | None) -> str:
-    """A game told apart from others of the same title: "Turf on 12 Dec"."""
+    """A game told apart from others of the same title: "Turf on 12 Dec", and
+    of the same day: "Turf on 12 Dec, 7:30 PM", or "(2)" when the times don't
+    tell them apart."""
     name = game_name(chat_id, title, rollcall_id)
-    if rollcall_id is None or not title or title == "<Empty>":      # already "Game of 12 Dec"
+    row = db.get_rollcall(rollcall_id) if rollcall_id is not None else None
+    if row is None:
         return name
     from services import review
-    row = db.get_rollcall(rollcall_id)
-    day = review.game_day(row, review._group_tz(chat_id)) if row else None
-    return f"{name} on {day.day} {day:%b}" if day else name
+    tz = review._group_tz(chat_id)
+    day = review.game_day(row, tz)
+    if day is None:
+        return name
+    if title and title != "<Empty>":                # untitled: already "Game of 12 Dec"
+        name = f"{name} on {day.day} {day:%b}"
+    same = [r for r in db.get_games_titled(chat_id, title) if review.game_day(r, tz) == day]
+    if len(same) < 2 or all(r["id"] != rollcall_id for r in same):
+        return name
+
+    def clock(r):
+        at = review._as_dt(r.get("finalize_date"))
+        return f"{at.hour % 12 or 12}:{at:%M} {at:%p}" if at else None
+    times = [clock(r) for r in same]
+    n = [r["id"] for r in same].index(rollcall_id)
+    return f"{name}, {times[n]}" if None not in times and len(set(times)) == len(times) else f"{name} ({n + 1})"
 
 
 def parse_fee_amount(event_fee, decimals: int = 0) -> int | None:
@@ -756,15 +772,15 @@ async def close_game(
     }
 
 
-def closed_text(chat_id: int, c: dict, rotation_note: str = "") -> str:
+def closed_text(chat_id: int, c: dict, rotation_note: str = "", dated: bool = False) -> str:
     """The post for a settled game, from its closure: the sums and where each
-    part is paid. Built from the row, so the post can be redrawn after a
+    part is paid. dated: a past game, named with its day (game_on). Built from the row, so the post can be redrawn after a
     restart (payment_panel) and still say the same."""
     m = _money.fmt
     if not c.get("in_count"):
         return (f"🗑 *{_esc_md(game_name(chat_id, c.get('title'), c.get('rollcall_id')))}* closed with no players"
                 " — no dues recorded.")
-    lines = [f"📊 Game closed: *{_esc_md(game_name(chat_id, c.get('title'), c.get('rollcall_id')))}*",
+    lines = [f"📊 Game closed: *{_esc_md((game_on if dated else game_name)(chat_id, c.get('title'), c.get('rollcall_id')))}*",
              f"🏟 Ground: {m(chat_id, c['ground_cost'])}"]
     if c.get("subsidy"):
         lines.append(f"💰 Fund subsidy: {m(chat_id, c['subsidy'])}")
@@ -2791,8 +2807,9 @@ ENTRY_LABELS = {
 }
 
 
-def entry_text(e: dict) -> str:
-    """Plain label for one ledger row: "Penalty — late15", "Payment"… The
+def entry_text(e: dict, chat_id: int | None = None) -> str:
+    """Plain label for one ledger row: "Penalty — late15", "Payment"… With
+    chat_id, also the game it is for: "Game share, Turf on 12 Dec". The
     memo on a guest's share is a machine key (owner:<uid>:<name>) — never shown."""
     label = ENTRY_LABELS.get(e.get("entry_type"), e.get("entry_type") or "")
     memo = (e.get("memo") or "").strip()
@@ -2802,7 +2819,15 @@ def entry_text(e: dict) -> str:
         label = "Paid back"
     if memo and not memo.startswith("owner:") and e.get("entry_type") != "share":
         label += f" — {memo}"
-    return label
+    game = entry_game(chat_id, e) if chat_id is not None else None
+    return f"{label}, {game}" if game else label
+
+
+def entry_game(chat_id: int, e: dict) -> str | None:
+    """The game a ledger row is for, as game_on names it."""
+    rc = e.get("rollcall_id")
+    row = (db.get_game_closure(rc) or db.get_rollcall(rc)) if rc is not None else None
+    return game_on(chat_id, row.get("title"), rc) if row else None
 
 
 def pay_to(chat_id: int, user_id: int | None) -> dict:

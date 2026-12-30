@@ -243,7 +243,7 @@ async def get_my_dues(
     return DuesMyResponse(
         balance=result["balance"],
         why=dues_svc.credit_reason(chat_id, user_id) or None,
-        entries=[DuesEntry(**e) for e in result["entries"]],
+        entries=[DuesEntry(**e, game=dues_svc.entry_game(chat_id, e)) for e in result["entries"]],
         upi_vpa=dest["handle"],
         collector_name=dest["collector_name"],
         game_title=dest["game_title"],
@@ -1144,8 +1144,9 @@ async def update_settings(
     # /set_upi does) — only when it changed: the form sends every field.
     now = dues_svc.get_dues_settings(chat_id)
     said = []
-    if body.upi_vpa is not None and body.upi_vpa.strip() != (now.get("upi_vpa") or ""):
-        said.append(dues_svc.set_upi(chat_id, body.upi_vpa, actor_uid, actor_name)["announcement"])
+    if body.upi_vpa is not None and (body.upi_settled_too or body.upi_vpa.strip() != (now.get("upi_vpa") or "")):
+        said.append(dues_svc.set_upi(chat_id, body.upi_vpa, actor_uid, actor_name,
+                                     settled_too=body.upi_settled_too)["announcement"])
     if body.treasury_upi is not None and body.treasury_upi.strip() != (now.get("treasury_upi") or ""):
         r = (dues_svc.set_treasury_upi(chat_id, body.treasury_upi, actor_uid, actor_name)
              if body.treasury_upi.strip() else dues_svc.clear_treasury_upi(chat_id, actor_uid, actor_name))
@@ -1399,11 +1400,16 @@ async def dues_qr(
     import money as _money
     if not _money.upi_ok(chat_id):
         raise HTTPException(status_code=404, detail="QR codes are for UPI (INR) groups.")
-    # The same payee the card's text and Pay link name (the collector of
-    # their last game, else the group) — a QR paying someone else is worse
-    # than no QR.
+    # The same payee the card's text and Pay link name — a QR paying someone
+    # else is worse than no QR. The page may be out of date (paid meanwhile, a
+    # picture loaded late): then who and how much no longer go together.
     owed = mine.owed(chat_id, user_id, game)
-    vpa = (owed[payee]["upi"] if payee < len(owed) else None) or dues_svc.pay_to(chat_id, user_id)["handle"]
+    if owed or game is not None:
+        if payee >= len(owed) or amount and owed[payee]["amount"] != amount:
+            raise HTTPException(status_code=409, detail="The amounts changed. Refresh the page.")
+        vpa = owed[payee]["upi"]
+    else:
+        vpa = dues_svc.pay_to(chat_id, user_id)["handle"]
     if not vpa:
         raise HTTPException(status_code=404, detail="UPI VPA not configured. Ask an admin to run /set_upi.")
 

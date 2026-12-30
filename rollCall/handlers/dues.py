@@ -1466,7 +1466,7 @@ async def my_dues(message):
             lines.append("\n*Recent entries:*")
             for e in entries[:5]:
                 sign = "+" if e["amount"] > 0 else ""
-                lines.append(f"  {sign}{_money.fmt(cid, e['amount'])} {_esc_md(dues_svc.entry_text(e))}")
+                lines.append(f"  {sign}{_money.fmt(cid, e['amount'])} {_esc_md(dues_svc.entry_text(e, cid))}")
 
         if balance > 0:
             lines.append("")

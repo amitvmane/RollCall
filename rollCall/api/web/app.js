@@ -5571,7 +5571,7 @@ function renderMemberDues(){
         const sign=isCr?"−":"";
         const typeLabel=e.entry_type==="penalty"&&e.amount<0?"Penalty removed":e.entry_type==="payment"&&e.amount>0?"Paid back":_entryTypeLabel(e.entry_type);
         const date=(e.created_at||"").slice(0,10);
-        return `<tr><td>${esc(typeLabel)}<br/><span style="font-size:.72rem;color:var(--sub)">${esc(date)}</span></td><td class="${amtCls}">${sign}${esc(_money(Math.abs(e.amount)))}</td></tr>`;
+        return `<tr><td>${esc(typeLabel)}<br/><span style="font-size:.72rem;color:var(--sub)">${e.game?`${esc(e.game)} · `:""}${esc(date)}</span></td><td class="${amtCls}">${sign}${esc(_money(Math.abs(e.amount)))}</td></tr>`;
       }).join("");
       ledEl.innerHTML=`<table class="dues-ledger-table">${rows}</table>`;
     }
@@ -6174,6 +6174,7 @@ function renderSettingsAdmin(){
   el.innerHTML=`
     <div class="dues-lbl">Where money goes</div>
     ${row(`Game cost (${upi})`,"used when the collector has none",`<input class="dues-settings-input" id="settings-vpa" type="text" aria-label="Where game cost goes" value="${esc(vpa)}" placeholder="${ph}"/>`)}
+    ${vpa?`<label class="dues-check"><input id="settings-vpa-all" type="checkbox"/> Use it for games already settled too</label>`:""}
     ${row(`Penalties &amp; fund (${upi})`,"empty: same as game cost",`<input class="dues-settings-input" id="settings-treasury" type="text" aria-label="Where penalties go" value="${esc(_duesSettings.treasury_upi||"")}" placeholder="${ph}"/>`)}
     ${row("Round up to",`each player's share, in ${esc(_cur.symbol.trim())}${_upiOk()?"; 0.01 = exact":_cur.decimals?"":"; 1 = no rounding"}`,`<input class="dues-settings-input" id="settings-step" type="text" inputmode="decimal" aria-label="Round up to" value="${esc(_moneyNum(step))}"/>`)}
     ${row("Currency","only before any money is recorded",`<select class="dues-settings-input" id="settings-currency" aria-label="Currency">${codes.map(c=>`<option value="${esc(c)}"${c===_cur.code?" selected":""}>${esc(c)}</option>`).join("")}</select>`)}
@@ -6339,6 +6340,8 @@ window.saveSettings=async function(){
     if(!isNaN(step)&&step>0)body.dues_round_step=step;
   }
   if(vpa)body.upi_vpa=vpa;
+  // Without it, a settled game keeps the address it was settled with.
+  if(vpa&&document.getElementById("settings-vpa-all")?.checked)body.upi_settled_too=true;
   body.treasury_upi=(document.getElementById("settings-treasury")?.value||"").trim();
   try{
     await _duesPatch("/settings",body);

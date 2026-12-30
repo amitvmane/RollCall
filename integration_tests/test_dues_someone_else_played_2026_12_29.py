@@ -234,7 +234,7 @@ class TestOneGamesAmounts(_Players):
         self.assertIn("Who still owes* — 2 people, for this game\n🏟 Game fees: ₹600\n⚠️ Penalties: ₹50\n🧾 Total: *₹650*", text)
         await self.tap(f"pay_past:{new}", user=C, mid=mid)          # anyone may look
         text, buttons = self.screen()
-        self.assertIn("Past dues* — 3, ₹300 from before this game", text)
+        self.assertIn("Past dues* — 3 people, ₹300 from before this game", text)
         self.assertRegex(text, r"\*Old on \d+ \w+\*: .*₹100.*₹100.*₹100")
         await self.tap(self.button("pay_now:"), user=C, mid=mid)
         self.assertIn("for this game", self.screen()[0])
@@ -279,7 +279,7 @@ class TestOneGamesAmounts(_Players):
         call.message.reply_markup = self.last_edited_markup()
         self.pay._sessions.clear()
         await self.pay.payment_panel_callback(call)
-        self.assertIn("Game closed: *Old*", self.screen()[0])
+        self.assertIn("Game closed: *Old on ", self.screen()[0])
         call = make_call(self.button("pay_pick:"), ADMIN_USER, message_id=mid)      # …and in that game
         call.message.reply_markup = self.last_edited_markup()
         self.pay._sessions.clear()

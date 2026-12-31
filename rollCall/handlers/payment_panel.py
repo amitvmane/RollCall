@@ -148,11 +148,11 @@ def _scope(session: "_PaymentSession") -> dict:
 
 
 def _parts(session: "_PaymentSession", row: dict) -> list:
-    """Who gets what of it: dues.receivers for what this list is about."""
+    """Who gets what of it: dues.by_receiver for what this list is about."""
     name = row["member_name"] if row["user_id"] is None else None
     scope = _scope(session)
-    return dues_svc.receivers(dues_svc.payees_for(session.chat_id, row["user_id"], name, **scope) if scope
-                              else dues_svc.payees(session.chat_id, row["user_id"], name))
+    return dues_svc.by_receiver(dues_svc.payees_for(session.chat_id, row["user_id"], name, **scope) if scope
+                                else dues_svc.payees(session.chat_id, row["user_id"], name))
 
 
 def _game_line(cid: int, g: dict) -> str:
@@ -758,7 +758,8 @@ async def payment_panel_callback(call):
             receiver = how = None
             if data.startswith("pay_to:"):
                 try:
-                    receiver, how = ("fund" if parts[3] == "f" else int(parts[3])), parts[4]
+                    receiver, how = ("fund" if parts[3] == "f" else parts[3] if parts[3][:1] == "x"
+                                      else int(parts[3])), parts[4]
                 except (IndexError, ValueError):
                     await bot.answer_callback_query(call.id, "That entry is stale — go back to the list.")
                     return

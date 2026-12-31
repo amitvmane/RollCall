@@ -956,8 +956,8 @@ COMMANDS = [
     {
         "name": "import_dues", "aliases": [], "scope": "admin", "category": "Dues & Fund",
         "menu": False,  # typed-only; reachable from the /dues hub
-        "args": "+ one 'name amount [reason]' per line",
-        "sample": "/import_dues",
+        "args": "[who gets the money] + one 'name amount [reason]' per line",
+        "sample": "/import_dues Sanat sanat@upi",
         "summary": "Bring in dues from before the bot, one member per line",
         "details": (
             "For dues from before this group used the bot. They are added to what people owe "
@@ -967,6 +967,10 @@ COMMANDS = [
             "Alice 300 June games\n"
             "Ravi Kumar 150\n"
             "Bob -50 overpaid\n\n"
+            "If all of it is to be paid to one person, say who first: tag them "
+            "(/import_dues @sanat), or give a name and UPI ID (/import_dues Sanat sanat@upi; "
+            "they needn't be in the group). Reminders, QR codes and payments then say Sanat. "
+            "Without a name it goes to Treasury Fund Balance.\n\n"
             "You first see what it does to each balance (Alice: owes ₹100 now → ₹400) and any "
             "name the bot doesn't know. Nothing is added until you tap Add.\n\n"
             "If any line can't be read, nothing is imported — so a typo halfway down can't "

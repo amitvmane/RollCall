@@ -243,7 +243,7 @@ async def get_my_dues(
     return DuesMyResponse(
         balance=result["balance"],
         why=dues_svc.credit_reason(chat_id, user_id) or None,
-        entries=[DuesEntry(**e, game=dues_svc.entry_game(chat_id, e)) for e in result["entries"]],
+        entries=[DuesEntry(**{**e, "memo": dues_svc.memo_text(e, chat_id) or None}, game=dues_svc.entry_game(chat_id, e)) for e in result["entries"]],
         upi_vpa=dest["handle"],
         collector_name=dest["collector_name"],
         game_title=dest["game_title"],
@@ -557,8 +557,8 @@ async def member_payees(
     if _ledger_identity(chat_id, user_id, proxy_name) is None:
         raise HTTPException(status_code=422, detail="Say whose dues.")
     guest = proxy_name if user_id is None else None
-    return {"payees": dues_svc.receivers(dues_svc.payees(chat_id, user_id, guest) if game is None
-                                         else dues_svc.payees_for(chat_id, user_id, guest, game))}
+    return {"payees": dues_svc.by_receiver(dues_svc.payees(chat_id, user_id, guest) if game is None
+                                           else dues_svc.payees_for(chat_id, user_id, guest, game))}
 
 
 @router.post(
@@ -1254,7 +1254,7 @@ async def import_balances(
     actor_name = _actor_name(chat_id, actor_uid)
     async with _mgr.get_chat_write_lock(chat_id):
         result = dues_svc.import_dues(chat_id, body.text, actor_uid, actor_name, preview=body.preview,
-                                      check=body.check)
+                                      check=body.check, pay_to=body.pay_to)
     await _announce(chat_id, result.get("announcement"))
     return result
 

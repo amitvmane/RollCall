@@ -7731,7 +7731,8 @@ def add_dues_entry(
             entry_id = cur.fetchone()[0]
         _webhook("dues.posted", chat_id=chat_id, rollcall_id=rollcall_id,
                  data={"entry_id": entry_id, "member": {"user_id": user_id, "name": member_name},
-                       "entry_type": entry_type, "amount": amount, "memo": memo,
+                       "entry_type": entry_type, "amount": amount,
+                       "memo": re.sub(r"^payto:[^:]*:[^:]*:[^:]*:", "", memo) if memo else memo,   # dues._PAY_TO
                        # v1 additions: how to read `amount` (money.py) —
                        # smallest unit of this currency.
                        **_currency_fields(chat_id)})

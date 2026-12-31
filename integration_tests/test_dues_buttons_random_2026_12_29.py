@@ -276,6 +276,15 @@ class TestRandomTaps(books.TestRandomSeason):
             self.assertEqual(now, {k: v for k, v in want.items() if v}, self.step)
             return "one game marked" if r.status_code == 200 else None
 
+        async def old_balance():
+            u, to = rnd.choice(PLAYERS), rnd.choice((None, *PLAYERS))
+            if to is u:
+                return None
+            pay_to = {"user_id": to and to["id"], "name": to["first_name"] if to else rnd.choice(("Ravi", "Uncle Joe")),
+                       "upi": rnd.choice(("old@upi", "me@okaxis")) if not to else rnd.choice((None, "old@upi"))}
+            dues_svc.adjust_dues(CHAT_ID, u["first_name"], 3000, "June", 1, "Admin", known_identity=u["id"], pay_to=pay_to)
+            return "old balance"
+
         async def new_upi():
             """The group's address changes: a settled game's stays."""
             done = [c for c in (db.get_game_closure(g) for g in games) if c]
@@ -320,7 +329,7 @@ class TestRandomTaps(books.TestRandomSeason):
 
         await play()
         for i in range(140):
-            act = rnd.choice((play, hub, web, web, typed, private, own_page, admin_page, new_upi) + (self._tap,) * 12) if i % 70 != 69 else season
+            act = rnd.choice((play, hub, web, web, typed, private, own_page, admin_page, new_upi, old_balance) + (self._tap,) * 12) if i % 70 != 69 else season
             if act is play and len(games) >= 6:
                 continue
             self.step = f"seed {seed} step {i} {getattr(act, '__name__', act)}"
@@ -337,7 +346,7 @@ class TestRandomTaps(books.TestRandomSeason):
 
     async def test_random_taps(self):
         must = {"settle_confirm", "pay_full", "pen_g", "duespay", "season", "webclose-game", "webmark-paid",
-                "played_a", "webplayer", "pay_game", "mydues paid", "own page paid", "one game marked", "new upi"}
+                "played_a", "webplayer", "pay_game", "mydues paid", "own page paid", "one game marked", "new upi", "old balance"}
         seen, seed = set(), 0
         # More seasons until each of these was tapped at least once.
         while seed < len(SEEDS) or (must - seen and seed < 40):

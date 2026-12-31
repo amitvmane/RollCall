@@ -86,8 +86,8 @@ def build(chat_id: int) -> str:
     for e in dues:
         label = dues_svc.name_of(chat_id, e)
         row("entry", e["created_at"], label, e["user_id"], titles.get(e["rollcall_id"]), e["entry_type"],
-            num(e["amount"]), e["memo"], e["created_by_name"], e["created_by_uid"],
-            _short(name=e["member_name"] if e["member_name"] != label else None, game=e["rollcall_id"]))
+            num(e["amount"]), dues_svc.memo_text(e, chat_id), e["created_by_name"], e["created_by_uid"],
+            _short(memo=e["memo"] if (e["memo"] or "").startswith(dues_svc._PAY_TO) else None, name=e["member_name"] if e["member_name"] != label else None, game=e["rollcall_id"]))
     for t in fund:
         row("fund", t["created_at"], game=titles.get(t["rollcall_id"]), what=t["txn_type"], amount=num(t["amount"]),
             note=t["description"], by=t["created_by_name"], by_id=t["created_by_uid"],
@@ -189,7 +189,7 @@ def restore(chat_id: int, text: str, apply: bool = False) -> dict:
         return out
     dues = missing(rec["entries"], have_dues, lambda r: {
         "rollcall_id": r["data"].get("game"), "user_id": uid(r["user_id"]), "member_name": r["data"].get("name", r["name"]),
-        "entry_type": r["what"], "amount": stored(r["amount"]), "memo": r["note"], "created_by_uid": uid(r["by_id"]) or 0,
+        "entry_type": r["what"], "amount": stored(r["amount"]), "memo": r["data"].get("memo", r["note"]), "created_by_uid": uid(r["by_id"]) or 0,
         "created_by_name": r["by"], "created_at": r["date"]},
         lambda e: (e["created_at"], e["user_id"], e["member_name"], e["entry_type"], e["amount"], e["memo"] or ""))
     fund = missing(rec["fund"], have_fund, lambda r: {

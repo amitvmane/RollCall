@@ -414,6 +414,12 @@ A recorded payment always says who got it, a line for each: the collector, or
 memos keep "to the fund"). `dues.receivers` splits what is owed by who it is
 for, also when collector and fund share one UPI address: use it for recording,
 `payees` (one address, one payee) for how to pay.
+An old balance can be owed to one person (`import_dues(pay_to=…)`): its rows and
+payments start with the key `payto:<uid or empty>:<UPI>:<name>:` (`_memo` reads
+it; show a memo only through `entry_text`/`memo_text`), and `payees` gives that
+part to them, at their own UPI. Someone outside the group is a `receiver_uid`
+like `x1a2b…` (a string); None is always the fund.
+Their own balance doesn't change.
 Payments go through `payment_panel.post_payment` on every surface: one silent
 message per chat, edited for 12 h; if it can't be edited a new one is sent.
 A game's penalties are one silent post too (`penalty_panel.post_penalties`).

@@ -123,6 +123,16 @@ class TestRandomSeason(_Hub):
             self.assertEqual({g: n for g, n in was.items() if (g != rc) != past},
                              {g: n for g, n in now.items() if (g != rc) != past}, "it paid for another game")
 
+        def old_balance():
+            """From before the bot: owed to the group, a member, or somebody outside."""
+            u, to = person(), rnd.choice((None, person()))
+            if to is u:
+                return
+            pay_to = rnd.choice((None, {"user_id": to and to["id"], "name": to["first_name"] if to else rnd.choice(("Ravi", "Uncle Joe")),
+                       "upi": rnd.choice(("old@upi", "me@okaxis")) if not to else rnd.choice((None, "old@upi"))}))
+            dues_svc.adjust_dues(CHAT_ID, u["first_name"], rnd.choice((3000, 4550)), "June", 1, "Admin",
+                                 known_identity=u["id"], pay_to=pay_to)
+
         def someone_played():
             rc, u = rnd.choice(games), person()
             on = players.added(rc)
@@ -132,7 +142,7 @@ class TestRandomSeason(_Hub):
                 players.add(CHAT_ID, rc, 1, "Admin", user_id=u["id"])
 
         await play()
-        acts = [play, settle, settle, pay_game, pay_game, someone_played, penalties, penalties, pay, pay, pay, self_paid, reverse, pay_back, waive, collector]
+        acts = [play, settle, settle, old_balance, old_balance, pay_game, pay_game, someone_played, penalties, penalties, pay, pay, pay, self_paid, reverse, pay_back, waive, collector]
         for i in range(70):
             act = rnd.choice(acts)
             if act is play and len(games) >= 6:
@@ -171,4 +181,4 @@ class TestRandomSeason(_Hub):
             with self.subTest(seed=seed):
                 done |= await self.season(seed)
         self.assertEqual(done, {"play", "settle", "penalties", "pay", "self_paid", "reverse", "pay_back", "waive", "collector",
-                                "pay_game", "someone_played"})
+                                "pay_game", "someone_played", "old_balance"})

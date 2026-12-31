@@ -2630,9 +2630,10 @@ async def import_dues(message):
                 "Alice 300 June games\n"
                 "Ravi Kumar 150\n"
                 "Bob -50 overpaid\n\n"
+                "All to be paid to one person? Say who first, tagged or with a UPI ID:\n/import_dues @sanat\n/import_dues Sanat sanat@upi\n\n"
                 "You see what it does to each balance first, and nothing is added until you confirm."
             )
-        text, kb = _import_view(cid, payload)
+        text, kb = _import_view(cid, payload, _import_to(message))
         await send_md_fallback(cid, text, reply_markup=kb, reply_to_message_id=message.message_id)
     except Exception as e:
         await reply_error(message, e)
@@ -2643,13 +2644,26 @@ def _import_lines(text) -> str:
     return "\n".join((text or "").splitlines()[1:])
 
 
-def _import_view(cid: int, payload: str):
+def _import_to(message) -> str:
+    """Who gets the money: what follows /import_dues on its own line. Someone
+    tagged without a username comes as an entity, read by their id."""
+    first = ((message.text or "").splitlines() or [""])[0]
+    raw, entities = first.encode("utf-16-le"), getattr(message, "entities", None)
+    for e in entities if isinstance(entities, (list, tuple)) else ():
+        if e.type == "text_mention" and e.user and (e.offset + e.length) * 2 <= len(raw):
+            raw = raw[:e.offset * 2] + f"id:{e.user.id}".encode("utf-16-le") + raw[(e.offset + e.length) * 2:]
+            break
+    words = raw.decode("utf-16-le").split()[1:]
+    return " ".join(words[1:] if words[:1] and words[0].lower() == "preview" else words)
+
+
+def _import_view(cid: int, payload: str, pay_to: str = ""):
     """What the list would do to each balance, and the two buttons. The list
     itself stays in the admin's message, which this one answers: nothing to
     remember, so a restart in between costs nothing."""
     from telebot.types import InlineKeyboardButton, InlineKeyboardMarkup
-    r = dues_svc.import_dues(cid, payload, 0, "", preview=True)
-    lines = [f"📥 *Old balances* — {r['count']} to add, nothing saved yet", ""]
+    r = dues_svc.import_dues(cid, payload, 0, "", preview=True, pay_to=pay_to)
+    lines = [f"📥 *Old balances* — {r['count']} to add, nothing saved yet", f"💳 {r['to_line_md']}", ""]
     lines += [f"• {_esc_md(e['line'])}" + (f" ({_esc_md(e['reason'])})" if e["reason"] else "") for e in r["entries"]]
     new = [e for e in r["entries"] if e["is_new_name"]]
     if new:
@@ -2685,7 +2699,8 @@ async def import_dues_callback(call):
                                  reply_markup=InlineKeyboardMarkup())
             return
         asked = getattr(call.message, "reply_to_message", None)
-        payload = _import_lines(getattr(asked, "text", None) if asked else None)
+        listed = getattr(asked, "text", None) if asked else None
+        payload, pay_to = _import_lines(listed), _import_to(asked) if listed else ""
         if not payload.strip():
             await bot.answer_callback_query(
                 call.id, "The message with the list is gone. Send /import_dues with it again. Nothing was added.",
@@ -2694,7 +2709,7 @@ async def import_dues_callback(call):
         try:
             async with manager.get_chat_write_lock(cid):
                 r = dues_svc.import_dues(cid, payload, call.from_user.id,
-                                         call.from_user.first_name or "Admin", check=check)
+                                         call.from_user.first_name or "Admin", check=check, pay_to=pay_to)
                 _imported[(cid, mid)] = True
                 while len(_imported) > 200:
                     _imported.pop(next(iter(_imported)))
@@ -2703,7 +2718,7 @@ async def import_dues_callback(call):
                 await bot.answer_callback_query(call.id, "✅ Already added.")
                 return
             await bot.answer_callback_query(call.id, str(e)[:200], show_alert=True)
-            text, kb = _import_view(cid, payload)
+            text, kb = _import_view(cid, payload, pay_to)
             if len(split_for_telegram(text)) == 1:
                 await safe_edit_text(cid, mid, text, reply_markup=kb, parse_mode="Markdown")
             else:               # too long to draw again in place

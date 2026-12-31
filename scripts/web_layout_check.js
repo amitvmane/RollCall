@@ -2182,7 +2182,7 @@ const WIDTHS = [
         }
         if (/\/game\/41\/player$/.test(u)) { came.push({ user_id: null, member_name: b.new_name, came: `p${b.new_name.toLowerCase()}` }); return json(req, { name: b.new_name, in_count: 19 }); }
         if (/\/game\/41\/player\/remove$/.test(u)) { came = came.filter(x => x.came !== b.key); return json(req, { name: "Raju", in_count: 18 }); }
-        if (/\/import$/.test(u)) return json(req, { count: 1, total: 30000, check: "abc123", entries: [{ member_name: "Zara", label: "Zara", amount: 30000, reason: "June", is_new_name: true, similar: "Zora", line: "Zara: owes ₹300" }] });
+        if (/\/import$/.test(u)) return json(req, { count: 1, total: 30000, check: "abc123", to_line: "Everyone here pays Sanat: sanat@okaxis", entries: [{ member_name: "Zara", label: "Zara", amount: 30000, reason: "June", is_new_name: true, similar: "Zora", line: "Zara: owes ₹300" }] });
         return json(req, { ok: true });
       }
       if (/\/web\/group\/testtoken123$/.test(u)) return json(req, { ...GROUP, dues_enabled: true, currency: { code: "INR", symbol: "₹", decimals: 2 } });
@@ -2439,12 +2439,12 @@ const WIDTHS = [
       await p.evaluate(() => { const t = document.getElementById("settings-weekly_report"); t.checked = true; t.dispatchEvent(new Event("change", { bubbles: true })); });
       await p.evaluate(() => { const t = document.getElementById("settings-dues_record_email"); t.checked = true; t.dispatchEvent(new Event("change", { bubbles: true })); });
       await wait(300);
-      await p.evaluate(() => { const t = document.getElementById("import-text"); t.closest("details").open = true; t.value = "Zara 300"; window.importDues(); window.loadFundHistory(); });
+      await p.evaluate(() => { const t = document.getElementById("import-text"); t.closest("details").open = true; t.value = "Zara 300"; document.getElementById("import-to").value = "Sanat"; window.importDues(); window.loadFundHistory(); });
       await wait(700);
       if (process.env.DUES_SHOTS) await (await p.$("#import-check")).screenshot({ path: `${process.env.DUES_SHOTS}/import.png` });
       const imp = await p.evaluate(() => { const t = document.getElementById("import-check").innerText; document.getElementById("import-add")?.click(); return t; });
       await wait(400);
-      if (!/Zara: owes ₹300/.test(imp) || !/did you mean Zora\?/.test(imp)) failures.push(`dues settings: import preview reads ${imp}`);
+      if (!/Zara: owes ₹300/.test(imp) || !/did you mean Zora\?/.test(imp) || !/pays Sanat: sanat@okaxis/.test(imp)) failures.push(`dues settings: import preview reads ${imp}`);
       const hist = await p.evaluate(() => document.getElementById("fund-history").innerText);
       await p.evaluate(() => window.addToGame(37, "Last Sunday"));
       await wait(300);
@@ -2459,7 +2459,7 @@ const WIDTHS = [
       if (tier?.amount !== 8000 || tier?.late_minutes_threshold !== 15) failures.push(`dues settings: saving a penalty sent ${JSON.stringify(tier)}`);
       if (!sent("/settings").some(b => b.weekly_report === true)) failures.push("dues settings: the Sunday balances switch sent nothing");
       if (!sent("/settings").some(b => b.dues_record_email === true)) failures.push("dues settings: the record email switch sent nothing");
-      if (sent("/import").map(b => b.preview).join() !== "true,false" || sent("/import")[1].check !== "abc123") failures.push(`dues settings: import sent ${JSON.stringify(sent("/import"))}`);
+      if (sent("/import").map(b => b.preview).join() !== "true,false" || sent("/import")[1].check !== "abc123" || sent("/import").some(b => b.pay_to !== "Sanat")) failures.push(`dues settings: import sent ${JSON.stringify(sent("/import"))}`);
       if (add?.rollcall_id !== 37 || add?.user_id !== 9) failures.push(`dues: add player sent ${JSON.stringify(add)}`);
       if (sent("/new-season")[0]?.zero_fund !== true) failures.push(`dues: new season sent ${JSON.stringify(sent("/new-season"))}`);
       if (!/Shuttles/.test(hist) || !/₹120/.test(hist)) failures.push(`dues: fund history reads "${hist}"`);

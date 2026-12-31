@@ -1,5 +1,5 @@
 """Schemas for Dues & Treasury API endpoints."""
-from typing import List, Literal, Optional, Union
+from typing import Annotated, List, Literal, Optional, Union
 from pydantic import BaseModel, Field
 
 
@@ -25,7 +25,8 @@ class DuesMarkPaidRequest(BaseModel):
     proxy_name: Optional[str] = Field(None, description="A guest's name from the balances list (when user_id is null)", max_length=100)
     member_name: str = Field(..., description="First name, @username, or proxy name", max_length=100)
     amount: Optional[int] = Field(None, gt=0, description="Amount paid (group currency, smallest unit — see currency); omit to use full outstanding balance")
-    receiver: Optional[Union[int, Literal["fund"]]] = Field(None, description="Who got the money: a collector's user id or \"fund\"; omit for whoever they owe")
+    receiver: Optional[Union[int, Literal["fund"], Annotated[str, Field(pattern=r"^x[0-9a-f]{10}$")]]] = Field(
+        None, description="Who got the money: a payee's `receiver_uid` or \"fund\"; omit for whoever they owe")
     game: Optional[int] = Field(None, ge=0, description="The rollcall id this payment is for (0: dues of no game in particular), from /dues/by-game; needs shown")
     shown: Optional[int] = Field(None, gt=0, description="With game: what the page said they owe for it. 409, and nothing recorded, if that changed or amount is above it")
     allow_extra: bool = Field(False, description="Record more than they owe (money given in advance). Otherwise that is refused with 409: usually it is the same payment entered twice")
@@ -143,6 +144,7 @@ class DuesImportRequest(BaseModel):
     id_token: str = Field(..., max_length=4096)
     text: str = Field(..., max_length=20000, description="One '<name> <amount> [reason]' per line")
     preview: bool = Field(True, description="Show what it does to each balance without writing anything")
+    pay_to: Optional[str] = Field(None, max_length=100, description="Who everyone in the list is to pay: a member (name or @username), or a name and UPI ID; omit for the group")
     check: Optional[str] = Field(None, max_length=32, description="The preview's `check`: 409 and nothing saved if that isn't what would happen any more")
 
 

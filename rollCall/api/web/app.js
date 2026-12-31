@@ -6138,7 +6138,7 @@ window.openMarkPaid=async function(b,g){
       await fetch(`${DUES_API}/mark-paid`,{
         method:"POST",headers:_duesHeaders(),
         body:JSON.stringify({id_token:_idToken,..._who(b),amount:amt,...(g?{game:g.rollcall_id,shown:amount}:{}),...(amt>amount?{allow_extra:true}:{}),
-          ...(who&&_duesModalChoice()?{receiver:_duesModalChoice()==="fund"?"fund":+_duesModalChoice()}:{})}),
+          ...(who&&_duesModalChoice()?{receiver:/^(fund|x.*)$/.test(_duesModalChoice())?_duesModalChoice():+_duesModalChoice()}:{})}),
         signal:AbortSignal.timeout(12000),
       }).then(r=>{if(!r.ok)return r.json().then(d=>{throw new Error(d.detail||"Failed");});})
       .catch(e=>{refreshDues({paid:true,mine});throw e;});     // refused or no answer: show what it is now
@@ -6266,6 +6266,9 @@ function renderSettingsAdmin(){
     <details class="dues-step"><summary>📥 Bring in old balances</summary>
       <p class="dues-settings-sub"><b>Dues from before you used RollCall.</b> They are added to what people owe now, so leave out anything already shown here.</p>
       <p class="dues-settings-sub">One person per line: name, amount, reason. Minus means they are owed.</p>
+      <label class="dues-lbl" for="import-to">Who gets this money?</label>
+      <input id="import-to" class="dues-field" type="text" maxlength="100" autocomplete="off" placeholder="${_FUND}"/>
+      <p class="dues-settings-sub">Everyone in the list pays this person: @username, or a name and UPI ID, e.g. Sanat sanat@upi. Empty: ${_FUND}.</p>
       <textarea id="import-text" class="dues-import" rows="5" maxlength="20000" aria-label="Old balances" placeholder="Alice 300 June games&#10;Bob -50 overpaid"></textarea>
       <button class="btn btn-secondary dues-wide" data-on-click="importDues">Check the list</button>
       <div id="import-check" aria-live="polite"></div></details>
@@ -6349,15 +6352,16 @@ window.exportDues=async function(what){
     if(_inTelegramApp())toast(`No file? Open this page in your browser, or send /dues_${what} in the group.`,6000);
   }catch(e){toast(e.message,4000);}
 };
-let _importShown=null;   // the list as checked: {text, check}
+let _importShown=null;   // the list as checked: {text, to, check}
+const _importTo=()=>(document.getElementById("import-to")?.value||"").trim();
 window.importDues=async function(){
-  const text=(document.getElementById("import-text")?.value||"").trim(),el=document.getElementById("import-check");
+  const to=_importTo(),text=(document.getElementById("import-text")?.value||"").trim(),el=document.getElementById("import-check");
   if(!text){toast("Add one person per line first.",2500);return;}
   try{
-    const p=await _duesPost("/import",{text,preview:true});
-    _importShown={text,check:p.check};
+    const p=await _duesPost("/import",{text,pay_to:to,preview:true});
+    _importShown={text,to,check:p.check};
     const fresh=p.entries.filter(e=>e.is_new_name);
-    el.innerHTML=`<ul class="dues-import-list">${p.entries.map(e=>`<li>${esc(e.line)}${e.reason?` <span class="dues-settings-sub">(${esc(e.reason)})</span>`:""}</li>`).join("")}</ul>
+    el.innerHTML=`<p class="dues-import-new">💳 ${esc(p.to_line)}</p><ul class="dues-import-list">${p.entries.map(e=>`<li>${esc(e.line)}${e.reason?` <span class="dues-settings-sub">(${esc(e.reason)})</span>`:""}</li>`).join("")}</ul>
       ${fresh.length?`<p class="dues-import-new">⚠️ Not known here, each becomes a new person: ${fresh.map(e=>esc(e.label)+(e.similar?` (did you mean ${esc(e.similar)}?)`:"")).join(", ")}</p>`:""}
       <p class="dues-settings-sub">Nothing is saved yet. The group sees the list. ${_FUND} doesn't change.</p>
       <button class="btn btn-primary dues-wide" id="import-add" data-on-click="addImported">Add ${p.count===1?"it":`these ${p.count}`}</button>`;
@@ -6365,12 +6369,12 @@ window.importDues=async function(){
 };
 window.addImported=async function(){
   const now=(document.getElementById("import-text")?.value||"").trim(),btn=document.getElementById("import-add");
-  if(!_importShown||now!==_importShown.text){toast("The list changed. Check it again first.",3500);return window.importDues();}
+  if(!_importShown||now!==_importShown.text||_importTo()!==_importShown.to){toast("The list changed. Check it again first.",3500);return window.importDues();}
   if(btn)btn.disabled=true;
   try{
-    const r=await _duesPost("/import",{text:now,preview:false,check:_importShown.check});
+    const r=await _duesPost("/import",{text:now,pay_to:_importShown.to,preview:false,check:_importShown.check});
     _importShown=null;
-    document.getElementById("import-text").value="";
+    document.getElementById("import-text").value=document.getElementById("import-to").value="";
     document.getElementById("import-check").innerHTML="";
     toast(`✅ ${r.count} added`,2800);
     await refreshDues();

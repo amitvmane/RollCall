@@ -1712,7 +1712,7 @@ def credit_reason(chat_id: int, user_id: int | None, member_name: str | None = N
     if cross is None:
         return ""
     e, before = cross
-    kind, memo = e["entry_type"], (e.get("memo") or "").strip()[:80]
+    kind, memo = e["entry_type"], _memo(e)[1][:80]
     amount = _money.fmt(chat_id, abs(e["amount"]))
     if kind == "payment":
         why = f"paid {amount} when {_money.fmt(chat_id, before) if before else 'nothing'} was owed"
@@ -1833,6 +1833,32 @@ _COLLECTED = "collected by "
 _TO_FUND = "to the fund"
 _FINE = "to the fund for a fine"      # a payment of that game's fine, not of its share
 FUND = "Treasury Fund Balance"        # the owner's name for it, 2026-12-31
+# An old balance someone is to be paid ("/import_dues Sanat sanat@upi"): it has
+# no game to say so, so its rows, and what is paid off it, start with
+# "payto:<user id, or empty>:<UPI>:<name>:". A machine key like "owner:", never
+# shown (_memo takes it off, entry_text says it in words).
+_PAY_TO = "payto:"
+
+
+def _pay_key(to: dict) -> str:
+    from urllib.parse import quote
+    uid = to["user_id"] if to["user_id"] is not None else ""
+    return f"{_PAY_TO}{uid}:{quote(to['upi'] or '', safe='')}:{quote(to['name'], safe='')}:"
+
+
+def _memo(e: dict) -> tuple[dict | None, str]:
+    """({user_id, upi, name, id} of who an old balance is to be paid to, the
+    note as people may read it). id: their user id; for someone who isn't in
+    the group, "x" + a hash of the name, the same in every list."""
+    memo = (e.get("memo") or "").strip()
+    m = re.match(rf"{_PAY_TO}(\d*):([^:]*):([^:]*):", memo)
+    if not m:
+        return None, memo
+    import hashlib
+    from urllib.parse import unquote
+    uid, upi, name = int(m[1]) if m[1] else None, unquote(m[2]) or None, unquote(m[3])
+    who = uid if uid is not None else "x" + hashlib.sha256(name.lower().encode()).hexdigest()[:10]
+    return {"user_id": uid, "upi": upi, "name": name, "id": who}, memo[m.end():]
 _SEASON_RESET = "Season reset — balance cleared"
 
 
@@ -1854,6 +1880,8 @@ def payees(chat_id: int, user_id: int | None, member_name: str | None = None) ->
     games: dict = {}
     fines: dict = {}        # game (None: no game) → its penalties
     took: dict = {}         # game → what they hold of its players' money
+    old: dict = {}          # id of who is to be paid an old balance → how much
+    whom: dict = {}         # the same id → them, with the UPI last given
     other = credit = total = 0
 
     def left(owed: int) -> int:
@@ -1877,7 +1905,11 @@ def payees(chat_id: int, user_id: int | None, member_name: str | None = None) ->
         return over
     for e in reversed(db.get_dues_entries(chat_id, user_id=user_id, member_name=member_name, limit=1_000_000)):
         kind, amount, rc = e["entry_type"], e["amount"], e.get("rollcall_id")
-        if kind == "penalty" or kind == "payment" and (e.get("memo") or "").startswith(_FINE):
+        to = _memo(e)[0] if rc is None else None
+        if to is not None:
+            old[to["id"]] = old.get(to["id"], 0) + amount
+            whom[to["id"]] = {**to, "upi": to["upi"] or whom.get(to["id"], {}).get("upi")}
+        elif kind == "penalty" or kind == "payment" and (e.get("memo") or "").startswith(_FINE):
             fines[rc] = fines.get(rc, 0) + amount
         elif rc is not None and kind in (*_GAME_CHARGE_TYPES, "payment", _GAME_REIMBURSEMENT_TYPE, "received"):
             games[rc] = games.get(rc, 0) + amount       # a collector's ground credit and takings are their game's
@@ -1888,9 +1920,10 @@ def payees(chat_id: int, user_id: int | None, member_name: str | None = None) ->
             credit -= amount
         total += amount
         if total == 0 and kind == "adjustment" and e.get("memo") == _SEASON_RESET:
-            games, fines, other, credit = {}, {}, 0, 0       # a clean start
+            games, fines, old, other, credit = {}, {}, {}, 0, 0       # a clean start
         elif credit:        # old balances first, then penalties, then the oldest games
             other, spare = left(other), net_fines()
+            old = {uid: left(n) for uid, n in old.items()}
             fines = {rc: left(fines[rc]) for rc in sorted(fines, key=order)}
             if spare:
                 fines[None] = fines.get(None, 0) - spare
@@ -1902,8 +1935,9 @@ def payees(chat_id: int, user_id: int | None, member_name: str | None = None) ->
         use = min(-games[rc], fines[rc])
         games[rc] += use
         fines[rc] -= use
-    credit += sum(-v for v in games.values() if v < 0) + net_fines()
+    credit += sum(-v for v in (*games.values(), *old.values()) if v < 0) + net_fines()
     other = left(other)
+    old = {uid: n for uid, n in ((uid, left(n)) for uid, n in old.items()) if n > 0}
     fines = {rc: n for rc, n in ((rc, left(fines[rc])) for rc in sorted(fines, key=order)) if n > 0}
     penalties = sum(fines.values())
     games = {rc: n for rc, n in ((rc, left(games[rc])) for rc in sorted(games)) if n > 0}
@@ -1945,6 +1979,17 @@ def payees(chat_id: int, user_id: int | None, member_name: str | None = None) ->
         out_part["fines"] = [{"rollcall_id": rc, "amount": n} for rc, n in fines.items()]
     if other:
         add(other, group_upi or fund_upi, None, None, None, "Other balance")
+    for who, amount in old.items():
+        # To their own address, never the group's: without one, people are told
+        # to ask. One payee with what they collect at that same address.
+        to = whom[who]
+        upi = _receiver_upi(chat_id, to)
+        same = next((p for p in out if p["receiver_uid"] == who and (p["upi"] == upi or upi is None)), None)
+        if same is None:
+            same = {"amount": 0, "upi": upi, "receiver_uid": who, "receiver_name": _receiver_label(chat_id, to), "parts": []}
+            out.append(same)
+        same["amount"] += amount
+        same["parts"].append({"rollcall_id": None, "label": "Old balance", "amount": amount, "old": _pay_key(to)})
     for p in out:
         p["to"] = payee_name(chat_id, p["upi"], p["receiver_name"], [x["label"] for x in p["parts"]])
     return out
@@ -1978,6 +2023,30 @@ def by_game(chat_id: int, user_id: int | None, member_name: str | None = None) -
     return sorted(out.values(), key=lambda s: -(s["rollcall_id"] or 0))
 
 
+def _receiver_label(chat_id: int, to: dict) -> str:
+    """Who an old balance is paid to, by the name they have now."""
+    if to["user_id"] is None:
+        return to["name"]
+    info = db.get_member_display_info(chat_id, to["user_id"]) or {}
+    return name_of(chat_id, {"user_id": to["user_id"], "member_name": info.get("first_name") or to["name"]})
+
+
+def _receiver_upi(chat_id: int, to: dict) -> str | None:
+    """The UPI given with the list, else the one they last collected with."""
+    return to["upi"] or (db.get_last_collector_upi(chat_id, to["user_id"]) if to["user_id"] is not None else None)
+
+
+def by_receiver(owed: list[dict]) -> list[dict]:
+    """receivers(), one entry a person: someone who collected two games at two
+    addresses is one answer to "Who received it?"."""
+    out: dict = {}
+    for p in receivers(owed):
+        k = p["receiver_uid"]
+        out[k] = p if k not in out else {**out[k], "amount": out[k]["amount"] + p["amount"],
+                                         "parts": out[k]["parts"] + p["parts"]}
+    return list(out.values())
+
+
 def receivers(owed: list[dict]) -> list[dict]:
     """payees(), split by who the money is for, not by address: a collector
     whose UPI is also the fund's gets the ground share, the fund the fines.
@@ -1992,7 +2061,7 @@ def receivers(owed: list[dict]) -> list[dict]:
         else:
             same.update(parts=same["parts"] + parts, amount=same["amount"] + n)
     for p in owed:
-        fund = [x for x in p["parts"] if "fines" in x or x["rollcall_id"] is None]
+        fund = [x for x in p["parts"] if "fines" in x or x["rollcall_id"] is None and "old" not in x]
         games = [x for x in p["parts"] if x not in fund]
         if p["receiver_uid"] is None or not fund or not games:
             if p["receiver_uid"] is not None and not games:
@@ -2078,8 +2147,8 @@ def _allocate(chat_id: int, user_id, member_name: str, amount: int, receiver,
                 out += [{"rollcall_id": f["rollcall_id"], "amount": f["amount"], "collector": None, "fine": True}
                         for f in x["fines"]]
             else:
-                out.append({"rollcall_id": x["rollcall_id"] if x["rollcall_id"] is not None or not name else last,
-                            "amount": x["amount"], "collector": name})
+                out.append({"rollcall_id": x["rollcall_id"] if x["rollcall_id"] is not None or not name or "old" in x
+                            else last, "amount": x["amount"], "collector": name, "old": x.get("old")})
         return out
     if receiver == "fund":
         order = [x for p in sorted(owed, key=lambda p: p["receiver_uid"] is not None) for x in pieces(p, False)]
@@ -2105,7 +2174,7 @@ def _allocate(chat_id: int, user_id, member_name: str, amount: int, receiver,
             rows.append({"rollcall_id": None, "amount": rest, "collector": None})
     merged: dict = {}
     for r in rows:
-        k = (r["rollcall_id"], r["collector"], r.get("fine"))
+        k = (r["rollcall_id"], r["collector"], r.get("fine"), r.get("old"))
         merged.setdefault(k, {**r, "amount": 0})["amount"] += r["amount"]
     rows = list(merged.values())
     sums: dict = {}
@@ -2133,9 +2202,11 @@ def _write_payment(chat_id: int, user_id, member_name: str, rows: list[dict], no
         memo = (f"{_COLLECTED}{r['collector']}, {note}" if r["collector"]
                 else f"{_FINE}, {note}" if r.get("fine")
                 else f"{_TO_FUND}, {note}")
+        if r.get("old"):
+            memo = r["old"] + memo
         db.add_dues_entry(chat_id, r["rollcall_id"], user_id, member_name, "payment",
                           -r["amount"], memo, actor_uid, actor_name)
-    for rc in {r["rollcall_id"] for r in rows if r["collector"]}:
+    for rc in {r["rollcall_id"] for r in rows if r["collector"] and r["rollcall_id"] is not None}:
         c = db.get_game_closure(rc) or {}
         _write_entries(_received_deltas(chat_id, rc, c.get("collector_uid"), c.get("collector_name"),
                                         bool(c.get("collector_paid_ground")), actor_uid, actor_name))
@@ -2181,7 +2252,7 @@ def uncounted_collections(chat_id: int) -> list[dict]:
         if e["entry_type"] == "share":
             latest[key] = e["rollcall_id"]
         elif (e["entry_type"] == "payment" and e.get("rollcall_id") is None
-              and not (e.get("memo") or "").startswith(_TO_FUND)):
+              and not (e.get("memo") or "").startswith((_TO_FUND, _PAY_TO))):
             c = paid.get(latest.get(key))
             if c and key != ("u", c["collector_uid"]):
                 sums[c["rollcall_id"]] = sums.get(c["rollcall_id"], 0) - e["amount"]
@@ -2698,8 +2769,11 @@ def adjust_dues(
     admin_uid: int,
     admin_name: str,
     known_identity: int | str | None = None,
+    pay_to: dict | None = None,
 ) -> dict:
     """Append an arbitrary balance adjustment for one member.
+
+    pay_to: who is to be paid it ({user_id, name, upi}); None: the group.
 
     Positive amount = member owes more (an opening balance carried in from
     before the bot). Negative = credit them.
@@ -2722,7 +2796,7 @@ def adjust_dues(
     memo = reason.strip() if reason and reason.strip() else "opening balance (pre-bot dues)"
     db.add_dues_entry(
         chat_id, None, member["user_id"], member["member_name"],
-        "adjustment", amount, memo, admin_uid, admin_name,
+        "adjustment", amount, _pay_key(pay_to) + memo if pay_to else memo, admin_uid, admin_name,
     )
     db.log_admin_action(chat_id, admin_uid, admin_name, "adjust_dues",
                         target_name=member["member_name"],
@@ -2770,7 +2844,45 @@ def _state_words(chat_id: int, balance: int) -> str:
             else f"{_money.fmt(chat_id, -balance)} in credit" if balance < 0 else "owes nothing")
 
 
-def import_preview(chat_id: int, parsed: list[dict]) -> dict:
+def _import_receiver(chat_id: int, pay_to: str | None) -> dict | None:
+    """Who a list of old balances is to be paid to: {user_id, name, label, upi},
+    or None for the group. A member ("Sanat", "@sanat", "id:<user id>" for
+    someone tagged) with or without their UPI, or anybody by name and UPI:
+    nobody is sent to pay a name we know nothing else about."""
+    words = (pay_to or "").split()
+    if len(words) > 1 and words[0].lower() == "to":
+        words = words[1:]
+    upi = None
+    if words and (_UPI_RE.match(words[-1]) if _money.upi_ok(chat_id)
+                  else len(words) > 1 and re.search(r"[^@].*[@./]", words[-1])):
+        upi = _payment_handle(chat_id, words.pop(), "sanat@upi")
+        if not words:
+            raise incorrectParameter(f"Whose UPI is {upi}? Put their name before it, e.g. Sanat {upi}. Nothing was added.")
+    name = " ".join(words)
+    if not upi and (not name or name.lower() in ("fund", "treasury", FUND.lower())):
+        return None
+    if re.fullmatch(r"id:\d+", name):
+        uid = int(name[3:])
+        info = db.get_member_display_info(chat_id, uid)
+        if not info:
+            raise incorrectParameter("The person you tagged isn't known in this group yet. Use their name and UPI ID, "
+                                     "e.g. Sanat sanat@upi. Nothing was added.")
+        member = {"user_id": uid, "member_name": info.get("first_name") or "Member"}
+    else:
+        try:
+            member = _resolve_member(chat_id, name)
+        except incorrectParameter as e:
+            if "not found" not in str(e).lower():
+                raise incorrectParameter(f"Who gets the money? {e} Nothing was added.")
+            member = {"user_id": None, "member_name": name.lstrip("@")}
+        if member["user_id"] is None and not upi:
+            raise incorrectParameter(f"Who gets the money? {member['member_name']} isn't a member here. Tag them, or add "
+                                     f"their UPI ID: {member['member_name']} sanat@upi. Nothing was added.")
+    to = {"user_id": member["user_id"], "name": member["member_name"][:60], "upi": upi}
+    return {**to, "label": _receiver_label(chat_id, to), "upi": _receiver_upi(chat_id, to)}
+
+
+def import_preview(chat_id: int, parsed: list[dict], to: dict | None = None) -> dict:
     """What an import would do, line by line, on the balances of now:
     {entries: [{member_name, label, amount, reason, balance, after, is_new_name,
     similar, line}], total, count, check}. line: "Alice: owes ₹100 now → ₹400".
@@ -2790,6 +2902,12 @@ def import_preview(chat_id: int, parsed: list[dict]) -> dict:
             member, is_new = _adjust_whom(chat_id, p["name"], p["amount"])
         except (incorrectParameter, parameterMissing) as e:
             raise incorrectParameter(f"Line {p['line']}: {e} Nothing was added.")
+        if to and p["amount"] < 0:
+            raise incorrectParameter(f"Line {p['line']}: a minus means the group owes them, so it can't be paid to "
+                                     f"{to['label']}. Put it in a list without a name. Nothing was added.")
+        if to and (member["user_id"] == to["user_id"] if to["user_id"] is not None
+                   else member["user_id"] is None and member["member_name"].lower() == to["name"].lower()):
+            raise incorrectParameter(f"Line {p['line']}: {to['label']} can't owe themselves. Nothing was added.")
         key = _identity_key(member["user_id"], member["member_name"])
         before = now[key] if key in now else _owed(chat_id, member)
         after = now[key] = before + p["amount"]
@@ -2802,9 +2920,17 @@ def import_preview(chat_id: int, parsed: list[dict]) -> dict:
                     "balance": before, "after": after, "is_new_name": is_new,
                     "similar": known[close[0]] if close else None,
                     "line": f"{label}: {will}" if is_new and not before else f"{label}: {was} now → {will}"})
-    said = json.dumps([chat_id, [[e["line"], e["amount"], e["reason"]] for e in out]], ensure_ascii=False)
+    said = json.dumps([chat_id, to and [to["user_id"], to["name"], to["upi"]], [[e["line"], e["amount"], e["reason"]] for e in out]], ensure_ascii=False)
     return {"preview": True, "entries": out, "total": sum(e["amount"] for e in out), "count": len(out),
-            "check": hashlib.sha256(said.encode()).hexdigest()[:12]}
+            "to": to, "to_line": _import_to_line(to), "to_line_md": _import_to_line(to, md=True), "check": hashlib.sha256(said.encode()).hexdigest()[:12]}
+
+
+def _import_to_line(to: dict | None, md: bool = False) -> str:
+    """Whom the list is to be paid to; md: for Telegram, the UPI copied by a tap."""
+    who = to and (_esc_md(to["label"]) if md else to["label"])
+    return (f"Everyone here pays {FUND}." if to is None
+            else f"Everyone here pays {who}: " + (f"`{to['upi']}`" if md else to["upi"]) if to["upi"]
+            else f"Everyone here pays {who}. No UPI is saved for them yet, so people are told to ask.")
 
 
 def parse_import_lines(raw: str, chat_id=None) -> list[dict]:
@@ -2856,6 +2982,7 @@ def import_dues(
     admin_name: str,
     preview: bool = False,
     check: str | None = None,
+    pay_to: str | None = None,
 ) -> dict:
     """Bulk backfill: one '<name> <amount> [reason]' per line.
 
@@ -2866,6 +2993,8 @@ def import_dues(
     unwritten too, so fixing it and sending the list again charges nobody twice.
 
     preview=True reports what it would do (import_preview) without writing.
+    pay_to: who everyone in the list is to pay ("@sanat", "Sanat sanat@upi",
+    see _import_receiver); empty: the group. Their own balance doesn't change.
     check: that preview's own; if a balance, a name or a line changed since,
     or the list was already added, nothing is saved (staleAmount).
     """
@@ -2880,16 +3009,19 @@ def import_dues(
         detail = "; ".join(f"line {p['line']}: {p['error']}" for p in bad[:5])
         raise incorrectParameter(f"Couldn't read {len(bad)} line(s) — nothing was imported. {detail}")
 
+    to = _import_receiver(chat_id, pay_to)
+    if preview or to:
+        would = import_preview(chat_id, parsed, to)       # with a name, its refusals hold when saving too
     if preview:
-        return import_preview(chat_id, parsed)
-    if check is not None and import_preview(chat_id, parsed)["check"] != check:
+        return would
+    if check is not None and (would if to else import_preview(chat_id, parsed))["check"] != check:
         raise staleAmount("Not added: the balances changed after this list was shown, or it was added already. "
                           "Check the list again.")
 
     applied = []
     for p in parsed:
         applied.append(adjust_dues(chat_id, p["name"], p["amount"], p["reason"],
-                                    admin_uid, admin_name))
+                                   admin_uid, admin_name, **({"pay_to": to} if to else {})))
 
     def money_signed(n):
         return f"{'+' if n > 0 else '−'}{_money.fmt(chat_id, abs(n))}"
@@ -2898,6 +3030,7 @@ def import_dues(
            f"net *{_money.fmt(chat_id, sum(a['amount'] for a in applied))}*",
            "\n".join(f"  • {_esc_md(name_of(chat_id, a))} — {money_signed(a['amount'])} "
                      f"→ balance {_money.fmt(chat_id, a['balance'])}" for a in applied)]
+    msg.append("\n💳 " + _import_to_line(to, md=True))
     if new_names:
         msg.append("\n_New names (no prior history): " + ", ".join(_esc_md(n) for n in new_names)
                    + "._ _Merge any misspellings in the web panel._")
@@ -2942,12 +3075,23 @@ ENTRY_LABELS = {
 }
 
 
+def memo_text(e: dict, chat_id: int | None = None) -> str:
+    """A row's note without the machine key of an old balance: "June games (to
+    Sanat)". Any other note as it is stored."""
+    to, memo = _memo(e)
+    if to is None:
+        return e.get("memo") or ""
+    if e.get("entry_type") != "adjustment":
+        return memo
+    return f"{memo} (to {_receiver_label(chat_id, to) if chat_id is not None else to['name']})"
+
+
 def entry_text(e: dict, chat_id: int | None = None) -> str:
     """Plain label for one ledger row: "Penalty — late15", "Payment"… With
     chat_id, also the game it is for: "Game share, Turf on 12 Dec". The
     memo on a guest's share is a machine key (owner:<uid>:<name>) — never shown."""
     label = ENTRY_LABELS.get(e.get("entry_type"), e.get("entry_type") or "")
-    memo = (e.get("memo") or "").strip()
+    memo = memo_text(e, chat_id).strip()
     if e.get("entry_type") == "penalty" and (e.get("amount") or 0) < 0:
         label = "Penalty removed"
     if e.get("entry_type") == "payment" and (e.get("amount") or 0) > 0:

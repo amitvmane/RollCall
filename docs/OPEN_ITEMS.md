@@ -64,6 +64,7 @@ Legend: **you** = needs the owner (server, accounts, decisions) · **code** = ca
 
 ## Recently done
 
+- 2026-12-31 — **Bring in old balances shows what it will do** (web and `/import_dues`): each balance before → after, unknown names with the closest one here, then Add. A list can't be added twice (`check`).
 - 2026-12-31 — **After the owner's first try of the dues record and payments.** The record file goes out with the Sunday reminder as one message, nothing in between (the backup copy still follows every change). A payment always says who got it, one line each: the collector or "Treasury Fund Balance", also when both use one UPI; with the ground share paid, that is the only button left. The settled game's post shows title and date.
 - 2026-12-30 — **The dues record** (owner: "even if whole DB gets corrupted or bot dies"). One CSV with every balance, entry and game: sent to the group with the Sunday reminder; a copy in `backups/dues` (goes off-site); by email on Sundays for admins who ask. `scripts/restore_dues_record.py` rebuilds a new or older database from it. On by default. `services/dues_record.py`.
 - 2026-12-30 — **Two people of one name are never mixed up** (owner's rule). Someone new on a list whose name is taken: with a username they are shown as "Amit (amit_k)" on every list, dues screen, post and export; without one they aren't added and are told what to do; a guest needs another name (`nameTaken`, all surfaces; also "someone else played"). A typed name that fits two people records no money.

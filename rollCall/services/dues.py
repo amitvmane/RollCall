@@ -10,6 +10,7 @@ fund_transactions. Corrections are compensating entries (negative amounts).
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 from typing import Optional
@@ -2716,30 +2717,7 @@ def adjust_dues(
     panel (balances resolve across an alias group, so the merge carries the
     money over).
     """
-    if not isinstance(amount, int) or amount == 0:
-        raise incorrectParameter("Adjustment amount must be a non-zero whole number.")
-    if abs(amount) > _money.major(chat_id, _ADJUST_MAX):
-        raise incorrectParameter(
-            f"That's over {_money.fmt(chat_id, _money.major(chat_id, _ADJUST_MAX))} — check for an extra zero. "
-            f"Split it into smaller entries if it really is that large."
-        )
-    token = (token or "").strip()
-    if not token:
-        raise parameterMissing("Who is this adjustment for? Usage: /adjust_dues <name> <amount> [reason]")
-
-    try:
-        if known_identity is not None:
-            member = _member_for(chat_id, token, known_identity)
-        else:
-            member = _resolve_member(chat_id, token, dues_names=_known_proxy_names(chat_id))
-        is_new_name = False
-    except incorrectParameter as exc:
-        # Ambiguity is a real error (two people match) — only a clean "not
-        # found" may fall through to creating a new name.
-        if "not found" not in str(exc).lower():
-            raise
-        member = _canonicalize_member(chat_id, None, token.lstrip("@").strip())
-        is_new_name = True
+    member, is_new_name = _adjust_whom(chat_id, token, amount, known_identity)
 
     memo = reason.strip() if reason and reason.strip() else "opening balance (pre-bot dues)"
     db.add_dues_entry(
@@ -2760,6 +2738,73 @@ def adjust_dues(
         "balance": balance,
         "is_new_name": is_new_name,
     }
+
+
+def _adjust_whom(chat_id: int, token: str, amount: int, known_identity=None) -> tuple[dict, bool]:
+    """(member, is this a name nobody here has) for an adjustment, or the
+    refusal. The preview of an import asks the same, so it can't differ."""
+    if not isinstance(amount, int) or amount == 0:
+        raise incorrectParameter("Adjustment amount must be a non-zero whole number.")
+    if abs(amount) > _money.major(chat_id, _ADJUST_MAX):
+        raise incorrectParameter(
+            f"That's over {_money.fmt(chat_id, _money.major(chat_id, _ADJUST_MAX))} — check for an extra zero. "
+            f"Split it into smaller entries if it really is that large."
+        )
+    token = (token or "").strip()
+    if not token:
+        raise parameterMissing("Who is this adjustment for? Usage: /adjust_dues <name> <amount> [reason]")
+    try:
+        if known_identity is not None:
+            return _member_for(chat_id, token, known_identity), False
+        return _resolve_member(chat_id, token, dues_names=_known_proxy_names(chat_id)), False
+    except incorrectParameter as exc:
+        # Ambiguity is a real error (two people match) — only a clean "not
+        # found" may fall through to creating a new name.
+        if "not found" not in str(exc).lower():
+            raise
+        return _canonicalize_member(chat_id, None, token.lstrip("@").strip()), True
+
+
+def _state_words(chat_id: int, balance: int) -> str:
+    return (f"owes {_money.fmt(chat_id, balance)}" if balance > 0
+            else f"{_money.fmt(chat_id, -balance)} in credit" if balance < 0 else "owes nothing")
+
+
+def import_preview(chat_id: int, parsed: list[dict]) -> dict:
+    """What an import would do, line by line, on the balances of now:
+    {entries: [{member_name, label, amount, reason, balance, after, is_new_name,
+    similar, line}], total, count, check}. line: "Alice: owes ₹100 now → ₹400".
+    similar: a name here that a new one may be a misspelling of. check: import
+    with it, and nothing is saved unless this is still what would happen."""
+    import difflib
+    import hashlib
+    known: dict = {}
+    for n in ([m.get("first_name") for m in db.get_active_members(chat_id)]
+              + [b["member_name"] for b in db.get_all_dues_balances(chat_id)] + list(_known_proxy_names(chat_id))):
+        if n:
+            known.setdefault(n.lower(), n)
+    now: dict = {}
+    out = []
+    for p in parsed:
+        try:
+            member, is_new = _adjust_whom(chat_id, p["name"], p["amount"])
+        except (incorrectParameter, parameterMissing) as e:
+            raise incorrectParameter(f"Line {p['line']}: {e} Nothing was added.")
+        key = _identity_key(member["user_id"], member["member_name"])
+        before = now[key] if key in now else _owed(chat_id, member)
+        after = now[key] = before + p["amount"]
+        close = difflib.get_close_matches(member["member_name"].lower(), known, 1, 0.75) if is_new else []
+        label = name_of(chat_id, member)
+        was, will = _state_words(chat_id, before), _state_words(chat_id, after)
+        if before > 0 and after > 0:
+            will = will.removeprefix("owes ")
+        out.append({"member_name": member["member_name"], "label": label, "amount": p["amount"], "reason": p["reason"],
+                    "balance": before, "after": after, "is_new_name": is_new,
+                    "similar": known[close[0]] if close else None,
+                    "line": f"{label}: {will}" if is_new and not before else f"{label}: {was} now → {will}"})
+    said = json.dumps([chat_id, [[e["line"], e["amount"], e["reason"]] for e in out]], ensure_ascii=False)
+    return {"preview": True, "entries": out, "total": sum(e["amount"] for e in out), "count": len(out),
+            "check": hashlib.sha256(said.encode()).hexdigest()[:12]}
 
 
 def parse_import_lines(raw: str, chat_id=None) -> list[dict]:
@@ -2810,6 +2855,7 @@ def import_dues(
     admin_uid: int,
     admin_name: str,
     preview: bool = False,
+    check: str | None = None,
 ) -> dict:
     """Bulk backfill: one '<name> <amount> [reason]' per line.
 
@@ -2819,7 +2865,9 @@ def import_dues(
     one transaction — a name two members share, on line 5, leaves lines 1-4
     unwritten too, so fixing it and sending the list again charges nobody twice.
 
-    preview=True parses and reports without writing.
+    preview=True reports what it would do (import_preview) without writing.
+    check: that preview's own; if a balance, a name or a line changed since,
+    or the list was already added, nothing is saved (staleAmount).
     """
     parsed = parse_import_lines(raw, chat_id)
     if not parsed:
@@ -2833,13 +2881,10 @@ def import_dues(
         raise incorrectParameter(f"Couldn't read {len(bad)} line(s) — nothing was imported. {detail}")
 
     if preview:
-        return {
-            "preview": True,
-            "entries": [{"member_name": p["name"], "amount": p["amount"], "reason": p["reason"]}
-                        for p in parsed],
-            "total": sum(p["amount"] for p in parsed),
-            "count": len(parsed),
-        }
+        return import_preview(chat_id, parsed)
+    if check is not None and import_preview(chat_id, parsed)["check"] != check:
+        raise staleAmount("Not added: the balances changed after this list was shown, or it was added already. "
+                          "Check the list again.")
 
     applied = []
     for p in parsed:

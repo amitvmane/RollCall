@@ -6264,9 +6264,11 @@ function renderSettingsAdmin(){
     <button class="btn btn-secondary dues-wide" data-on-click="exportDues" data-args='["record"]'>⬇️ Download the dues record</button>
     <button class="btn btn-secondary dues-wide" data-on-click="exportDues" data-args='["export"]'>⬇️ Download balances (CSV)</button>
     <details class="dues-step"><summary>📥 Bring in old balances</summary>
+      <p class="dues-settings-sub"><b>Dues from before you used RollCall.</b> They are added to what people owe now, so leave out anything already shown here.</p>
       <p class="dues-settings-sub">One person per line: name, amount, reason. Minus means they are owed.</p>
       <textarea id="import-text" class="dues-import" rows="5" maxlength="20000" aria-label="Old balances" placeholder="Alice 300 June games&#10;Bob -50 overpaid"></textarea>
-      <button class="btn btn-secondary dues-wide" data-on-click="importDues">Check the list</button></details>
+      <button class="btn btn-secondary dues-wide" data-on-click="importDues">Check the list</button>
+      <div id="import-check" aria-live="polite"></div></details>
     <button class="btn btn-secondary dues-wide" data-on-click="newSeason">🏁 Start a new season</button>
     <button class="btn btn-secondary dues-wide" data-on-click="turnOffDues">⛔ Turn off dues</button>`;
   el.querySelectorAll(".dues-tier-edit").forEach(b=>b.addEventListener("click",()=>editTier(+b.dataset.i)));
@@ -6347,20 +6349,32 @@ window.exportDues=async function(what){
     if(_inTelegramApp())toast(`No file? Open this page in your browser, or send /dues_${what} in the group.`,6000);
   }catch(e){toast(e.message,4000);}
 };
+let _importShown=null;   // the list as checked: {text, check}
 window.importDues=async function(){
-  const text=(document.getElementById("import-text")?.value||"").trim();
+  const text=(document.getElementById("import-text")?.value||"").trim(),el=document.getElementById("import-check");
   if(!text){toast("Add one person per line first.",2500);return;}
   try{
     const p=await _duesPost("/import",{text,preview:true});
-    const signed=n=>`${n<0?"−":"+"}${_money(Math.abs(n))}`;
-    const list=p.entries.slice(0,15).map(e=>`${e.member_name}: ${signed(e.amount)}${e.reason?` (${e.reason})`:""}`).join("\n")
-      +(p.count>15?`\n… and ${p.count-15} more`:"");
-    if(!await _confirmAction(`Add these ${p.count} to the balances?\n\n${list}\n\nThe fund doesn't change. The group sees the list.`))return;
-    await _duesPost("/import",{text,preview:false});
+    _importShown={text,check:p.check};
+    const fresh=p.entries.filter(e=>e.is_new_name);
+    el.innerHTML=`<ul class="dues-import-list">${p.entries.map(e=>`<li>${esc(e.line)}${e.reason?` <span class="dues-settings-sub">(${esc(e.reason)})</span>`:""}</li>`).join("")}</ul>
+      ${fresh.length?`<p class="dues-import-new">⚠️ Not known here, each becomes a new person: ${fresh.map(e=>esc(e.label)+(e.similar?` (did you mean ${esc(e.similar)}?)`:"")).join(", ")}</p>`:""}
+      <p class="dues-settings-sub">Nothing is saved yet. The group sees the list. ${_FUND} doesn't change.</p>
+      <button class="btn btn-primary dues-wide" id="import-add" data-on-click="addImported">Add ${p.count===1?"it":`these ${p.count}`}</button>`;
+  }catch(e){if(el)el.innerHTML="";_importShown=null;toast(e.message,6000);}
+};
+window.addImported=async function(){
+  const now=(document.getElementById("import-text")?.value||"").trim(),btn=document.getElementById("import-add");
+  if(!_importShown||now!==_importShown.text){toast("The list changed. Check it again first.",3500);return window.importDues();}
+  if(btn)btn.disabled=true;
+  try{
+    const r=await _duesPost("/import",{text:now,preview:false,check:_importShown.check});
+    _importShown=null;
     document.getElementById("import-text").value="";
-    toast(`✅ ${p.count} added`,2800);
+    document.getElementById("import-check").innerHTML="";
+    toast(`✅ ${r.count} added`,2800);
     await refreshDues();
-  }catch(e){toast(e.message,6000);}
+  }catch(e){if(btn)btn.disabled=false;toast(e.message,6000);}
 };
 window.newSeason=async function(){
   let p;

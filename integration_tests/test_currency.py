@@ -73,13 +73,22 @@ class TestDollarLifecycle(_Dollars):
         self.assertEqual((self._bal(A), self._bal(B)), (0, 2075))
         await self._cmd("adjust_dues", f"/adjust_dues {C['first_name']} 12.50 old dues")
         self.assertEqual(self._bal(C), 4350)
-        await self._cmd("import_dues", f"/import_dues\n{D['first_name']} -2.25\nNew Guy $7.50 last season")
+        lines = f"/import_dues\n{D['first_name']} -2.25\nNew Guy $7.50 last season"
+        await self._cmd("import_dues", lines)
+        from handlers import dues as h
+        from helpers import make_call
+        from services import dues
+        from unittest.mock import AsyncMock, patch
+        call = make_call("dues_import:" + dues.import_dues(CHAT_ID, h._import_lines(lines), 1, "Admin", preview=True)["check"], ADMIN_USER)
+        call.message.reply_to_message.text = lines
+        with patch.object(h, "is_chat_admin", AsyncMock(return_value=True)):
+            await h.import_dues_callback(call)
         self.assertEqual(self._bal(D), 2875)
         await self.dues_fund_topup(self.msg("/fund_topup 20.25 donations", ADMIN_USER))
         await self.dues_log_expense(self.msg("/log_expense 5.10 balls", ADMIN_USER))
         self.assertEqual(db.get_fund_balance(CHAT_ID), 350 + 2025 - 510)
         # The second payment joined the first one's message (an edit).
-        self.assertIn(f"{B['first_name']} — $10.25", get_mock_bot().edit_message_text.call_args.args[0])
+        self.assertTrue(any(f"{B['first_name']} — $10.25" in c.args[0] for c in get_mock_bot().edit_message_text.call_args_list))
         said = self._said()
         for shown in ( "$12.50", "Treasury Fund Balance: +$20.25 added", "Treasury Fund Balance: −$5.10", "Now: $18.65"):
             self.assertIn(shown, said)

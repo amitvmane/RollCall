@@ -142,7 +142,8 @@ class DuesSettingsPatchRequest(BaseModel):
 class DuesImportRequest(BaseModel):
     id_token: str = Field(..., max_length=4096)
     text: str = Field(..., max_length=20000, description="One '<name> <amount> [reason]' per line")
-    preview: bool = Field(True, description="Read it back without writing anything")
+    preview: bool = Field(True, description="Show what it does to each balance without writing anything")
+    check: Optional[str] = Field(None, max_length=32, description="The preview's `check`: 409 and nothing saved if that isn't what would happen any more")
 
 
 class DuesNewSeasonRequest(BaseModel):

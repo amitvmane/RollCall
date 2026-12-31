@@ -405,7 +405,7 @@ entries, never deletes, and every money mutation is announced in the chat.
 | `/mark_paid name [amount]` | `/paid` | Record a payment (admin or designated collector; user-scoped panel with no args). A name that fits two people records nothing: use `@username` |
 | `/waive` `/reimburse` `/add_adhoc` `/cancel_game_dues` | | Corrections — all as compensating entries |
 | `/adjust_dues name amount [reason]` | `/adj` | Add or credit a balance directly — e.g. dues the group was already carrying before it started using the bot. Positive = owes more, negative = credit. Balances only; the fund is untouched |
-| `/import_dues` + one `name amount [reason]` per line | | Bulk backfill. `/import_dues preview` parses without writing; a malformed line aborts the whole batch |
+| `/import_dues` + one `name amount [reason]` per line | | Dues from before the bot, added to what people owe now. Shows each balance before and after, and names it doesn't know; nothing is added until you confirm. A line it can't read stops the whole list |
 | `/my_dues` | `/md` | Your own balance (everyone); in a private chat, every game with whom to pay, a QR code and "I've paid" |
 | `/dues` | | Everything about dues in one message that changes as you tap: settle, who owes, money, settings |
 | `/dues_snapshot` / `/dues_export` | `/ds` `/de` | Group snapshot / CSV export |

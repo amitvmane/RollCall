@@ -156,7 +156,8 @@ class TestImportDues(unittest.TestCase):
         adj.assert_not_called()
 
     def test_preview_writes_nothing(self):
-        with patch("services.dues.adjust_dues") as adj:
+        with patch("services.dues.adjust_dues") as adj, patch("services.dues._owed", return_value=0), \
+             patch("services.dues._adjust_whom", side_effect=lambda c, n, a: ({"user_id": None, "member_name": n}, False)):
             r = dues_svc.import_dues(-100, "Alice 100\nBob 200", 7, "Admin", preview=True)
         adj.assert_not_called()
         self.assertTrue(r["preview"])

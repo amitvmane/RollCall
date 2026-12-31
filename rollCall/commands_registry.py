@@ -956,21 +956,24 @@ COMMANDS = [
     {
         "name": "import_dues", "aliases": [], "scope": "admin", "category": "Dues & Fund",
         "menu": False,  # typed-only; reachable from the /dues hub
-        "args": "[preview] + one 'name amount [reason]' per line",
-        "sample": "/import_dues preview",
-        "summary": "Bulk-add existing balances, one member per line",
+        "args": "+ one 'name amount [reason]' per line",
+        "sample": "/import_dues",
+        "summary": "Bring in dues from before the bot, one member per line",
         "details": (
-            "Backfills several members at once. Put one entry per line underneath the command:\n\n"
+            "For dues from before this group used the bot. They are added to what people owe "
+            "now, so leave out anything the bot already shows.\n\n"
+            "Put one person per line under the command:\n\n"
             "/import_dues\n"
             "Alice 300 June games\n"
             "Ravi Kumar 150\n"
             "Bob -50 overpaid\n\n"
-            "Add 'preview' (/import_dues preview) to check how the lines parse without "
-            "writing anything.\n\n"
+            "You first see what it does to each balance (Alice: owes ₹100 now → ₹400) and any "
+            "name the bot doesn't know. Nothing is added until you tap Add.\n\n"
             "If any line can't be read, nothing is imported — so a typo halfway down can't "
             "leave a half-applied import. Multi-word names work; the amount is the last "
             "number on the line.\n\n"
-            "Same rules as /adjust_dues: balances only, fund untouched, append-only."
+            "Also on the web page: Dues → Manage dues → Settings → Bring in old balances. "
+            "Same rules as /adjust_dues: Treasury Fund Balance doesn't change."
         ),
     },
     {

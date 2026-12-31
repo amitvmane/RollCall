@@ -40,7 +40,7 @@ from bot_state import (
 )
 from exceptions import (
     duesGameAlreadyClosed, duesNothingToClose, duesTooMuch,
-    incorrectParameter, insufficientPermissions, parameterMissing,
+    incorrectParameter, insufficientPermissions, parameterMissing, staleAmount,
 )
 from functions import admin_rights
 from rollcall_manager import manager
@@ -2620,46 +2620,103 @@ async def import_dues(message):
         cid = message.chat.id
         _require_dues_enabled(cid)
 
-        raw_lines = (message.text or "").splitlines()
-        first = raw_lines[0] if raw_lines else ""
-        # "preview" on the command line parses and reports without writing.
-        # Stateless on purpose — a confirm button would need pending in-memory
-        # state, which is exactly the kind of thing that doesn't survive a
-        # restart (and blocks running more than one instance).
-        preview = "preview" in first.lower().split()[1:] if len(first.split()) > 1 else False
-        payload = "\n".join(raw_lines[1:])
+        payload = _import_lines(message.text)
         if not payload.strip():
             raise parameterMissing(
-                "Put one entry per line under the command:\n\n"
+                "Dues from before this group used the bot. They are added to what people owe now, "
+                "so leave out anything the bot already shows.\n\n"
+                "One person per line under the command (minus: they are owed):\n\n"
                 "/import_dues\n"
                 "Alice 300 June games\n"
                 "Ravi Kumar 150\n"
                 "Bob -50 overpaid\n\n"
-                "Add `preview` (`/import_dues preview`) to check the parse without writing."
+                "You see what it does to each balance first, and nothing is added until you confirm."
             )
-
-        if preview:
-            r = dues_svc.import_dues(cid, payload, message.from_user.id,
-                                      message.from_user.first_name or "Admin",
-                                      preview=True)
-            rows = "\n".join(
-                f"  • {_esc_md(e['member_name'])} — "
-                f"{'+' if e['amount'] > 0 else '−'}{_money.fmt(cid, abs(e['amount']))}"
-                f"{(' · ' + _esc_md(e['reason'])) if e['reason'] else ''}"
-                for e in r["entries"]
-            )
-            await send_md_fallback(
-                cid,
-                f"👀 *Preview — nothing written*\n{rows}\n\n"
-                f"{r['count']} entr{'y' if r['count'] == 1 else 'ies'}, "
-                f"net *{_money.fmt(cid, r['total'])}*.\nRe-send without `preview` to apply."
-            )
-            return
-
-        async with manager.get_chat_write_lock(cid):
-            r = dues_svc.import_dues(cid, payload, message.from_user.id,
-                                      message.from_user.first_name or "Admin")
-
-        await _post_saved(cid, r["announcement"])
+        text, kb = _import_view(cid, payload)
+        await send_md_fallback(cid, text, reply_markup=kb, reply_to_message_id=message.message_id)
     except Exception as e:
         await reply_error(message, e)
+
+
+def _import_lines(text) -> str:
+    """The lines under /import_dues."""
+    return "\n".join((text or "").splitlines()[1:])
+
+
+def _import_view(cid: int, payload: str):
+    """What the list would do to each balance, and the two buttons. The list
+    itself stays in the admin's message, which this one answers: nothing to
+    remember, so a restart in between costs nothing."""
+    from telebot.types import InlineKeyboardButton, InlineKeyboardMarkup
+    r = dues_svc.import_dues(cid, payload, 0, "", preview=True)
+    lines = [f"📥 *Old balances* — {r['count']} to add, nothing saved yet", ""]
+    lines += [f"• {_esc_md(e['line'])}" + (f" ({_esc_md(e['reason'])})" if e["reason"] else "") for e in r["entries"]]
+    new = [e for e in r["entries"] if e["is_new_name"]]
+    if new:
+        lines += ["", "⚠️ Not known here, each becomes a new person: " + ", ".join(
+            _esc_md(e["label"]) + (f" (did you mean {_esc_md(e['similar'])}?)" if e["similar"] else "") for e in new)]
+    lines += ["", f"This is added to what they owe now. {dues_svc.FUND} doesn't change."]
+    kb = InlineKeyboardMarkup(row_width=2)
+    kb.row(InlineKeyboardButton(f"✅ Add these {r['count']}" if r["count"] > 1 else "✅ Add it",
+                                callback_data=f"dues_import:{r['check']}"),
+           InlineKeyboardButton("✖ Cancel", callback_data="dues_import:no"))
+    return "\n".join(lines), kb
+
+
+_imported: dict = {}       # (chat id, message id) of lists already added: a second tap leaves the result alone
+
+
+@bot.callback_query_handler(func=lambda call: call.data and call.data.startswith("dues_import:"))
+async def import_dues_callback(call):
+    try:
+        cid, mid = call.message.chat.id, call.message.message_id
+        if not await is_chat_admin(cid, call.from_user.id):
+            await bot.answer_callback_query(call.id, "⛔ Only admins can add balances", show_alert=True)
+            return
+        _require_dues_enabled(cid)
+        check = call.data.split(":", 1)[1]
+        from telebot.types import InlineKeyboardMarkup
+        if (cid, mid) in _imported:
+            await bot.answer_callback_query(call.id, "✅ Already added.")
+            return
+        if check == "no":
+            await bot.answer_callback_query(call.id, "Nothing was added.")
+            await safe_edit_text(cid, mid, "✖ Old balances: cancelled, nothing was added.",
+                                 reply_markup=InlineKeyboardMarkup())
+            return
+        asked = getattr(call.message, "reply_to_message", None)
+        payload = _import_lines(getattr(asked, "text", None) if asked else None)
+        if not payload.strip():
+            await bot.answer_callback_query(
+                call.id, "The message with the list is gone. Send /import_dues with it again. Nothing was added.",
+                show_alert=True)
+            return
+        try:
+            async with manager.get_chat_write_lock(cid):
+                r = dues_svc.import_dues(cid, payload, call.from_user.id,
+                                         call.from_user.first_name or "Admin", check=check)
+                _imported[(cid, mid)] = True
+                while len(_imported) > 200:
+                    _imported.pop(next(iter(_imported)))
+        except staleAmount as e:
+            if (cid, mid) in _imported:         # two taps at once: the first one added it
+                await bot.answer_callback_query(call.id, "✅ Already added.")
+                return
+            await bot.answer_callback_query(call.id, str(e)[:200], show_alert=True)
+            text, kb = _import_view(cid, payload)
+            if len(split_for_telegram(text)) == 1:
+                await safe_edit_text(cid, mid, text, reply_markup=kb, parse_mode="Markdown")
+            else:               # too long to draw again in place
+                await safe_edit_text(cid, mid, "📥 Old balances: send /import_dues with the list again.",
+                                     reply_markup=InlineKeyboardMarkup())
+            return
+        await bot.answer_callback_query(call.id, f"✅ {r['count']} added")
+        # The list becomes the result: one message, kept in the chat's history.
+        said = r["announcement"]
+        if len(split_for_telegram(said)) > 1 or not await safe_edit_text(
+                cid, mid, said, reply_markup=InlineKeyboardMarkup(), parse_mode="Markdown"):
+            await safe_edit_markup(cid, mid, InlineKeyboardMarkup())
+            await _post_saved(cid, said)
+    except Exception as e:
+        logging.exception("import_dues_callback error")
+        await reply_error(call.message, e)

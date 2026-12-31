@@ -751,6 +751,9 @@ body.tg-mode .comment-input{background:var(--card);color:var(--text);border-colo
 #settle-game,#settle-collector,#settle-col-paid{width:100%;margin-top:6px}
 .dues-hint{font-size:.78rem;color:var(--sub);background:var(--bg);border-radius:8px;padding:8px 10px;margin:8px 0}
 .dues-step{margin:8px 0;font-size:.83rem}
+.dues-import-list{margin:10px 0;padding-left:18px;overflow-wrap:anywhere}
+.dues-import-list li{margin:4px 0}
+.dues-import-new{margin:8px 0;font-weight:600;overflow-wrap:anywhere}
 .dues-step>summary{cursor:pointer;font-weight:700;color:var(--sub);padding:6px 0}
 .dues-step .btn{padding:8px;border-radius:8px;margin-top:6px}
 .linklike{background:none;border:none;color:var(--accent,var(--sub));text-decoration:underline;cursor:pointer;font-size:.75rem;padding:0 0 0 4px}

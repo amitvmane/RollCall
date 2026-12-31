@@ -558,12 +558,26 @@ async def phase_dues():
     record("/adjust_dues handles a multi-word name", ok, d)
 
     out = await feed("/import_dues preview\nAlice 100 a\nBob 200 b", ALICE)
-    ok, d = contains(out, "preview")
+    ok, d = contains(out, "2 to add", "nothing saved yet")
     record("/import_dues preview parses without writing", ok, d)
 
     out = await feed("/import_dues\nAlice 100 a\nBob 200 b\nCarol -50 overpaid", ALICE)
-    ok, d = contains(out, "3")
-    record("/import_dues writes a multi-line batch", ok, d)
+    ok, d = contains(out, "3 to add", "nothing saved yet")
+    record("/import_dues shows what it will do first", ok, d)
+    from handlers.dues import _import_view
+    lines = "Alice 100 a\nBob 200 b\nCarol -50 overpaid"
+    check = _import_view(CHAT_ID, lines)[1].keyboard[0][0].callback_data
+    upd = make_callback_update(check, *ALICE, chat_id=CHAT_ID)
+    upd.callback_query.message.reply_to_message = type("M", (), {"text": f"/import_dues\n{lines}"})()
+    _outbound.clear()
+    await bot.process_new_updates([upd])
+    ok, d = contains(list(_outbound), "Dues imported", "3 entries")
+    record("✅ Add these saves the batch", ok, d)
+    upd.callback_query.id = "again"
+    _outbound.clear()
+    await bot.process_new_updates([upd])
+    out = list(_outbound)
+    record("…and a second tap adds nothing", not out, str([n for n, _, _ in out]))
 
     # A malformed line must abort the WHOLE import, not half-apply it.
     out = await feed("/import_dues\nAlice 100\nBobbb\nCarol 50", ALICE)

@@ -1253,7 +1253,8 @@ async def import_balances(
     actor_uid = await _require_admin(chat_id, body.id_token)
     actor_name = _actor_name(chat_id, actor_uid)
     async with _mgr.get_chat_write_lock(chat_id):
-        result = dues_svc.import_dues(chat_id, body.text, actor_uid, actor_name, preview=body.preview)
+        result = dues_svc.import_dues(chat_id, body.text, actor_uid, actor_name, preview=body.preview,
+                                      check=body.check)
     await _announce(chat_id, result.get("announcement"))
     return result
 

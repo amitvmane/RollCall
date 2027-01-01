@@ -324,6 +324,7 @@ async def get_fund_history(
         limit=result["limit"],
         offset=result["offset"],
         fund_balance=fund["fund_balance"],
+        last_month=dues_svc.fund_statement_text(chat_id, *dues_svc.last_month(chat_id)) if offset == 0 else "",
     )
 
 

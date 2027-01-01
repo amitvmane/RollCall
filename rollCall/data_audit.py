@@ -281,6 +281,11 @@ def check_money(chat_id: int, names: bool = False) -> list[str]:
     if db.get_fund_balance(chat_id) != fund_rows:
         fails.append(f"fund balance {_money.fmt(chat_id, db.get_fund_balance(chat_id))} ≠ transactions {_money.fmt(chat_id, fund_rows)}")
 
+    said = dues_svc.fund_statement(chat_id, "2000-01-01 00:00:00", "9999-12-31 00:00:00")
+    moved = sum(n for _, n in said["in"]) - sum(n for _, n in said["out"])
+    if (said["opening"], moved) != (0, fund_rows):
+        fails.append(f"the fund statement adds up to {_money.fmt(chat_id, moved)}, the fund holds {_money.fmt(chat_id, fund_rows)}")
+
     for c in db.get_game_closures(chat_id):
         # What players handed a collector who paid the ground is counted
         # against that collector, once.

@@ -706,6 +706,8 @@ async def phase_dues():
 
     out = await feed("/fund_history", ALICE)
     record("/fund_history renders history", bool(out))
+    out = await feed("/fund_history month", ALICE)
+    record("/fund_history month answers about last month", "Treasury Fund Balance" in str(out), str(out)[:200])
 
     print("\n=== Phase 22: Dues reporting & season reset ===\n")
 

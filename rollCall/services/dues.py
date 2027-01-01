@@ -1004,6 +1004,83 @@ def fund_history(chat_id: int, limit: int = 15, offset: int = 0) -> dict:
     return {"transactions": txns, "total": total, "limit": limit, "offset": offset}
 
 
+_STATEMENT_LINES = 8     # expenses and top-ups named one by one; the rest in one line
+
+
+def last_month(chat_id: int, now=None) -> tuple[str, str, str]:
+    """(from, to, "December 2026"): the last full month in the group's time
+    zone, its bounds in UTC as the ledger is asked."""
+    from datetime import date, datetime, timedelta, timezone
+    from services import review
+    tz = review._group_tz(chat_id)
+    now = (now or datetime.now(timezone.utc)).astimezone(tz)
+    first = date(now.year, now.month, 1)
+    before = (first - timedelta(days=1)).replace(day=1)
+
+    def utc(d) -> str:
+        return tz.localize(datetime(d.year, d.month, d.day)).astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    return utc(before), utc(first), before.strftime("%B %Y")
+
+
+def fund_statement(chat_id: int, start_utc: str, end_utc: str) -> dict:
+    """What moved the fund in a period, by what it was for: {opening, closing,
+    in: [(label, amount)], out: [...], count}. A fine taken off again, or a game
+    settled twice, is not money in and out: each kind shows what is left of it.
+    opening + in - out = closing."""
+    with db.transaction():          # one moment, so an entry can't land between the reads
+        txns = db.get_fund_transactions_between(chat_id, start_utc, end_utc)
+        opening = sum(t["amount"] for t in db.get_fund_transactions_between(chat_id, "0000-01-01 00:00:00", start_utc))
+        later = sum(t["amount"] for t in db.get_fund_transactions_between(chat_id, end_utc, "9999-12-31 00:00:00"))
+        balance = db.get_fund_balance(chat_id)
+    closing = opening + sum(t["amount"] for t in txns)
+    kinds, games, own, fines = {}, {}, [], 0
+    for t in txns:
+        kind, n, what = t["txn_type"], t["amount"], (t.get("description") or "").strip()
+        if kind in ("expense", "topup"):
+            own.append((what[:60] or ("Expense" if n < 0 else "Money added"), n))
+        elif kind in ("rounding", "remainder", "subsidy") or what.startswith("cancellation reversal"):
+            games[t["rollcall_id"]] = games.get(t["rollcall_id"], 0) + n
+        else:
+            k = ("fines" if kind == "penalty" else "Waived" if what.startswith("waiver:")
+                 else "Players added after settling" if what.startswith("ad-hoc:")
+                 else "New season: fund set to zero" if what.startswith("Season reset") else "Corrections")
+            kinds[k] = kinds.get(k, 0) + n
+            fines += (1 if n > 0 else -1) if k == "fines" else 0
+    lines = []
+    if kinds.get("fines"):
+        n = kinds.pop("fines")
+        lines.append((f"Fines ({fines})" if n > 0 and fines > 0 else "Fines" if n > 0 else "Fines taken off", n))
+    kinds.pop("fines", None)
+    lines += [("Left over from rounding", sum(n for n in games.values() if n > 0)),
+              ("Paid towards games", sum(n for n in games.values() if n < 0)), *kinds.items()]
+    for sign in (1, -1):
+        mine = [x for x in own if x[1] * sign > 0]
+        rest = mine[_STATEMENT_LINES:]
+        lines += mine[:_STATEMENT_LINES] + [(f"{len(rest)} more", sum(n for _, n in rest))] * bool(rest)
+    if closing + later != balance or opening + sum(n for _, n in lines) != closing:
+        raise RuntimeError(f"fund statement of {chat_id} doesn't add up to the fund")      # say nothing, never a wrong sum
+    return {"opening": opening, "closing": closing, "count": len(txns),
+            "in": [x for x in lines if x[1] > 0], "out": [(k, -n) for k, n in lines if n < 0]}
+
+
+def fund_statement_text(chat_id: int, start_utc: str, end_utc: str, label: str) -> str:
+    """The month's statement as posted and as the web shows it (plain text);
+    "" when nothing moved."""
+    s = fund_statement(chat_id, start_utc, end_utc)
+    if not s["count"]:
+        return ""
+
+    def fmt(n: int) -> str:
+        return _money.fmt(chat_id, n)
+    out = [f"🏦 {FUND} — {label}", "", f"Start of month: {fmt(s['opening'])}"]
+    for head, rows in (("⬆️ Money in", s["in"]), ("⬇️ Money out", s["out"])):
+        out += ["", f"{head}: {fmt(sum(n for _, n in rows))}", *(f"  • {k}: {fmt(n)}" for k, n in rows)]
+    out += ["", f"💰 End of month: {fmt(s['closing'])}"]
+    if any(k.startswith("Fines (") or k == "Fines" for k, _ in s["in"]):
+        out += ["", "Fines count from the day they are given, paid or not."]
+    return "\n".join(out)
+
+
 # ── Penalty tiers (user-defined, n tiers) ────────────────────────────────────
 
 def seed_default_penalty_tiers(chat_id: int) -> None:

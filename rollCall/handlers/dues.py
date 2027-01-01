@@ -13,7 +13,7 @@ Commands (all admin-only unless noted):
   /my_dues /md                        — user-scoped, own balance only
   /dues                               — admin: full group ledger
   /fund                               — all: fund balance
-  /fund_history /fh [page]            — all: fund history paginated
+  /fund_history /fh [page|month]      — all: fund history paginated, or last month's statement
   /log_expense /le amount description
   /fund_topup amount [description]
   /remind_dues
@@ -1531,6 +1531,11 @@ async def fund_history(message):
         cid = message.chat.id
         _require_dues_enabled(cid)
         args = _parse_args(message.text)
+        if args and args[0].lower() == "month":
+            start, end, label = dues_svc.last_month(cid)
+            said = dues_svc.fund_statement_text(cid, start, end, label)
+            await bot.send_message(cid, said or f"🏦 Nothing went in or out of {dues_svc.FUND} in {label}.")
+            return
         page = 1
         if args:
             try:

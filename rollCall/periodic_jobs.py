@@ -26,7 +26,6 @@ from datetime import datetime, timedelta, timezone
 import pytz
 
 from bot_state import bot, _log_task_exc
-import money as _money
 
 IDLE_DAYS = 14
 IDLE_RENUDGE_DAYS = 30
@@ -466,19 +465,10 @@ async def _monthly_digests() -> None:
         try:
             chat_row = _db.get_or_create_chat(chat_id)
             if chat_row.get("dues_enabled") and not month_done:
-                txns = _db.get_fund_transactions_between(chat_id, start_s, end_s)
-                if txns:
-                    inflow = sum(t["amount"] for t in txns if t["amount"] > 0)
-                    outflow = sum(-t["amount"] for t in txns if t["amount"] < 0)
-                    balance = _db.get_fund_balance(chat_id)
-                    await bot.send_message(
-                        chat_id,
-                        f"🏦 Treasury statement — {label}\n\n"
-                        f"⬆️ In: {_money.fmt(chat_id, inflow)}\n"
-                        f"⬇️ Out: {_money.fmt(chat_id, outflow)}\n"
-                        f"💰 Fund balance: {_money.fmt(chat_id, balance)}\n\n"
-                        f"Full history: /fund_history",
-                    )
+                from services import dues as dues_svc
+                said = dues_svc.fund_statement_text(chat_id, start_s, end_s, label)
+                if said:
+                    await bot.send_message(chat_id, f"{said}\n\nEvery entry: /fund_history")
         except Exception:
             logging.exception(f"[periodic] dues statement failed for chat {chat_id}")
 

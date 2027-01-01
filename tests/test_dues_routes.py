@@ -112,6 +112,8 @@ class TestDuesGetRoutesRequireHeaderIdentity(unittest.TestCase):
              patch("api.routes.dues.check_web_admin_live", new_callable=AsyncMock, return_value=True), \
              patch("api.routes.dues.dues_svc.fund_history",
                    return_value={"transactions": [], "total": 0, "limit": 15, "offset": 0}), \
+             patch("api.routes.dues.dues_svc.last_month", return_value=("a", "b", "December 2026")), \
+             patch("api.routes.dues.dues_svc.fund_statement_text", return_value=""), \
              patch("api.routes.dues.dues_svc.fund_summary", return_value={"fund_balance": 0}):
             r = _client().get("/api/v1/web/group/grp123/dues/fund/history", headers={"X-Identity-Token": self.token})
         self.assertEqual(r.status_code, 200)

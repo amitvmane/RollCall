@@ -409,7 +409,7 @@ entries, never deletes, and every money mutation is announced in the chat.
 | `/my_dues` | `/md` | Your own balance (everyone); in a private chat, every game with whom to pay, a QR code and "I've paid" |
 | `/dues` | | Everything about dues in one message that changes as you tap: settle, who owes, money, settings |
 | `/dues_snapshot` / `/dues_export` | `/ds` `/de` | Group snapshot / CSV export |
-| `/fund` `/fund_history` `/fund_topup` `/log_expense` | | Group fund (penalties + rounding accumulate here) |
+| `/fund` `/fund_history` `/fund_topup` `/log_expense` | | Group fund (penalties + rounding accumulate here). `/fund_history month`: last month's statement |
 | `/dues_record [on\|off\|email]` | | The dues record: one file with every balance and entry, sent with the Sunday dues reminder, to rebuild the dues from if the bot is ever lost |
 | `/dues_report weekly\|off` | `/dr` | Auto-post a snapshot every Sunday evening |
 | `/new_season` | `/dues_reset` | Season reset — zero all balances via compensating entries, fund carry/zero choice, history preserved |

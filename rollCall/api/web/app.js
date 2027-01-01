@@ -6175,7 +6175,7 @@ function _drawFundHistory(){
   const el=document.getElementById("fund-history");
   if(!el)return;
   if(!_fundTx){el.innerHTML=`<button class="btn btn-secondary dues-wide" data-on-click="loadFundHistory">📜 Fund history</button>`;return;}
-  el.innerHTML=`<div class="dues-lbl" style="margin-top:14px">Fund history</div>`+(_fundTx.rows.length?`<table class="dues-ledger-table"><tbody>${
+  el.innerHTML=(_fundTx.month?`<div class="dues-settings-sub" style="margin-top:14px;white-space:pre-line">${esc(_fundTx.month)}</div>`:"")+`<div class="dues-lbl" style="margin-top:14px">Fund history</div>`+(_fundTx.rows.length?`<table class="dues-ledger-table"><tbody>${
     _fundTx.rows.map(t=>`<tr><td>${esc(t.description||_FUND_LABELS[t.txn_type]||t.txn_type)}<br/><span class="dues-settings-sub">${esc((t.created_at||"").slice(0,10))}${t.description?" · "+esc(_FUND_LABELS[t.txn_type]||t.txn_type):""}</span></td><td class="${t.amount<0?"owed":"credit"}">${t.amount<0?"−":"+"}${esc(_money(Math.abs(t.amount)))}</td></tr>`).join("")}</tbody></table>`
     :`<p class="dues-ledger-empty">Nothing in or out yet.</p>`)+
     (_fundTx.rows.length<_fundTx.total?`<button class="btn btn-secondary dues-wide" data-on-click="loadFundHistory">Show more</button>`:"");
@@ -6183,7 +6183,7 @@ function _drawFundHistory(){
 window.loadFundHistory=async function(){
   try{
     const d=await _duesGet("/fund/history",{limit:15,offset:_fundTx?_fundTx.rows.length:0});
-    _fundTx={rows:[...(_fundTx?_fundTx.rows:[]),...d.transactions],total:d.total};
+    _fundTx={rows:[...(_fundTx?_fundTx.rows:[]),...d.transactions],total:d.total,month:_fundTx?_fundTx.month:d.last_month};
     _drawFundHistory();
   }catch(e){toast(e.message,4000);}
 };

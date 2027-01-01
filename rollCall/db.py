@@ -7558,7 +7558,7 @@ def get_game_closure(rollcall_id: int) -> Optional[Dict]:
             return _closure_row(row)
     except Exception:
         logging.exception("get_game_closure failed")
-        return None
+        raise       # never "nothing": money that can't be read is not zero
 
 
 def get_nth_game_closure(chat_id: int, n: int = 0) -> Optional[Dict]:
@@ -7602,7 +7602,7 @@ def get_latest_game_closure(chat_id: int) -> Optional[Dict]:
             return _closure_row(row)
     except Exception:
         logging.exception("get_latest_game_closure failed")
-        return None
+        raise       # never "nothing": money that can't be read is not zero
 
 
 def get_latest_closure_with_share(chat_id: int, user_id: int) -> Optional[Dict]:
@@ -7799,7 +7799,7 @@ def get_dues_balance(chat_id: int, user_id: int = None, member_name: str = None)
         return total
     except Exception:
         logging.exception("get_dues_balance failed")
-        return 0
+        raise       # never "nothing": money that can't be read is not zero
 
 
 def get_all_dues_balances(chat_id: int, nonzero_only: bool = False) -> List[Dict]:
@@ -7886,7 +7886,7 @@ def get_all_dues_balances(chat_id: int, nonzero_only: bool = False) -> List[Dict
         return result
     except Exception:
         logging.exception("get_all_dues_balances failed")
-        return []
+        raise       # never "nothing": money that can't be read is not zero
 
 
 def get_dues_entries(
@@ -7927,7 +7927,7 @@ def get_dues_entries(
         return _money_rows(rows[offset:offset + limit])
     except Exception:
         logging.exception("get_dues_entries failed")
-        return []
+        raise       # never "nothing": money that can't be read is not zero
 
 
 def get_dues_entries_for_rollcall(rollcall_id: int) -> List[Dict]:
@@ -7942,7 +7942,7 @@ def get_dues_entries_for_rollcall(rollcall_id: int) -> List[Dict]:
             return _money_rows(cursor.fetchall())
     except Exception:
         logging.exception("get_dues_entries_for_rollcall failed")
-        return []
+        raise       # never "nothing": money that can't be read is not zero
 
 
 def get_proxy_owner_uid(chat_id: int, member_name: str) -> Optional[int]:
@@ -8029,7 +8029,7 @@ def get_fund_balance(chat_id: int) -> int:
             return int(row[0] or 0)
     except Exception:
         logging.exception("get_fund_balance failed")
-        return 0
+        raise       # never "nothing": money that can't be read is not zero
 
 
 def get_fund_transactions(chat_id: int, limit: int = 15, offset: int = 0) -> List[Dict]:
@@ -8044,7 +8044,7 @@ def get_fund_transactions(chat_id: int, limit: int = 15, offset: int = 0) -> Lis
             return _money_rows(cursor.fetchall())
     except Exception:
         logging.exception("get_fund_transactions failed")
-        return []
+        raise       # never "nothing": money that can't be read is not zero
 
 
 def get_fund_transactions_for_rollcall(rollcall_id: int) -> List[Dict]:
@@ -8059,7 +8059,7 @@ def get_fund_transactions_for_rollcall(rollcall_id: int) -> List[Dict]:
             return _money_rows(cursor.fetchall())
     except Exception:
         logging.exception("get_fund_transactions_for_rollcall failed")
-        return []
+        raise       # never "nothing": money that can't be read is not zero
 
 
 def count_fund_transactions(chat_id: int) -> int:
@@ -8071,7 +8071,7 @@ def count_fund_transactions(chat_id: int) -> int:
             return row[0] if row else 0
     except Exception:
         logging.exception("count_fund_transactions failed")
-        return 0
+        raise       # never "nothing": money that can't be read is not zero
 
 
 def get_latest_closeable_rollcall(chat_id: int) -> Optional[Dict]:
@@ -8696,16 +8696,15 @@ def get_fund_transactions_between(chat_id: int, start_utc: str, end_utc: str) ->
         with _cursor() as cursor:
             ph = "%s" if db_type == "postgresql" else "?"
             cursor.execute(
-                f"""SELECT txn_type, amount, description, created_at
-                    FROM fund_transactions
+                f"""SELECT * FROM fund_transactions
                     WHERE chat_id = {ph} AND created_at >= {ph} AND created_at < {ph}
-                    ORDER BY created_at""",
+                    ORDER BY created_at, id""",
                 (chat_id, start_utc, end_utc),
             )
-            return [dict(row) for row in cursor.fetchall()]
+            return _money_rows(cursor.fetchall())
     except Exception:
         logging.exception("get_fund_transactions_between failed")
-        return []
+        raise       # never "nothing": money that can't be read is not zero
 
 
 def get_idle_chats(cutoff_utc: str) -> List[Dict]:

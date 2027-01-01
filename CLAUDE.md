@@ -567,6 +567,8 @@ someone already charged for it.
 `dues_entries` and `fund_transactions` are **append-only**. Never `UPDATE` or `DELETE` rows in these tables. Corrections are compensating entries (a new row with the opposite-signed amount). This invariant is the durability backbone of the financial system — if data is lost from the DB, the group-chat announcement history (which always posts, even in shh mode) is the reconstruction source.
 
 Consequences:
+- A ledger reader in `db.py` raises when the read fails; it never answers 0 or
+  an empty list (a reversal would skip the fund, a reset zero the wrong sum).
 - New dues/fund services must use `db.add_dues_entry` / `db.add_fund_transaction` only — never raw UPDATE.
 - Reversals write `cancel_credit` / `adjustment` entry types, not deletes.
 - `game_closures` is NOT append-only (it stores metadata, not money rows) — its `collector_uid` fields may be updated via `update_game_closure_collector`.
@@ -608,7 +610,8 @@ USD/EUR/GBP… = cents. ₹ was whole rupees until 2026-12-27 and those rows are
 never edited: a money row written since carries `paise = 1`, one without it in
 a ₹ group is read ×100 (`db._AMOUNT` in SQL, `db._money_rows` for dicts — any
 new query on `amount` or a closure's amounts uses them; never a bare
-`SUM(amount)`). `chats.paise` marks a group that counts in paise (all, from the
+`SUM(amount)`, and never rows with an amount returned unconverted: the monthly
+treasury statement showed ₹350 as ₹3.50). `chats.paise` marks a group that counts in paise (all, from the
 first start). Shares are exact by default (`dues_round_step` 1 = one paisa).
 An amount in a button carries its unit (`_btn_amount`), and the web page sends
 `X-Money-Decimals`, so a button or page from before is never read as paise.

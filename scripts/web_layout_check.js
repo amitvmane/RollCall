@@ -2209,7 +2209,7 @@ const WIDTHS = [
       if (/\/dues\/closures$/.test(u)) return json(req, { closures: [{ rollcall_id: 37, title: "Last Sunday", per_head: 25000, in_count: 12, closed_at: "2030-08-30 15:00" }] });
       if (/\/dues\/game\/41$/.test(u)) return json(req, game(+(new URL(req.url()).searchParams.get("subsidy") || 0)));
       if (/\/dues\/tiers$/.test(u)) return json(req, { tiers: [{ name: "late15", amount: 7500, late_minutes_threshold: 15, description: "15 to 30 minutes late" }, { name: "ditch", amount: 20000, is_ditch: true }] });
-      if (/\/dues\/fund\/history$/.test(u)) return json(req, { total: 1, transactions: [{ txn_type: "expense", amount: -12000, description: "Shuttles", created_at: "2030-09-01" }] });
+      if (/\/dues\/fund\/history$/.test(u)) return json(req, { total: 1, last_month: "🏦 Treasury Fund Balance — August 2030\n\nStart of month: ₹0\n\n⬆️ Money in: ₹350\n  • Fines (3): ₹350\n\n⬇️ Money out: ₹200\n  • Shuttlecocks: ₹200\n\n💰 End of month: ₹150", transactions: [{ txn_type: "expense", amount: -12000, description: "Shuttles", created_at: "2030-09-01" }] });
       if (/\/dues\/game\/37\/addable$/.test(u)) return json(req, { per_head: 25000, people: [{ user_id: 9, member_name: "Zed", label: "Zed" }] });
       if (/\/dues\/new-season$/.test(u)) return json(req, { members: 3, owed_total: 37143, credit_total: 5000, fund_balance: 50000 });
       if (/\/dues\/qr-token$/.test(u)) return json(req, { token: "t" });
@@ -2446,6 +2446,7 @@ const WIDTHS = [
       await wait(400);
       if (!/Zara: owes ₹300/.test(imp) || !/did you mean Zora\?/.test(imp) || !/pays Sanat: sanat@okaxis/.test(imp)) failures.push(`dues settings: import preview reads ${imp}`);
       const hist = await p.evaluate(() => document.getElementById("fund-history").innerText);
+      if (!/Money in: ₹350\n\s*• Fines \(3\): ₹350/.test(hist)) failures.push(`dues settings: last month's statement reads ${hist}`);
       await p.evaluate(() => window.addToGame(37, "Last Sunday"));
       await wait(300);
       await p.evaluate(() => document.getElementById("dm-confirm-btn").click());

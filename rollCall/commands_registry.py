@@ -846,9 +846,13 @@ COMMANDS = [
     {
         "name": "fund_history", "aliases": ["fh"], "scope": "user", "category": "Dues & Fund",
         "menu": False,  # typed-only; reachable from the /dues hub
-        "args": "[page]", "sample": "/fh 2",
+        "args": "[page|month]", "sample": "/fh 2",
         "summary": "Paginated fund transaction history",
-        "details": "Lists fund in/out entries newest first. Pass a page number for older entries.",
+        "details": (
+            "Lists fund in/out entries newest first. Pass a page number for older entries.\n\n"
+            "/fund_history month posts last month's statement: what came in, what went out, and for what. "
+            "It is posted by itself on the 1st."
+        ),
     },
     {
         "name": "mark_paid", "aliases": ["paid"], "scope": "user", "category": "Dues & Fund",

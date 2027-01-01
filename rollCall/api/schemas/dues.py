@@ -262,6 +262,7 @@ class DuesFundHistoryResponse(BaseModel):
     limit: int
     offset: int
     fund_balance: int
+    last_month: str = Field("", description="Last month's statement as text, as posted in the group; empty if nothing moved")
 
 
 class PenaltyTier(BaseModel):
